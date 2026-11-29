@@ -5,19 +5,19 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { HARNESSES, namingCommand, type SessionRequest } from "../harness";
-import type { Launch, Step } from "../workflow";
+import type { Launch, Step } from "../settings";
 import { fakeHarness, tempDir } from "./support";
 
 const CHECK = join(import.meta.dir, "check-harness.ts");
 
-function request(launch: Launch, session: Step["session"], resume?: string): SessionRequest {
+function request(launch: Launch, mode: Step["mode"], resume?: string): SessionRequest {
   return {
     name: "tdd",
-    step: { skill: "kl:create-tdd", session },
+    step: { skill: "kl:create-tdd", mode },
     launch,
     message: "Go.",
     task: "demo",
-    store: "/s",
+    folder: "/s",
     resume,
   };
 }

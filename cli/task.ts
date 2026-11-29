@@ -2,9 +2,9 @@
 //
 //   <root>/<repo>/<task>/
 //
-// and each worktree working on the task reaches them through one symlink:
+// and each checkout working on the task reaches them through one task link:
 //
-//   <worktree>/.artifacts/tasks/<task>  ->  <root>/<repo>/<task>
+//   <checkout>/.artifacts/tasks/<task>  ->  <root>/<repo>/<task>
 //
 // The link is ignored through the repository's info/exclude, so nothing about
 // it is ever committed.
@@ -28,7 +28,7 @@ const EXCLUDE_LINE = "/.artifacts/";
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/;
 
 export const TASK_USAGE = [
-  "keylight task                      show the task linked to this worktree and its files",
+  "keylight task                      show the task linked to this checkout and its files",
   "keylight task new <task>           create the task folder (or reuse it) and link it here",
   "keylight task list                 tasks stored for this repository",
   "keylight task next <kind> <slug>   path for the next numbered document, e.g. next tdd retry-policy",
@@ -45,23 +45,23 @@ export function git(args: string[], cwd?: string): string | null {
 }
 
 export interface Repo {
-  worktree: string;
-  /** Name shared by every worktree of the repository. */
+  checkout: string;
+  /** Name shared by every checkout of the repository. */
   name: string;
 }
 
 export function currentRepo(dir?: string): Repo {
-  const worktree = git(["rev-parse", "--show-toplevel"], dir);
-  if (!worktree) throw new TaskError("not inside a git repository");
+  const checkout = git(["rev-parse", "--show-toplevel"], dir);
+  if (!checkout) throw new TaskError("not inside a git repository");
   // Worktrees share one common git directory; its parent names the repository.
   const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], dir);
-  const name = common && basename(common) === ".git" ? basename(dirname(common)) : basename(worktree);
-  return { worktree, name };
+  const name = common && basename(common) === ".git" ? basename(dirname(common)) : basename(checkout);
+  return { checkout, name };
 }
 
-/** Tasks linked into this worktree: one in a task's own worktree, possibly several in a shared checkout. */
+/** Tasks linked into this checkout: one in a task worktree, possibly several in a shared checkout. */
 export function linkedTasks(repo: Repo): string[] {
-  const dir = join(repo.worktree, LINK_DIR);
+  const dir = join(repo.checkout, LINK_DIR);
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((name) => !name.startsWith(".") && existsSync(join(dir, name)))
@@ -72,17 +72,17 @@ export function currentTask(repo: Repo, named: string | undefined): string {
   const linked = linkedTasks(repo);
   if (named) {
     if (linked.includes(named)) return named;
-    throw new TaskError(`task "${named}" is not linked to this worktree.\n${nextLine(`keylight task new ${named}`)}`);
+    throw new TaskError(`task "${named}" is not linked to this checkout.\n${nextLine(`keylight task new ${named}`)}`);
   }
   if (linked.length === 1) return linked[0]!;
   if (linked.length === 0) {
     throw new TaskError(
-      `no task is linked to this worktree. \`keylight task list\` shows the ones stored for ${repo.name}.\n` +
+      `no task is linked to this checkout. \`keylight task list\` shows the ones stored for ${repo.name}.\n` +
         nextLine("keylight task new <task>"),
     );
   }
   throw new TaskError(
-    `several tasks are linked to this worktree:\n${linked.map((name) => `  ${name}`).join("\n")}\n` +
+    `several tasks are linked to this checkout:\n${linked.map((name) => `  ${name}`).join("\n")}\n` +
       nextLine("repeat the command with --task <task>"),
   );
 }
@@ -100,16 +100,16 @@ function listFiles(dir: string): string[] {
 }
 
 function printTask(repo: Repo, config: Config, task: string) {
-  const link = join(repo.worktree, LINK_DIR, task);
+  const link = join(repo.checkout, LINK_DIR, task);
   const files = listFiles(link);
   console.log(`task   ${task}`);
-  console.log(`dir    ${show(link)}`);
-  console.log(`store  ${join(config.root, repo.name, task)}`);
+  console.log(`link   ${show(link)}`);
+  console.log(`folder ${join(config.root, repo.name, task)}`);
   console.log(files.length ? `files\n${files.map((f) => `  ${f}`).join("\n")}` : "files  (none yet)");
 }
 
 function ensureExcluded(repo: Repo) {
-  const path = git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], repo.worktree);
+  const path = git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], repo.checkout);
   if (!path) return;
   const current = existsSync(path) ? readFileSync(path, "utf8") : "";
   if (current.split("\n").some((line) => line.trim() === EXCLUDE_LINE)) return;
@@ -117,7 +117,7 @@ function ensureExcluded(repo: Repo) {
   writeFileSync(path, `${current}${current && !current.endsWith("\n") ? "\n" : ""}${EXCLUDE_LINE}\n`);
 }
 
-export function storeOf(repo: Repo, config: Config, task: string): string {
+export function taskFolder(repo: Repo, config: Config, task: string): string {
   return join(config.root, repo.name, task);
 }
 
@@ -125,41 +125,41 @@ function slugProblem(task: string): string | null {
   return SLUG.test(task) ? null : `"${task}" is not a valid task name: use lowercase letters, digits and dashes`;
 }
 
-/** `summary` is the text for a new task.md; an existing one is kept. */
+/** `description` is the text for a new task.md; an existing one is kept. */
 export function ensureTask(
   repo: Repo,
   config: Config,
   task: string,
-  summary?: string,
-): { store: string; isNew: boolean } {
+  description?: string,
+): { folder: string; isNew: boolean } {
   const problem = slugProblem(task);
   if (problem) throw new TaskError(problem);
-  const store = storeOf(repo, config, task);
-  const isNew = !existsSync(store);
-  mkdirSync(store, { recursive: true });
-  const file = join(store, "task.md");
+  const folder = taskFolder(repo, config, task);
+  const isNew = !existsSync(folder);
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, "task.md");
   if (!existsSync(file)) {
     const created = new Date().toISOString().slice(0, 10);
     writeFileSync(
       file,
-      summary ??
+      description ??
         `---\ntask: ${task}\nrepo: ${repo.name}\ncreated: ${created}\n---\n\n# ${task}\n\n` +
-          `[What this task is: a link to the ticket, or a few sentences describing the ask.]\n`,
+          `[What this task is: a link to the ticket, or a few sentences describing the work.]\n`,
     );
   }
 
-  const link = join(repo.worktree, LINK_DIR, task);
+  const link = join(repo.checkout, LINK_DIR, task);
   if (!existsSync(link)) {
-    // A dangling link left behind (the store moved) is not replaced silently.
+    // A dangling link left behind (the folder moved) is not replaced silently.
     if (lstatSync(link, { throwIfNoEntry: false }))
       throw new TaskError(
         `${show(link)} exists but points nowhere. Remove it, then run the command again.\n${nextLine(`rm ${show(link)}`)}`,
       );
     mkdirSync(dirname(link), { recursive: true });
-    symlinkSync(store, link, "dir");
+    symlinkSync(folder, link, "dir");
   }
   ensureExcluded(repo);
-  return { store, isNew };
+  return { folder, isNew };
 }
 
 function newTask(repo: Repo, config: Config, task: string | undefined) {
@@ -189,7 +189,7 @@ function nextDocument(repo: Repo, named: string | undefined, kind: string | unde
   if (!kind || !slug || !SLUG.test(kind) || !SLUG.test(slug)) {
     throw new TaskError("usage: keylight task next <kind> <slug>   e.g. keylight task next tdd retry-policy");
   }
-  const link = join(repo.worktree, LINK_DIR, currentTask(repo, named));
+  const link = join(repo.checkout, LINK_DIR, currentTask(repo, named));
   const numbers = readdirSync(link).map((name) => Number(/^(\d+)-/.exec(name)?.[1] ?? 0));
   const next = String(Math.max(0, ...numbers) + 1).padStart(2, "0");
   console.log(show(join(link, `${next}-${kind}-${slug}.md`)));

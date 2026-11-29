@@ -7,25 +7,25 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Config } from "./config";
-import { currentRepo, currentTask, linkedTasks, type Repo, storeOf, TaskError } from "./task";
+import { currentRepo, currentTask, linkedTasks, type Repo, TaskError, taskFolder } from "./task";
 
 const SCRATCH_FILE = "scratch.md";
 
-export function scratchHome(config: Config, named: string | undefined): { dir: string; label: string } {
+export function scratchHome(config: Config, named: string | undefined): { folder: string; label: string } {
   let repo: Repo;
   try {
     repo = currentRepo();
   } catch (err) {
     if (!(err instanceof TaskError)) throw err;
     const name = basename(process.cwd());
-    return { dir: join(config.root, "scratch", name), label: name };
+    return { folder: join(config.root, "scratch", name), label: name };
   }
   // One task, or the one named: its folder. Several and none named: currentTask says how to choose.
   if (named || linkedTasks(repo).length) {
     const task = currentTask(repo, named);
-    return { dir: storeOf(repo, config, task), label: task };
+    return { folder: taskFolder(repo, config, task), label: task };
   }
-  return { dir: join(config.root, repo.name, "scratch"), label: `${repo.name} (no task)` };
+  return { folder: join(config.root, repo.name, "scratch"), label: `${repo.name} (no task)` };
 }
 
 function header(label: string): string {
@@ -33,9 +33,9 @@ function header(label: string): string {
   return `---\ntype: scratch\n---\n\n# Scratch: ${label}\n`;
 }
 
-export function addEntry(home: { dir: string; label: string }, text: string): string {
-  mkdirSync(home.dir, { recursive: true });
-  const path = join(home.dir, SCRATCH_FILE);
+export function addEntry(home: { folder: string; label: string }, text: string): string {
+  mkdirSync(home.folder, { recursive: true });
+  const path = join(home.folder, SCRATCH_FILE);
   let entry = text.trim();
   if (!/^##\s/.test(entry)) entry = `## ${new Date().toLocaleString()}\n\n${entry}`;
   const current = existsSync(path) ? readFileSync(path, "utf8") : header(home.label);
@@ -50,9 +50,9 @@ export function addEntry(home: { dir: string; label: string }, text: string): st
 }
 
 /** The page's path, created empty when it does not exist yet, so its link works before the first entry. */
-export function ensurePage(home: { dir: string; label: string }): string {
-  mkdirSync(home.dir, { recursive: true });
-  const path = join(home.dir, SCRATCH_FILE);
+export function ensurePage(home: { folder: string; label: string }): string {
+  mkdirSync(home.folder, { recursive: true });
+  const path = join(home.folder, SCRATCH_FILE);
   if (!existsSync(path)) writeFileSync(path, header(home.label));
   return path;
 }

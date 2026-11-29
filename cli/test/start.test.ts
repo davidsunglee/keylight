@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { atTerminal, fakeHarness, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
 
 const today = () => new Date().toISOString().slice(0, 10);
-const taskFile = (repo: TempRepo, task: string) => readFileSync(join(repo.store(task), "task.md"), "utf8");
+const taskFile = (repo: TempRepo, task: string) => readFileSync(join(repo.folder(task), "task.md"), "utf8");
 
 interface Sent {
   url: string;

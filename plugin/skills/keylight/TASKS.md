@@ -1,37 +1,37 @@
 # Task folders
 
-Every workflow skill reads and writes one **task folder**: the documents for one piece of work, shared by every session and worktree working on it. The `keylight` command is the source of truth for where the folder is and what it holds.
+Every workflow skill reads and writes one **task folder**: the documents for one piece of work, shared by every session and checkout working on it. The `keylight` command is the source of truth for where the folder is and what it holds.
 
 ## Finding the folder
 
-`keylight task` prints the task linked to this worktree:
+`keylight task` prints the task linked to this checkout:
 
 ```text
 task   cor-310-page-offset
-dir    .artifacts/tasks/cor-310-page-offset
-store  /Users/me/Artifacts/parallax/cor-310-page-offset
+link   .artifacts/tasks/cor-310-page-offset
+folder /Users/me/Artifacts/parallax/cor-310-page-offset
 files
   01-research-questions-page-offset.md
   02-research-page-offset.md
   task.md
 ```
 
-`dir` is a symlink into the artifact store, which lives outside the repository. Read and write through `dir` as an ordinary directory. Git ignores it, so task documents stay out of every commit. A program that is handed an output path needs the `store` path instead: `codex exec -o`, for one, cannot write through the link.
+`link` is the task link: a symlink to the task folder, which lives in the artifact root outside the repository. Read and write through `link` as an ordinary directory. Git ignores it, so task documents stay out of every commit. A program that is handed an output path needs the `folder` path instead: `codex exec -o`, for one, cannot write through the link.
 
 When no task is linked, `keylight task` says so:
 
 - `keylight task list` shows the tasks already stored for this repository.
 - `keylight task new <task>` links one of those, or creates it.
 
-Name a task `<ticket>-<description>` in kebab case, such as `cor-310-page-offset`, or the description alone when there is no ticket. When the request leaves the task open, ask the user which one this is before creating anything.
+Name a task `<ticket>-<slug>` in kebab case, such as `cor-310-page-offset`, or the description alone when there is no ticket. When the request leaves the task open, ask the user which one this is before creating anything.
 
 A checkout shared by several tasks has several linked, and `keylight task` lists them. Work on the one the user named, passing `--task <task>` to `keylight task` and `keylight task next`; when they named none, ask.
 
 ## Documents
 
-Staged documents are numbered in the order they were written: `NN-<kind>-<description>.md`, where `<description>` is a 2-4 word kebab-case slug.
+Documents are numbered in the order they were written: `NN-<kind>-<slug>.md`, where `<slug>` is 2-4 kebab-case words.
 
-`keylight task next <kind> <description>` prints the path for a new one, for example `keylight task next tdd retry-policy`.
+`keylight task next <kind> <slug>` prints the path for a new one, for example `keylight task next tdd retry-policy`.
 
 | Kind | Document |
 | --- | --- |
@@ -40,16 +40,16 @@ Staged documents are numbered in the order they were written: `NN-<kind>-<descri
 | `prd` | Product requirements |
 | `tdd` | Technical design |
 | `structure-outline` | Phased implementation outline |
-| `decisions` | What a grilling conversation settled, for work implemented without a design stage |
+| `decisions` | What a grilling conversation settled, for work implemented without a design step |
 | `review-prompt` | What a review of the implementation is aimed at |
 
-The folder also holds un-numbered files: `task.md` and any ticket text (the ask), `pr-description.md`, and HTML artifacts. `review-loop/` holds the rounds of each review.
+The folder also holds un-numbered files: `task.md` (the task description) and any ticket text, `pr-description.md`, and HTML artifacts. `review-loop/` holds the rounds of each review.
 
 **`scratch.md` is not an input.** It holds the visuals shown during conversations ([`SCRATCH.md`](SCRATCH.md)); skip it when a skill tells you to read the task folder.
 
-**Precedence.** When documents disagree, the later stage wins: structure outline > TDD > PRD > research > ticket, and a decisions document outranks the ticket. For questions about how the code behaves today, the code wins.
+**Precedence.** When documents disagree, the later step's document wins: structure outline > TDD > PRD > research > ticket, and a decisions document outranks the ticket. For questions about how the code behaves today, the code wins.
 
-**Research questions are inputs to research only.** Every later stage reads the research document and skips the questions.
+**Research questions are inputs to research only.** Every later step reads the research document and skips the questions.
 
 ## Writing documents
 

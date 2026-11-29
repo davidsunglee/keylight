@@ -178,7 +178,7 @@ sequenceDiagram
 Use HTML artifacts when a concept is too complex for Mermaid or plain text, especially when you need to combine code shape, data flow, UI structure, colors, annotations, or side-by-side comparisons.
 
 **Creating HTML artifacts:**
-- Write each one as `diagram-<description>.html` and embed it in the doc, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md)
+- Write each one as `diagram-<slug>.html` and embed it in the doc, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md)
 - Keep each artifact focused on the decision at hand
 - Use realistic labels, not lorem ipsum
 </guidance>

@@ -89,7 +89,7 @@ These are intended to be **illustrative**. Not all work lends itself to this typ
 
 1. **Read the structure outline template**: [`structure-outline-template.md`](structure-outline-template.md)
 
-2. **Write the structure outline** to the path that `keylight task next structure-outline <description>` prints.
+2. **Write the structure outline** to the path that `keylight task next structure-outline <slug>` prints.
 
 3. **Run the gate**: `keylight gate structure-outline review`. What it prints is a message from the user, delivered now instead of typed. Carry it out in full, exactly as if they had sent it, and fix what it turns up in the outline.
 

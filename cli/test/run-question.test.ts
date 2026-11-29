@@ -74,11 +74,11 @@ describe.serial("an interactive step at a terminal", () => {
 
     const resumed = await keylight("run");
     expect(banners(resumed.stdout)).toEqual(["▸ tdd  claude · interactive · resuming"]);
-    expect(harness.launches()[1]?.argv).toEqual(["--resume", id, "--add-dir", repo.store("demo")]);
+    expect(harness.launches()[1]?.argv).toEqual(["--resume", id, "--add-dir", repo.folder("demo")]);
     expect(readState(repo).steps.tdd?.status).toBe("started");
 
     await keylight("run");
-    expect(harness.launches()[2]?.argv).toEqual(["--resume", id, "--add-dir", repo.store("demo")]);
+    expect(harness.launches()[2]?.argv).toEqual(["--resume", id, "--add-dir", repo.folder("demo")]);
     expect(readState(repo).steps.tdd).toMatchObject({ status: "done", session: id });
   });
 
@@ -102,8 +102,8 @@ describe.serial("an interactive step at a terminal", () => {
     writeWorkflows(
       repo,
       "workflows:\n  design: [first, second]\nsteps:\n" +
-        '  first: { skill: "kl:keylight", session: interactive }\n' +
-        '  second: { skill: "kl:keylight", session: interactive }\n',
+        '  first: { skill: "kl:keylight", mode: interactive }\n' +
+        '  second: { skill: "kl:keylight", mode: interactive }\n',
     );
     using terminal = atTerminal(["2"]);
 
@@ -179,7 +179,7 @@ describe.serial("a note for the next step", () => {
 
     const state = readState(repo);
     state.steps["implement-outline"] = { status: "done", at: "2024-01-01T00:00:00.000Z" };
-    writeFileSync(join(repo.store("demo"), ".keylight.json"), JSON.stringify(state));
+    writeFileSync(join(repo.folder("demo"), ".keylight.json"), JSON.stringify(state));
     expect(plain((await keylight("status")).stdout)).not.toContain("note:");
   });
 

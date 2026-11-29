@@ -1,6 +1,6 @@
-// Workflows, steps and profiles: what `keylight run` executes and how each
-// session is launched. Built-in definitions live in workflows.yaml beside this
-// file; <config>/workflows.yaml overrides them.
+// Settings: the workflows, steps and profiles that say what `keylight run`
+// executes and how each session is launched. Built-in definitions live in
+// workflows.yaml beside this file; <config>/workflows.yaml overrides them.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,8 +9,8 @@ export interface Step {
   /** How a question to the user names the step, e.g. "the technical design". Without one, the step's name. */
   title?: string;
   skill?: string;
-  run?: "worktree";
-  session?: "headless" | "interactive";
+  code?: "worktree";
+  mode?: "headless" | "interactive";
   in?: "checkout" | "worktree";
   produces?: string;
   phases?: string;
@@ -29,7 +29,7 @@ export interface Launch {
   subagents?: { model?: string; effort?: string };
 }
 
-export interface Workflows {
+export interface Settings {
   default: string;
   profile: string;
   workflows: Record<string, string[]>;
@@ -76,13 +76,13 @@ function mergeEntries(base: Dict, over: Dict): Dict {
   return out;
 }
 
-interface Settings {
+interface SettingsFile {
   data: Dict;
   path: string;
 }
 
 /** The user's settings over the built-in ones, field by field. Shape errors name the file they are in. */
-function mergeSettings(base: Settings, user: Settings): Workflows {
+function mergeSettings(base: SettingsFile, user: SettingsFile): Settings {
   const profiles = section(base.data, "profiles", base.path);
   for (const [name, entries] of Object.entries(section(user.data, "profiles", user.path))) {
     if (!isDict(entries)) throw new ConfigError(`${user.path}: profile "${name}" must map steps to settings`);
@@ -94,67 +94,68 @@ function mergeSettings(base: Settings, user: Settings): Workflows {
     workflows: { ...section(base.data, "workflows", base.path), ...section(user.data, "workflows", user.path) },
     steps: mergeEntries(section(base.data, "steps", base.path), section(user.data, "steps", user.path)),
     profiles,
-  } as Workflows;
+  } as Settings;
 }
 
 function stepProblem(name: string, step: unknown): string | null {
   if (!isDict(step)) return `step "${name}" must hold settings`;
-  if (!step.skill === !step.run) return `step "${name}" needs either "skill" or "run"`;
-  if (step.run && step.run !== "worktree") return `step "${name}": the only code step is "run: worktree"`;
-  if (step.skill && step.session !== "headless" && step.session !== "interactive") {
-    return `step "${name}" needs "session: headless" or "session: interactive"`;
+  if (!step.skill === !step.code) return `step "${name}" needs either "skill" or "code"`;
+  if (step.code && step.code !== "worktree") return `step "${name}": the only code step is "code: worktree"`;
+  if (step.skill && step.mode !== "headless" && step.mode !== "interactive") {
+    return `step "${name}" needs "mode: headless" or "mode: interactive"`;
   }
   return null;
 }
 
 /** Throws a ConfigError naming `where` for the first workflow, then step, that is wrong, then checks the defaults. */
-function assertWorkflowsValid(config: Workflows, where: string) {
-  for (const [name, steps] of Object.entries(config.workflows)) {
+function assertSettingsValid(settings: Settings, where: string) {
+  for (const [name, steps] of Object.entries(settings.workflows)) {
     if (!Array.isArray(steps) || !steps.length)
       throw new ConfigError(`${where}: workflow "${name}" must list its steps`);
-    const unknown = steps.find((step) => !config.steps[step]);
+    const unknown = steps.find((step) => !settings.steps[step]);
     if (unknown !== undefined) throw new ConfigError(`${where}: workflow "${name}" names an unknown step "${unknown}"`);
   }
-  for (const [name, step] of Object.entries(config.steps)) {
+  for (const [name, step] of Object.entries(settings.steps)) {
     const problem = stepProblem(name, step);
     if (problem) throw new ConfigError(`${where}: ${problem}`);
   }
-  workflowNamed(config, config.default);
-  profileNamed(config, config.profile);
+  workflowNamed(settings, settings.default);
+  profileNamed(settings, settings.profile);
 }
 
-export function loadWorkflows(configDir: string): Workflows {
+export function loadSettings(configDir: string): Settings {
   const basePath = join(import.meta.dir, "workflows.yaml");
   const userPath = join(configDir, "workflows.yaml");
   const hasUser = existsSync(userPath);
-  const config = mergeSettings(
+  const settings = mergeSettings(
     { data: readYaml(basePath), path: basePath },
     { data: hasUser ? readYaml(userPath) : {}, path: userPath },
   );
-  assertWorkflowsValid(config, hasUser ? userPath : basePath);
-  return config;
+  assertSettingsValid(settings, hasUser ? userPath : basePath);
+  return settings;
 }
 
-export function workflowNamed(config: Workflows, name: string): string[] {
-  const steps = config.workflows[name];
-  if (!steps) throw new ConfigError(`no workflow named "${name}". Known: ${Object.keys(config.workflows).join(", ")}`);
+export function workflowNamed(settings: Settings, name: string): string[] {
+  const steps = settings.workflows[name];
+  if (!steps)
+    throw new ConfigError(`no workflow named "${name}". Known: ${Object.keys(settings.workflows).join(", ")}`);
   return steps;
 }
 
 /** Why `name` cannot be used as a profile, or null when the settings define it. */
-export function profileProblem(config: Workflows, name: string): string | null {
-  if (config.profiles[name]) return null;
-  return `no profile named "${name}". Known: ${Object.keys(config.profiles).join(", ")}`;
+export function profileProblem(settings: Settings, name: string): string | null {
+  if (settings.profiles[name]) return null;
+  return `no profile named "${name}". Known: ${Object.keys(settings.profiles).join(", ")}`;
 }
 
-function profileNamed(config: Workflows, name: string): Record<string, Partial<Launch>> {
-  const problem = profileProblem(config, name);
+function profileNamed(settings: Settings, name: string): Record<string, Partial<Launch>> {
+  const problem = profileProblem(settings, name);
   if (problem) throw new ConfigError(problem);
-  return config.profiles[name]!;
+  return settings.profiles[name]!;
 }
 
-export function launchFor(config: Workflows, profileName: string, step: string): Launch {
-  const profile = profileNamed(config, profileName);
+export function launchFor(settings: Settings, profileName: string, step: string): Launch {
+  const profile = profileNamed(settings, profileName);
   const general = profile["*"] ?? {};
   const own = profile[step] ?? {};
   const harness = own.harness ?? general.harness ?? "claude";
@@ -168,9 +169,9 @@ export function launchFor(config: Workflows, profileName: string, step: string):
 }
 
 /** Every document kind a step produces, longest first, to tell `research` from `research-questions`. */
-export function documentKinds(config: Workflows): string[] {
+export function documentKinds(settings: Settings): string[] {
   const kinds = new Set<string>();
-  for (const step of Object.values(config.steps)) {
+  for (const step of Object.values(settings.steps)) {
     if (step.produces) kinds.add(step.produces);
     if (step.phases) kinds.add(step.phases);
   }

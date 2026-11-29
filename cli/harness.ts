@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FileSink } from "bun";
-import type { Launch, Step } from "./workflow";
+import type { Launch, Step } from "./settings";
 
 export interface SessionRequest {
   name: string;
@@ -15,7 +15,7 @@ export interface SessionRequest {
   launch: Launch;
   message: string;
   task: string;
-  store: string;
+  folder: string;
   resume?: string;
 }
 
@@ -80,8 +80,8 @@ function subagentEnv(launch: Launch): Record<string, string> {
   return env;
 }
 
-function claudeCommand({ name, step, launch, message, task, store, resume }: SessionRequest): Session {
-  const headless = step.session === "headless";
+function claudeCommand({ name, step, launch, message, task, folder, resume }: SessionRequest): Session {
+  const headless = step.mode === "headless";
   const id = resume ?? crypto.randomUUID();
   // The message comes first: --add-dir takes several values and would swallow it.
   const argv = resume
@@ -93,7 +93,7 @@ function claudeCommand({ name, step, launch, message, task, store, resume }: Ses
   if (launch.model) argv.push("--model", launch.model);
   if (launch.effort) argv.push("--effort", launch.effort);
   if (!resume) argv.push("--name", `${task} · ${name}`);
-  argv.push(...(launch.args ?? []), "--add-dir", store);
+  argv.push(...(launch.args ?? []), "--add-dir", folder);
   return { argv, id };
 }
 
@@ -188,14 +188,14 @@ const claude: Harness = {
   },
 };
 
-function codexCommand({ step, launch, message, store, resume }: SessionRequest): Session {
-  const headless = step.session === "headless";
+function codexCommand({ step, launch, message, folder, resume }: SessionRequest): Session {
+  const headless = step.mode === "headless";
   const argv = headless ? ["codex", "exec"] : resume ? ["codex", "resume"] : ["codex"];
   if (launch.model) argv.push("-m", launch.model);
   if (launch.effort) argv.push("-c", `model_reasoning_effort="${launch.effort}"`);
   // Codex refuses --add-dir unless the sandbox allows writing, so the task folder needs this in both modes.
   argv.push("-s", launch.permissions ?? "workspace-write");
-  argv.push("--add-dir", store, ...(launch.args ?? []), resume ?? message);
+  argv.push("--add-dir", folder, ...(launch.args ?? []), resume ?? message);
   return { argv, id: resume };
 }
 

@@ -132,7 +132,7 @@ export async function seed(input: string, name: string | undefined): Promise<See
   return { task, title: proposed.title, body: description };
 }
 
-export function taskSummary(seed: Seed, repo: string): string {
+export function taskDescription(seed: Seed, repo: string): string {
   const created = new Date().toISOString().slice(0, 10);
   const front = [`task: ${seed.task}`, `repo: ${repo}`, `created: ${created}`];
   if (seed.ticket) front.push(`ticket: ${seed.ticket}`);

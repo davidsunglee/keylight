@@ -76,7 +76,7 @@ const act = plan[step]?.shift() ?? {};
 writeFileSync(planFile, JSON.stringify(plan));
 
 for (const [path, content] of Object.entries(act.write ?? {})) {
-  const target = resolve(process.env.KEYLIGHT_TASK_DIR ?? process.cwd(), path);
+  const target = resolve(process.env.KEYLIGHT_TASK_FOLDER ?? process.cwd(), path);
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, content);
 }

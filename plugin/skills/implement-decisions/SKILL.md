@@ -1,6 +1,6 @@
 ---
 name: implement-decisions
-description: Implement a task straight from its decisions document, one committed phase at a time, with no design stage in between.
+description: Implement a task straight from its decisions document, one committed phase at a time, with no design step in between.
 disable-model-invocation: true
 ---
 

@@ -144,7 +144,7 @@ If the ticket says one thing but the PRD resolved it differently, follow the PRD
 Mockups are how you communicate visually. Use them liberally when discussing UI.
 
 **Creating mockups:**
-- Write each mockup as `mockup-<description>.html`, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md) for where it goes, how to embed it in the PRD, and how to show it in conversation
+- Write each mockup as `mockup-<slug>.html`, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md) for where it goes, how to embed it in the PRD, and how to show it in conversation
 - Check research for design system details (colors, fonts, components) - follow those patterns rather than the artifact template
 - Keep mockups focused on the decision at hand
 - Use realistic labels, not lorem ipsum
