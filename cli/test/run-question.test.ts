@@ -1,18 +1,17 @@
 // The question `keylight run` asks when an interactive session ends, and the note it can carry to the next one.
 
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Launch } from "./fakes/harness";
 import {
   banners,
   documents,
   done,
+  notesOf,
   plain,
-  readState,
+  readRecord,
   stepOf,
   valueAfter,
-  writeState,
+  writeRecord,
   writeWorkflows,
 } from "./run-support";
 import { atTerminal, fakeHarness, keylight, type TempRepo, tempRepo } from "./support";
@@ -22,7 +21,7 @@ describe.serial("an interactive step at a terminal", () => {
   const WITH_NOTE = [...PROCEED, "Yes, send a note to the next session", "No"];
 
   function setUp(repo: TempRepo) {
-    writeState(repo, done("research-questions", "research"));
+    writeRecord(repo, done("research-questions", "research"));
   }
 
   test("Enter or 1 counts the step done and starts the next; the last step asks only yes or no", async () => {
@@ -42,7 +41,7 @@ describe.serial("an interactive step at a terminal", () => {
     expect(harness.launches().map(stepOf)).toEqual(["tdd", "structure-outline"]);
     expect(harness.launches()[1]?.argv[0]).toBe("/kl:create-structure-outline");
     expect(plain(result.stdout)).toEndWith("\n\nStopped after structure-outline.\n");
-    expect(readState(repo).steps["structure-outline"]?.status).toBe("done");
+    expect(readRecord(repo).step("structure-outline")?.status).toBe("done");
   });
 
   test("2 counts the step done and stops before the next", async () => {
@@ -56,7 +55,7 @@ describe.serial("an interactive step at a terminal", () => {
     expect(result.code).toBe(0);
     expect(plain(result.stdout)).toEndWith("\nStopped before structure-outline.\nNext:  keylight run\n");
     expect(harness.launches().map(stepOf)).toEqual(["tdd"]);
-    expect(readState(repo).steps.tdd?.status).toBe("done");
+    expect(readRecord(repo).step("tdd")?.status).toBe("done");
   });
 
   test("No or ended input leaves the step open, and the next run resumes its session", async () => {
@@ -70,16 +69,16 @@ describe.serial("an interactive step at a terminal", () => {
     expect(open.code).toBe(0);
     expect(plain(open.stdout)).toEndWith("\ntdd is left open.\nNext:  keylight run\n");
     const id = valueAfter(harness.launches()[0] as Launch, "--session-id");
-    expect(readState(repo).steps.tdd).toMatchObject({ status: "started", harness: "claude", session: id });
+    expect(readRecord(repo).step("tdd")).toMatchObject({ status: "started", session: { harness: "claude", id: id } });
 
     const resumed = await keylight("run");
     expect(banners(resumed.stdout)).toEqual(["▸ tdd  claude · interactive · resuming"]);
     expect(harness.launches()[1]?.argv).toEqual(["--resume", id, "--add-dir", repo.folder("demo")]);
-    expect(readState(repo).steps.tdd?.status).toBe("started");
+    expect(readRecord(repo).step("tdd")?.status).toBe("started");
 
     await keylight("run");
     expect(harness.launches()[2]?.argv).toEqual(["--resume", id, "--add-dir", repo.folder("demo")]);
-    expect(readState(repo).steps.tdd).toMatchObject({ status: "done", session: id });
+    expect(readRecord(repo).step("tdd")).toMatchObject({ status: "done", session: { id: id } });
   });
 
   test("anything that is not one of the numbers is asked about again", async () => {
@@ -93,7 +92,7 @@ describe.serial("an interactive step at a terminal", () => {
     expect(result.code).toBe(0);
     expect(terminal.questions).toHaveLength(4);
     expect(result.stdout.split("\nType a number from 1 to 4.\n")).toHaveLength(4);
-    expect(readState(repo).steps.tdd?.status).toBe("done");
+    expect(readRecord(repo).step("tdd")?.status).toBe("done");
   });
 
   test("a step without a title is asked about by its name", async () => {
@@ -123,7 +122,7 @@ describe.serial("an interactive step at a terminal", () => {
 
     expect((await keylight("run", "--until", "tdd")).code).toBe(0);
     expect(terminal.questions).toEqual([]);
-    expect(readState(repo).steps.tdd?.status).toBe("done");
+    expect(readRecord(repo).step("tdd")?.status).toBe("done");
   });
 });
 
@@ -131,7 +130,7 @@ describe.serial("a note for the next step", () => {
   const NOTE = "A note from the user for this step: ";
 
   function setUp(repo: TempRepo) {
-    writeState(repo, done("research-questions", "research"));
+    writeRecord(repo, done("research-questions", "research"));
   }
 
   test("3 asks for a note, counts the step done and opens the next session with it", async () => {
@@ -155,31 +154,27 @@ describe.serial("a note for the next step", () => {
     expect(plain(result.stdout)).toContain(
       "\n▸ structure-outline  claude · interactive\n  note: No mocks in phase one\n",
     );
-    expect(readState(repo)).toMatchObject({
-      notes: { "structure-outline": "No mocks in phase one" },
-      steps: { tdd: { status: "done" } },
-    });
+    expect(notesOf(repo)).toEqual({ "structure-outline": "No mocks in phase one" });
+    expect(readRecord(repo).step("tdd")?.status).toBe("done");
   });
 
   test("a note skips a code step, waits for the session after it, and shows in status until that step is done", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
-    writeState(repo, done("research-questions", "research", "tdd"));
+    writeRecord(repo, done("research-questions", "research", "tdd"));
     harness.plan({ "structure-outline": [{ write: { "04-structure-outline-demo.md": "" } }] });
     using terminal = atTerminal(["3", "Run the review on every phase"]);
 
     expect((await keylight("run", "--until", "worktree")).code).toBe(0);
     expect(terminal.menus[0]?.[0]).toBe("Yes, proceed to the worktree");
     expect(terminal.questions[1]).toBe("Note for the implementation");
-    expect(readState(repo).notes).toEqual({ "implement-outline": "Run the review on every phase" });
+    expect(notesOf(repo)).toEqual({ "implement-outline": "Run the review on every phase" });
     const pending = plain((await keylight("status")).stdout);
     expect(pending).toContain(
       "\n  ▸ implement-outline   claude · interactive\n    note: Run the review on every phase\n",
     );
 
-    const state = readState(repo);
-    state.steps["implement-outline"] = { status: "done", at: "2024-01-01T00:00:00.000Z" };
-    writeFileSync(join(repo.folder("demo"), ".keylight.json"), JSON.stringify(state));
+    readRecord(repo).finishStep("implement-outline");
     expect(plain((await keylight("status")).stdout)).not.toContain("note:");
   });
 
@@ -200,13 +195,13 @@ describe.serial("a note for the next step", () => {
     expect(plain((await keylight("run")).stdout)).toEndWith(
       "\nStopped before structure-outline.\nNext:  keylight run\n",
     );
-    expect(readState(repo).notes).toBeUndefined();
+    expect(notesOf(repo)).toEqual({});
   });
 
   test("no note is offered for a step that will continue its session", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
-    writeState(repo, {
+    writeRecord(repo, {
       ...done("research-questions", "research"),
       "structure-outline": { status: "started", harness: "claude", session: "outline-session" },
     });
@@ -225,17 +220,17 @@ describe.serial("a note for the next step", () => {
 
     const dry = await keylight("run", "--note", "Use the retry design", "--until", "tdd", "--dry-run");
     expect(dry.stdout).toContain(`${NOTE}Use the retry design`);
-    expect(readState(repo).notes).toBeUndefined();
+    expect(notesOf(repo)).toEqual({});
 
     expect((await keylight("run", "--note", "Use the retry design", "--until", "tdd")).code).toBe(0);
     expect(harness.launches()[0]?.argv[0]).toBe(`/kl:create-tdd\n\n${NOTE}Use the retry design`);
-    expect(readState(repo).notes).toEqual({ tdd: "Use the retry design" });
+    expect(notesOf(repo)).toEqual({ tdd: "Use the retry design" });
   });
 
   test("--note is refused when the run starts no new session", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
-    writeState(repo, {
+    writeRecord(repo, {
       ...done("research-questions", "research"),
       tdd: { status: "started", harness: "claude", session: "tdd-session" },
     });
@@ -244,7 +239,7 @@ describe.serial("a note for the next step", () => {
       code: 1,
       stdout: documents(repo),
       stderr:
-        "keylight: tdd continues its session, which takes no opening message: " +
+        "keylight: tdd resumes its session, which takes no opening message: " +
         "type the note there, or add --fresh to start tdd over\n",
     });
     expect(await keylight("run", "--note", "Mind the cache", "--from", "worktree", "--until", "worktree")).toEqual({
@@ -253,6 +248,6 @@ describe.serial("a note for the next step", () => {
       stderr: "keylight: --note needs a step that starts a session, and this run has none\n",
     });
     expect(harness.launches()).toEqual([]);
-    expect(readState(repo).notes).toBeUndefined();
+    expect(notesOf(repo)).toEqual({});
   });
 });

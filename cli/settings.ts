@@ -120,7 +120,8 @@ function assertSettingsValid(settings: Settings, where: string) {
     if (problem) throw new ConfigError(`${where}: ${problem}`);
   }
   workflowNamed(settings, settings.default);
-  profileNamed(settings, settings.profile);
+  const problem = profileProblem(settings, settings.profile);
+  if (problem) throw new ConfigError(problem);
 }
 
 export function loadSettings(configDir: string): Settings {
@@ -135,7 +136,7 @@ export function loadSettings(configDir: string): Settings {
   return settings;
 }
 
-export function workflowNamed(settings: Settings, name: string): string[] {
+function workflowNamed(settings: Settings, name: string): string[] {
   const steps = settings.workflows[name];
   if (!steps)
     throw new ConfigError(`no workflow named "${name}". Known: ${Object.keys(settings.workflows).join(", ")}`);
@@ -143,29 +144,52 @@ export function workflowNamed(settings: Settings, name: string): string[] {
 }
 
 /** Why `name` cannot be used as a profile, or null when the settings define it. */
-export function profileProblem(settings: Settings, name: string): string | null {
+function profileProblem(settings: Settings, name: string): string | null {
   if (settings.profiles[name]) return null;
   return `no profile named "${name}". Known: ${Object.keys(settings.profiles).join(", ")}`;
 }
 
-function profileNamed(settings: Settings, name: string): Record<string, Partial<Launch>> {
-  const problem = profileProblem(settings, name);
-  if (problem) throw new ConfigError(problem);
-  return settings.profiles[name]!;
-}
-
-export function launchFor(settings: Settings, profileName: string, step: string): Launch {
-  const profile = profileNamed(settings, profileName);
+function launchFor(profile: Record<string, Partial<Launch>>, profileName: string, step: string): Launch | string {
   const general = profile["*"] ?? {};
   const own = profile[step] ?? {};
   const harness = own.harness ?? general.harness ?? "claude";
   if (harness !== "claude" && harness !== "codex") {
-    throw new ConfigError(
-      `profile "${profileName}", step "${step}": harness must be claude or codex, not "${harness}"`,
-    );
+    return `profile "${profileName}", step "${step}": harness must be claude or codex, not "${harness}"`;
   }
   // A harness's own defaults outrank "*": a model named for every step would be wrong for the other harness.
   return { ...general, ...profile[harness], ...own, harness };
+}
+
+export interface ResolvedStep {
+  name: string;
+  step: Step;
+  /** How the step's session starts. Absent for a code step, and for a session step that cannot launch. */
+  launch?: Launch;
+  /** Why a session step cannot launch under the profile. */
+  problem?: string;
+}
+
+/** A workflow's steps under one profile, in order. */
+export interface ResolvedWorkflow {
+  workflow: string;
+  profile: string;
+  steps: ResolvedStep[];
+  /** Set when the settings define no such profile; every session step then carries it as its problem. */
+  unknownProfile?: string;
+}
+
+/** Throws a ConfigError for a workflow the settings do not define; a profile's problems are returned per step. */
+export function resolveWorkflow(settings: Settings, workflow: string, profile: string): ResolvedWorkflow {
+  const unknownProfile = profileProblem(settings, profile) ?? undefined;
+  const entries = settings.profiles[profile];
+  const steps = workflowNamed(settings, workflow).map((name): ResolvedStep => {
+    const step = settings.steps[name]!;
+    if (!step.skill) return { name, step };
+    if (!entries) return { name, step, problem: unknownProfile };
+    const launch = launchFor(entries, profile, name);
+    return typeof launch === "string" ? { name, step, problem: launch } : { name, step, launch };
+  });
+  return { workflow, profile, steps, ...(unknownProfile && { unknownProfile }) };
 }
 
 /** Every document kind a step produces, longest first, to tell `research` from `research-questions`. */

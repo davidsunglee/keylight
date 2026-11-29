@@ -12,10 +12,11 @@ import {
   done,
   logs,
   plain,
-  readState,
+  readRecord,
   stepOf,
+  stepRecords,
   valueAfter,
-  writeState,
+  writeRecord,
   writeWorkflows,
 } from "./run-support";
 import { FIXTURES, fakeHarness, git, keylight, tempRepo } from "./support";
@@ -86,13 +87,12 @@ describe.serial("keylight run", () => {
       expect(launch.env.KEYLIGHT_TASK_WORKTREE).toBeUndefined();
     }
 
-    const state = readState(repo);
-    expect(Object.keys(state.steps)).toEqual(["research-questions", "research", "tdd"]);
+    const steps = stepRecords(repo);
+    expect(Object.keys(steps)).toEqual(["research-questions", "research", "tdd"]);
     for (const launch of launches) {
-      expect(state.steps[stepOf(launch) as string]).toMatchObject({
+      expect(steps[stepOf(launch) as string]).toMatchObject({
         status: "done",
-        harness: "claude",
-        session: valueAfter(launch, "--session-id"),
+        session: { harness: "claude", id: valueAfter(launch, "--session-id") },
       });
     }
     expect(new Set(launches.map((launch) => valueAfter(launch, "--session-id"))).size).toBe(3);
@@ -183,28 +183,28 @@ describe.serial("keylight run", () => {
 
     const result = await keylight("run", "--until", "tdd");
     expect(banners(result.stdout)).toEqual(["▸ tdd  claude · interactive"]);
-    const state = readState(repo);
-    expect(state).toMatchObject({ workflow: "design", profile: "default", checkout: repo.checkout });
-    expect(Object.keys(state.steps)).toEqual(["research-questions", "research", "tdd"]);
+    const record = readRecord(repo);
+    expect([record.workflow, record.profile, record.checkout]).toEqual(["design", "default", repo.checkout]);
+    expect(Object.keys(stepRecords(repo))).toEqual(["research-questions", "research", "tdd"]);
   });
 
   test("--workflow and --profile on a task under way replace the recorded ones", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     writeWorkflows(repo, 'profiles:\n  other:\n    "*": { model: sonnet }\n');
-    writeState(repo, done("research-questions", "research"));
+    writeRecord(repo, done("research-questions", "research"));
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
 
     await keylight("run", "--profile", "other", "--until", "tdd");
     expect(valueAfter(harness.launches()[0] as Launch, "--model")).toBe("sonnet");
-    expect(readState(repo).profile).toBe("other");
+    expect(readRecord(repo).profile).toBe("other");
 
     expect(await keylight("run", "--workflow", "nope")).toEqual({
       code: 1,
       stdout: documents(repo),
       stderr: 'keylight: no workflow named "nope". Known: direct, design, product\n',
     });
-    expect(readState(repo).workflow).toBe("design");
+    expect(readRecord(repo).workflow).toBe("design");
   });
 
   test("--dry-run launches nothing and writes no state, log, worktree or check result", async () => {
@@ -212,7 +212,7 @@ describe.serial("keylight run", () => {
     using harness = fakeHarness();
     const marker = join(repo.outside, "checked");
     writeWorkflows(repo, `steps:\n  pr: { check: "touch ${marker}" }\n`);
-    writeState(repo, done("research-questions", "research", "tdd", "structure-outline"));
+    writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline"));
     const before = readFileSync(join(repo.folder("demo"), ".keylight.json"), "utf8");
 
     const result = await keylight("run", "--dry-run", "--profile", "default");
@@ -248,18 +248,18 @@ describe.serial("keylight run", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     const path = join(repo.home, ".keylight/workspaces/demo/demo-repo");
-    writeState(repo, done("research-questions", "research", "tdd", "structure-outline", "worktree"));
+    writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline", "worktree"));
 
     expect(await keylight("run")).toEqual({
       code: 1,
       stdout: `${documents(repo)}demo  design workflow · default profile\n`,
       stderr:
-        "\nkeylight: implement-outline is not finished: it runs in the task's worktree, and the worktree step has not run.\n" +
+        "\nkeylight: implement-outline is not finished: it runs in the task worktree, and the worktree step has not run.\n" +
         "Next:  keylight run\n",
     });
     expect(harness.launches()).toEqual([]);
 
-    writeState(repo, done("research-questions", "research", "tdd", "structure-outline"));
+    writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline"));
     harness.plan({ pr: [{ replay: HEADLESS, write: { "05-pr-description-demo.md": "" } }] });
     const result = await keylight("run");
     expect(result.code).toBe(0);
@@ -274,9 +274,9 @@ describe.serial("keylight run", () => {
       expect(launch.cwd).toBe(path);
       expect(launch.env).toMatchObject({ KEYLIGHT_TASK_WORKTREE: path, KEYLIGHT_BASE_COMMIT: base });
     }
-    const state = readState(repo);
-    expect(state).toMatchObject({ worktree: path, base });
-    expect(DESIGN.map((step) => state.steps[step]?.status)).toEqual(DESIGN.map(() => "done"));
+    const record = readRecord(repo);
+    expect(record.taskWorktree).toEqual({ path, baseCommit: base });
+    expect(DESIGN.map((step) => record.step(step)?.status)).toEqual(DESIGN.map(() => "done"));
     expect(existsSync(join(path, ".artifacts/tasks/demo/task.md"))).toBe(true);
   });
 
@@ -345,12 +345,12 @@ describe.serial("finishing a step", () => {
     const unwritten = await run();
     expect(unwritten.code).toBe(1);
     expect(unwritten.stderr).toBe(notFinished("produce", "no notes document was written to the task folder."));
-    expect(readState(repo).steps.produce?.status).toBe("started");
+    expect(readRecord(repo).step("produce")?.status).toBe("started");
 
     expect((await run({ produce: { "01-notes-demo.md": "" } })).stderr).toBe(
       notFinished("phased", "there is no plan document."),
     );
-    expect(readState(repo).steps.produce?.status).toBe("done");
+    expect(readRecord(repo).step("produce")?.status).toBe("done");
     expect((await run({ phased: { "02-plan-demo.md": "# Plan\n" } })).stderr).toBe(
       notFinished("phased", "02-plan-demo.md has no phases."),
     );
@@ -407,7 +407,7 @@ describe.serial("finishing a step", () => {
         "It may not exist or you may not have access to it. Run --model to pick a different model.\n" +
         `Log:  ${log}\nInspect:  cd ${repo.checkout} && claude --resume ${id}\nNext:  keylight run\n`,
     );
-    expect(readState(repo).steps["research-questions"]).toMatchObject({ status: "started", session: id });
+    expect(readRecord(repo).step("research-questions")).toMatchObject({ status: "started", session: { id: id } });
 
     expect((await keylight("run")).stderr).toStartWith(
       "\nkeylight: research-questions is not finished: the session exited with status 3.\nLog:  ",
@@ -425,7 +425,10 @@ describe.serial("going back to a step", () => {
   test("--from continues a finished interactive step's session; --fresh starts a new one", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
-    writeState(repo, { ...done("research-questions", "research"), tdd: { harness: "claude", session: "tdd-session" } });
+    writeRecord(repo, {
+      ...done("research-questions", "research"),
+      tdd: { harness: "claude", session: "tdd-session" },
+    });
     writeFileSync(join(repo.folder("demo"), "03-tdd-demo.md"), "");
 
     const reopened = await keylight("run", "--from", "tdd", "--until", "tdd");
@@ -439,13 +442,13 @@ describe.serial("going back to a step", () => {
     const id = valueAfter(started, "--session-id");
     expect(id).not.toBe("tdd-session");
     expect(started.argv[0]).toBe("/kl:create-tdd");
-    expect(readState(repo).steps.tdd).toMatchObject({ status: "done", session: id });
+    expect(readRecord(repo).step("tdd")).toMatchObject({ status: "done", session: { id: id } });
   });
 
   test("--fresh starts an open step over, and only the first step of the run is reopened", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
-    writeState(repo, {
+    writeRecord(repo, {
       ...done("research-questions", "research"),
       tdd: { status: "started", harness: "claude", session: "open-tdd" },
       "structure-outline": { harness: "claude", session: "outline-session" },
@@ -464,7 +467,7 @@ describe.serial("going back to a step", () => {
   test("a headless step and a step whose harness changed start new sessions", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
-    writeState(repo, {
+    writeRecord(repo, {
       "research-questions": { harness: "claude", session: "rq-session" },
       research: {},
       tdd: { status: "started", harness: "codex", session: "codex-session" },
@@ -594,9 +597,13 @@ describe.serial("profiles", () => {
     ]);
     expect(tdd.argv).toEqual([...options, "Run the `kl:create-tdd` skill."]);
     expect(questions.env.CLAUDE_CODE_SUBAGENT_MODEL).toBeUndefined();
-    const state = readState(repo);
-    expect(state.steps["research-questions"]).toEqual({ status: "done", at: expect.any(String), harness: "codex" });
-    expect(state.steps.tdd).toMatchObject({ status: "started", harness: "codex", session: "codex-tdd" });
+    const record = readRecord(repo);
+    expect(record.step("research-questions")).toEqual({
+      status: "done",
+      changedAt: expect.any(String),
+      session: { harness: "codex" },
+    });
+    expect(record.step("tdd")).toMatchObject({ status: "started", session: { harness: "codex", id: "codex-tdd" } });
 
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
     const resumed = await keylight("run", "--until", "tdd");
@@ -620,7 +627,7 @@ describe.serial("profiles", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     writeWorkflows(repo, 'profiles:\n  default:\n    "*": { harness: codex }\n');
-    writeState(repo, done("research-questions", "research"));
+    writeRecord(repo, done("research-questions", "research"));
     harness.plan({ tdd: [{}] });
     const now = new Date();
     const today = join(
@@ -637,7 +644,11 @@ describe.serial("profiles", () => {
     writeFileSync(join(today, "notes.txt"), "");
 
     await keylight("run", "--until", "tdd");
-    expect(readState(repo).steps.tdd).toEqual({ status: "started", at: expect.any(String), harness: "codex" });
+    expect(readRecord(repo).step("tdd")).toEqual({
+      status: "started",
+      changedAt: expect.any(String),
+      session: { harness: "codex" },
+    });
   });
 
   test("an unknown profile or harness is a settings error", async () => {
@@ -648,10 +659,25 @@ describe.serial("profiles", () => {
     );
     expect(existsSync(join(repo.folder("demo"), ".keylight.json"))).toBe(false);
     writeWorkflows(repo, "profiles:\n  default:\n    research: { harness: gemini }\n");
-    writeState(repo, done("research-questions"));
+    writeRecord(repo, done("research-questions"));
     expect((await keylight("run")).stderr).toBe(
       'keylight: profile "default", step "research": harness must be claude or codex, not "gemini"\n',
     );
+  });
+
+  test("a step later in the run that cannot launch stops the run before its first step", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using harness = fakeHarness();
+    writeWorkflows(repo, "profiles:\n  default:\n    tdd: { harness: gemini }\n");
+    writeRecord(repo, done("research-questions"));
+
+    expect((await keylight("run")).stderr).toBe(
+      'keylight: profile "default", step "tdd": harness must be claude or codex, not "gemini"\n',
+    );
+    expect(harness.launches()).toEqual([]);
+    harness.plan({ research: [{ replay: HEADLESS, write: { "02-research-demo.md": "" } }] });
+    expect((await keylight("run", "--until", "research")).code).toBe(0);
+    expect(harness.launches().map(stepOf)).toEqual(["research"]);
   });
 });
 
@@ -663,18 +689,18 @@ describe.serial("a task whose worktree has been removed", () => {
     using harness = fakeHarness();
     const removed = join(repo.home, "removed");
     const path = join(repo.home, ".keylight/workspaces/demo/demo-repo");
-    writeState(repo, BEFORE_PR, { worktree: removed, base: "abc" });
+    writeRecord(repo, BEFORE_PR, { taskWorktree: { path: removed, baseCommit: "abc" } });
     harness.plan({ pr: [{ replay: HEADLESS, write: { "05-pr-description-demo.md": "" } }] });
 
     expect(await keylight("run")).toEqual({
       code: 1,
       stdout: `${documents(repo)}demo  design workflow · default profile\n`,
       stderr:
-        `\nkeylight: pr is not finished: it runs in the task's worktree, which is no longer at ${removed}.\n` +
+        `\nkeylight: pr is not finished: it runs in the task worktree, which is no longer at ${removed}.\n` +
         "Next:  keylight worktree\n",
     });
     expect(harness.launches()).toEqual([]);
-    expect(readState(repo).steps.pr).toBeUndefined();
+    expect(readRecord(repo).step("pr")).toBeUndefined();
 
     expect((await keylight("worktree")).code).toBe(0);
     expect((await keylight("run")).code).toBe(0);
@@ -684,13 +710,13 @@ describe.serial("a task whose worktree has been removed", () => {
   test("status marks the worktree removed and names the command while a step still needs it", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const removed = join(repo.home, "removed");
-    writeState(repo, BEFORE_PR, { worktree: removed });
+    writeRecord(repo, BEFORE_PR, { taskWorktree: { path: removed } });
 
     const pending = plain((await keylight("status")).stdout).split("\n");
     expect(pending[2]).toBe(`worktree  ${removed}  (removed)`);
     expect(pending.slice(-3)).toEqual(["folder    ../artifacts/demo-repo/demo", "Next:  keylight worktree", ""]);
 
-    writeState(repo, done(...DESIGN), { worktree: removed });
+    writeRecord(repo, done(...DESIGN), { taskWorktree: { path: removed } });
     const finished = plain((await keylight("status")).stdout).split("\n");
     expect(finished[2]).toBe(`worktree  ${removed}  (removed)`);
     expect(finished.slice(-2)).toEqual(["folder    ../artifacts/demo-repo/demo", ""]);
@@ -698,7 +724,7 @@ describe.serial("a task whose worktree has been removed", () => {
 
   test("status shows a worktree that is still there as before", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    writeState(repo, BEFORE_PR, { worktree: repo.checkout });
+    writeRecord(repo, BEFORE_PR, { taskWorktree: { path: repo.checkout } });
 
     const lines = plain((await keylight("status")).stdout).split("\n");
     expect(lines[2]).toBe(`worktree  ${repo.checkout}`);
@@ -713,7 +739,7 @@ describe.serial("a task whose profile has gone from the settings", () => {
   test("run names the command that records another profile, and that command continues the task", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
-    writeState(repo, done("research-questions"), { profile: "old" });
+    writeRecord(repo, done("research-questions"), { profile: "old" });
     harness.plan({ research: [{ replay: HEADLESS, write: { "02-research-demo.md": "" } }] });
 
     expect(await keylight("run", "--until", "research")).toEqual({
@@ -725,23 +751,23 @@ describe.serial("a task whose profile has gone from the settings", () => {
 
     expect((await keylight("run", "--profile", "default", "--until", "research")).code).toBe(0);
     expect(harness.launches().map(stepOf)).toEqual(["research"]);
-    expect(readState(repo).profile).toBe("default");
+    expect(readRecord(repo).profile).toBe("default");
   });
 
   test("a profile name the settings do not define is never recorded over the task's own", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using _harness = fakeHarness();
-    writeState(repo, done("research-questions"));
+    writeRecord(repo, done("research-questions"));
 
     expect((await keylight("run", "--profile", "nope")).stderr).toBe(
       'keylight: no profile named "nope". Known: default\n',
     );
-    expect(readState(repo).profile).toBe("default");
+    expect(readRecord(repo).profile).toBe("default");
   });
 
   test("a task with every step done still says so", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    writeState(repo, done(...DESIGN), { profile: "old" });
+    writeRecord(repo, done(...DESIGN), { profile: "old" });
 
     expect(await keylight("run")).toEqual({
       code: 0,
@@ -753,7 +779,7 @@ describe.serial("a task whose profile has gone from the settings", () => {
   test("status shows every step, leaves the launch of unstarted ones blank and names the fix once", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeFileSync(join(repo.folder("demo"), "01-research-questions-demo.md"), "");
-    writeState(repo, done("research-questions"), { profile: "old" });
+    writeRecord(repo, done("research-questions"), { profile: "old" });
 
     expect(await keylight("status")).toEqual({
       code: 0,
@@ -780,7 +806,7 @@ describe.serial("a task whose profile has gone from the settings", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeWorkflows(repo, "profiles:\n  default:\n    review: { harness: gemini }\n");
     writeFileSync(join(repo.folder("demo"), "03-decisions-demo.md"), "## ✅ Phase 1: a\n");
-    writeState(repo, done("grill", "worktree", "implement-decisions"), { workflow: "direct" });
+    writeRecord(repo, done("grill", "worktree", "implement-decisions"), { workflow: "direct" });
 
     expect(await keylight("status")).toEqual({
       code: 0,
@@ -809,10 +835,10 @@ describe.serial("keylight status", () => {
     writeFileSync(join(folder, "01-research-questions-demo.md"), "");
     writeFileSync(join(folder, "02-research-demo.md"), "");
     writeFileSync(join(folder, "03-decisions-demo.md"), "## ✅ Phase 1: a\n## Phase 2: b\n");
-    writeState(
+    writeRecord(
       repo,
       { grill: {}, worktree: {}, "implement-decisions": { status: "started" } },
-      { workflow: "direct", worktree: repo.outside },
+      { workflow: "direct", taskWorktree: { path: repo.outside } },
     );
 
     expect(await keylight("status")).toEqual({
@@ -837,7 +863,7 @@ describe.serial("keylight status", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeWorkflows(repo, 'profiles:\n  default:\n    "*": { harness: gemini }\n');
     writeFileSync(join(repo.folder("demo"), "03-decisions-demo.md"), "## ✅ Phase 1: a\n");
-    writeState(
+    writeRecord(
       repo,
       { ...done("grill", "worktree", "implement-decisions", "review"), pr: { status: "started" } },
       {

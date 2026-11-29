@@ -1,25 +1,11 @@
-// What the `keylight run` test files share: reading and writing a task's recorded state, and reading a run's output.
+// What the `keylight run` test files share: building and reading a task's record, and reading a run's output.
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type StepRecord, type StepSession, TaskRecord } from "../record";
+import { loadSettings } from "../settings";
 import type { Launch } from "./fakes/harness";
 import type { TempRepo } from "./support";
-
-export interface StepState {
-  status: string;
-  at: string;
-  harness?: string;
-  session?: string;
-}
-export interface State {
-  workflow: string;
-  profile: string;
-  checkout: string;
-  worktree?: string;
-  base?: string;
-  steps: Record<string, StepState>;
-  notes?: Record<string, string>;
-}
 
 export const plain = (text: string) => Bun.stripANSI(text);
 export const banners = (stdout: string) =>
@@ -28,19 +14,54 @@ export const banners = (stdout: string) =>
     .filter((line) => line.startsWith("▸ "));
 export const stepOf = (launch: Launch) => launch.env.KEYLIGHT_STEP;
 export const valueAfter = (launch: Launch, flag: string) => launch.argv[launch.argv.indexOf(flag) + 1] ?? "";
-export const readState = (repo: TempRepo, task = "demo") =>
-  JSON.parse(readFileSync(join(repo.folder(task), ".keylight.json"), "utf8")) as State;
+export function readRecord(repo: TempRepo, task = "demo"): TaskRecord {
+  const record = TaskRecord.open(repo.folder(task));
+  if (!record) throw new Error(`task ${task} has no record`);
+  return record;
+}
 
-export function writeState(repo: TempRepo, steps: Record<string, Partial<StepState>>, more: Partial<State> = {}) {
-  const at = "2024-01-01T00:00:00.000Z";
-  const state = {
-    workflow: "design",
-    profile: "default",
-    checkout: repo.checkout,
-    ...more,
-    steps: Object.fromEntries(Object.entries(steps).map(([name, step]) => [name, { status: "done", at, ...step }])),
-  };
-  writeFileSync(join(repo.folder("demo"), ".keylight.json"), JSON.stringify(state));
+/** Each step of the task's workflow with what `read` finds for it, leaving out the steps it finds nothing for. */
+function byStep<T>(repo: TempRepo, task: string, read: (record: TaskRecord, step: string) => T | undefined) {
+  const record = readRecord(repo, task);
+  const found: Record<string, T> = {};
+  for (const { name } of record.resolved(loadSettings(repo.configDir)).steps) {
+    const value = read(record, name);
+    if (value !== undefined) found[name] = value;
+  }
+  return found;
+}
+
+export const stepRecords = (repo: TempRepo, task = "demo") => byStep(repo, task, (record, step) => record.step(step));
+export const notesOf = (repo: TempRepo, task = "demo") => byStep(repo, task, (record, step) => record.note(step));
+
+interface StepFixture {
+  /** Done unless given. */
+  status?: StepRecord["status"];
+  harness?: StepSession["harness"];
+  session?: string;
+}
+
+interface RecordFixture {
+  workflow?: string;
+  /** A profile the settings may no longer define. */
+  profile?: string;
+  taskWorktree?: { path: string; baseCommit?: string };
+}
+
+/** A record for the task `demo`, made through the record module with its steps in the given state; it replaces any record there. */
+export function writeRecord(repo: TempRepo, steps: Record<string, StepFixture>, more: RecordFixture = {}) {
+  rmSync(join(repo.folder("demo"), ".keylight.json"), { force: true });
+  const loaded = loadSettings(repo.configDir);
+  const profile = more.profile ?? loaded.profile;
+  const settings = loaded.profiles[profile] ? loaded : { ...loaded, profiles: { ...loaded.profiles, [profile]: {} } };
+  const workflow = more.workflow ?? "design";
+  const record = TaskRecord.create(repo.folder("demo"), { workflow, profile, checkout: repo.checkout }, settings)!;
+  for (const [name, { status = "done", harness, session }] of Object.entries(steps)) {
+    if (harness || status === "started") record.openStep(name, { harness: harness ?? "claude", id: session });
+    if (status === "done") record.finishStep(name);
+  }
+  const worktree = more.taskWorktree;
+  if (worktree) record.recordTaskWorktree({ path: worktree.path, baseCommit: worktree.baseCommit ?? "base" }, settings);
 }
 
 export const documents = (repo: TempRepo) => `Documents: http://localhost:${repo.viewer.port}/view/demo-repo/demo\n`;

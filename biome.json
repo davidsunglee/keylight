@@ -137,6 +137,26 @@
           }
         }
       }
+    },
+    {
+      "includes": ["cli/record.ts", "cli/settings.ts", "cli/documents.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../**", "./*", "!./record", "!./settings", "!./documents", "!./config"],
+                    "message": "The task record, settings and documents depend only on each other and config, so every entry point can share them."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }
