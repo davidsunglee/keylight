@@ -11,23 +11,6 @@ import { ConfigError, type Launch, type ResolvedWorkflow, resolveWorkflow, type 
 
 const RECORD_FILE = ".keylight.json";
 
-interface StoredStep {
-  status: "started" | "done";
-  at: string;
-  harness?: Launch["harness"];
-  session?: string;
-}
-
-interface Stored {
-  workflow: string;
-  profile: string;
-  checkout: string;
-  worktree?: string;
-  base?: string;
-  steps: Record<string, StoredStep>;
-  notes?: Record<string, string>;
-}
-
 export interface StepSession {
   harness: Launch["harness"];
   /** Absent until the harness reports it. */
@@ -35,7 +18,7 @@ export interface StepSession {
 }
 
 export interface StepRecord {
-  status: "started" | "done";
+  status: "open" | "done";
   changedAt: string;
   session?: StepSession;
 }
@@ -43,6 +26,15 @@ export interface StepRecord {
 export interface TaskWorktree {
   path: string;
   baseCommit: string;
+}
+
+interface Stored {
+  workflow: string;
+  profile: string;
+  checkout: string;
+  taskWorktree?: TaskWorktree;
+  steps: Record<string, StepRecord>;
+  notes?: Record<string, string>;
 }
 
 /** Whether the worktree step has created the task worktree, and whether it is still on disk. */
@@ -107,7 +99,7 @@ export class TaskRecord {
     const stored: Stored = { workflow: target.workflow, profile: target.profile, checkout: target.checkout, steps: {} };
     for (const { name, step } of resolved.steps) {
       if (!step.produces || !findDocument(folder, step.produces, settings)) break;
-      stored.steps[name] = { status: "done", at: now() };
+      stored.steps[name] = { status: "done", changedAt: now() };
     }
     if (!dryRun) writeStored(folder, stored);
     return new TaskRecord(folder, stored, dryRun);
@@ -144,21 +136,17 @@ export class TaskRecord {
   }
 
   get taskWorktree(): TaskWorktree | undefined {
-    const { worktree, base } = this.stored;
-    return worktree ? { path: worktree, baseCommit: base ?? "" } : undefined;
+    return this.stored.taskWorktree;
   }
 
   taskWorktreeState(): TaskWorktreeState {
-    const { worktree } = this.stored;
+    const worktree = this.stored.taskWorktree;
     if (!worktree) return "absent";
-    return existsSync(worktree) ? "present" : "removed";
+    return existsSync(worktree.path) ? "present" : "removed";
   }
 
   step(name: string): StepRecord | undefined {
-    const stored = this.stored.steps[name];
-    if (!stored) return undefined;
-    const { status, at, harness, session } = stored;
-    return { status, changedAt: at, ...(harness && { session: { harness, ...(session && { id: session }) } }) };
+    return this.stored.steps[name];
   }
 
   isDone(name: string): boolean {
@@ -193,11 +181,12 @@ export class TaskRecord {
   }
 
   openStep(name: string, session: StepSession) {
-    this.changeStep(name, "started", { harness: session.harness, session: session.id });
+    this.changeStep(name, "open", (step) => ({ ...step, session }));
   }
 
+  /** The id of the session `openStep` started, once its harness reports it. */
   recordSession(name: string, id: string) {
-    this.changeStep(name, "started", { session: id });
+    this.changeStep(name, "open", (step) => ({ ...step, ...(step.session && { session: { ...step.session, id } }) }));
   }
 
   finishStep(name: string) {
@@ -208,9 +197,8 @@ export class TaskRecord {
   recordTaskWorktree(worktree: TaskWorktree, settings: Settings) {
     const creators = this.resolved(settings).steps.filter(({ step }) => step.code === "worktree");
     this.change((stored) => {
-      stored.worktree = worktree.path;
-      stored.base = worktree.baseCommit;
-      for (const { name } of creators) stored.steps[name] = { status: "done", at: now() };
+      stored.taskWorktree = worktree;
+      for (const { name } of creators) stored.steps[name] = { status: "done", changedAt: now() };
     });
   }
 
@@ -221,9 +209,14 @@ export class TaskRecord {
     });
   }
 
-  private changeStep(name: string, status: StoredStep["status"], more: Partial<StoredStep> = {}) {
+  private changeStep(
+    name: string,
+    status: StepRecord["status"],
+    update: (step: Partial<StepRecord>) => Partial<StepRecord> = (step) => step,
+  ) {
     this.change((stored) => {
-      stored.steps[name] = { ...stored.steps[name], ...more, status, at: now() };
+      const { session } = update(stored.steps[name] ?? {});
+      stored.steps[name] = { status, changedAt: now(), ...(session && { session }) };
     });
   }
 
