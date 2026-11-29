@@ -110,7 +110,7 @@ Pick up at the first phase whose title has no ✅. That phase may be partly done
 - no starting commit under its title: it has not begun
 - unchecked automated checkboxes: the implementer did not finish, so dispatch it again
 - `git status --short` lists changes: it is implemented and not yet committed
-- otherwise it is committed. Where it gets a review, the task folder's `review-loop/phase-N/` shows how far that went: no folder means the review has not started, and it is finished when the latest round's `findings.json` has the verdict `clean`. Running `kl:review-loop` on the same boundary continues an unfinished one.
+- otherwise it is committed. Where it gets a review, the task folder's `reviews/phase-N/` shows how far that went: no folder means the review has not started, and it is finished when the latest round's `findings.json` has the verdict `clean`. Running `kl:review-loop` on the same boundary continues an unfinished one.
 
 ### Handling Issues
 

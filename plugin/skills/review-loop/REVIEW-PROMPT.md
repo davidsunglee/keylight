@@ -30,4 +30,4 @@ The implementer, as its last act. The agent that just made the change knows whic
 
 ## Conventions
 
-Write it to the path that `keylight task next review-prompt <slug>` prints, which gives it the next number in the task folder's `review-prompts/`. Carry front matter — `task`, `type`, `repo`, `branch`, `base`, `head`, and `follows` naming the prompt this one picks up from — and match the depth of the sibling artifacts. A prompt that supersedes an earlier review says so; one that only extends its range says that instead, and gives the range.
+Write it to the path that `keylight task next review-prompt <slug>` prints, which gives it the next number in the task folder's `reviews/`. Carry front matter — `task`, `type`, `repo`, `branch`, `base`, `head`, and `follows` naming the prompt this one picks up from — and match the depth of the sibling artifacts. A prompt that supersedes an earlier review says so; one that only extends its range says that instead, and gives the range.

@@ -31,10 +31,10 @@ describe("findDocument", () => {
   test("looks for a kind kept in its own folder in that folder", () => {
     using folder = tempDir();
     expect(findDocument(folder.path, "review-prompt", builtIn)).toBeNull();
-    mkdirSync(join(folder.path, "review-prompts"));
-    writeFileSync(join(folder.path, "review-prompts", "02-review-prompt-b.md"), "");
+    mkdirSync(join(folder.path, "reviews"));
+    writeFileSync(join(folder.path, "reviews", "02-review-prompt-b.md"), "");
     writeFileSync(join(folder.path, "03-review-prompt-top.md"), "");
-    expect(findDocument(folder.path, "review-prompt", builtIn)).toBe(join("review-prompts", "02-review-prompt-b.md"));
+    expect(findDocument(folder.path, "review-prompt", builtIn)).toBe(join("reviews", "02-review-prompt-b.md"));
     expect(findDocument(folder.path, "tdd", builtIn)).toBeNull();
   });
 });

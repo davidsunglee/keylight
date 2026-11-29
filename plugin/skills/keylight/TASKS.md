@@ -41,12 +41,12 @@ Documents are numbered in the order they were written: `NN-<kind>-<slug>.md`, wh
 | `tdd` | Technical design |
 | `structure-outline` | Phased implementation outline |
 | `decisions` | What a grilling conversation settled, for work implemented without a design step |
-| `review-prompt` | What one review of the implementation is aimed at; kept in `review-prompts/` |
+| `review-prompt` | What one review of the implementation is aimed at; kept in `reviews/` |
 | `pr-description` | The pull request's description, as `pr-description.md` |
 
-Review prompts can be many, so they live in the `review-prompts/` folder, numbered there in their own sequence; `keylight task next review-prompt <slug>` prints a path inside it.
+Everything about reviews lives in the `reviews/` folder: the review prompts, numbered there in their own sequence (`keylight task next review-prompt <slug>` prints a path inside it), and beside them a folder per review holding its rounds.
 
-The folder also holds un-numbered files: `task.md` (the task description), any ticket text, and HTML artifacts. `review-loop/` holds the rounds of each review.
+The folder also holds un-numbered files: `task.md` (the task description), any ticket text, and HTML artifacts.
 
 **`scratch.md` is not an input.** It holds the visuals shown during conversations ([`SCRATCH.md`](SCRATCH.md)); skip it when a skill tells you to read the task folder.
 

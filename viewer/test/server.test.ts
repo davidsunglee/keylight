@@ -86,6 +86,9 @@ function buildFixture() {
     "keylight/add-gates/pic.png": "png",
     "keylight/add-gates/notes.txt": "not listed",
     "keylight/add-gates/.draft.md": "hidden",
+    "keylight/add-gates/task.md": "# Add gates\n",
+    "keylight/add-gates/pr-description.md": "# PR\n",
+    "keylight/add-gates/reviews/01-review-prompt-phase-1.md": "# Review prompt\n",
     "keylight/empty/readme.txt": "no documents",
   });
   plant(10 * MINUTE, { "a/b/c/notes.md": "# Three levels down\n", "a/b/c/d/deep.md": "# Too deep\n" });
@@ -271,7 +274,8 @@ describe("the index", () => {
         '<span class="when">keylight &middot; just now</span></div><div class="chips">' +
         '<a class="chip" href="/view/keylight/add-gates/01-research-gates.md">Research</a>' +
         '<a class="chip" href="/view/keylight/add-gates/02-tdd-gates.md">TDD</a>' +
-        '<a class="chip more" href="/view/keylight/add-gates">+3</a></div></li>',
+        '<a class="chip" href="/view/keylight/add-gates/pr-description.md">PR</a>' +
+        '<a class="chip more" href="/view/keylight/add-gates">+4</a></div></li>',
     );
     expect(cards[1]).toContain('<span class="when">a/b &middot; 10m ago</span>');
     expect(cards[2]).toContain('<span class="when">keylight &middot; 2h ago</span>');
@@ -373,12 +377,18 @@ describe("documents and directories", () => {
         '<span class="num">01</span><span class="label">Research</span></a></li>' +
         '<li><a href="/view/keylight/add-gates/02-tdd-gates.md" title="02-tdd-gates.md">' +
         '<span class="num">02</span><span class="label">TDD</span></a></li>' +
+        '<li><a href="/view/keylight/add-gates/reviews" title="reviews">' +
+        '<span class="num"></span><span class="label">Reviews</span></a></li>' +
+        '<li><a href="/view/keylight/add-gates/pr-description.md" title="pr-description.md">' +
+        '<span class="num"></span><span class="label">PR</span></a></li>' +
         '<li><a href="/raw/keylight/add-gates/chart.svg" target="_blank" rel="noopener" title="chart.svg">' +
         '<span class="num"></span><span class="label">chart.svg</span><span class="tag">image</span></a></li>' +
         '<li><a href="/raw/keylight/add-gates/page.html" target="_blank" rel="noopener" title="page.html">' +
         '<span class="num"></span><span class="label">page.html</span><span class="tag">html</span></a></li>' +
         '<li><a href="/raw/keylight/add-gates/pic.png" target="_blank" rel="noopener" title="pic.png">' +
-        '<span class="num"></span><span class="label">pic.png</span><span class="tag">image</span></a></li></ul>',
+        '<span class="num"></span><span class="label">pic.png</span><span class="tag">image</span></a></li>' +
+        '<li><a href="/view/keylight/add-gates/task.md" title="task.md">' +
+        '<span class="num"></span><span class="label">task</span></a></li></ul>',
     );
     expect(body).toContain(
       '<ul class="outline"><li class="l2"><details open><summary><span class="fold-mark" aria-hidden="true"></span>' +

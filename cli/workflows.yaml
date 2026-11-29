@@ -96,7 +96,7 @@ steps:
       - Boundary: implementation
     check: >-
       jq -e '.verdict == "clean"'
-      "$(ls -d "$KEYLIGHT_TASK_FOLDER"/review-loop/implementation/round-* | sort | tail -1)/findings.json"
+      "$(ls -d "$KEYLIGHT_TASK_FOLDER"/reviews/implementation/round-* | sort | tail -1)/findings.json"
   pr:
     title: the pull request
     skill: kl:describe-pr

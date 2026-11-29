@@ -11,7 +11,7 @@ import {
   watch,
 } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
-import { BUILT_IN_KINDS, builtInKind, type DocumentName, parseDocumentName } from "../core/documents";
+import { BUILT_IN_KINDS, builtInKind, type DocumentName, kindOfFolder, parseDocumentName } from "../core/documents";
 import { EMBED_SANDBOX, escapeHtml, IMAGE_EXT, type OutlineItem, renderMarkdown, urlPath } from "./render";
 import { loadThemes, type ThemeSet, themeCss } from "./themes";
 
@@ -343,22 +343,36 @@ function crumbs(rel: string, taskName?: string): string {
   return ['<a href="/" class="home">Artifacts</a>', ...links].join('<span class="sep">/</span>');
 }
 
+/**
+ * Where an entry sits in a task's file list: numbered documents in the order they were written, then the folders
+ * and unnumbered documents of built-in kinds in workflow order, then everything else.
+ */
+function fileRank(e: Entry): [group: number, position: number] {
+  if (e.kind !== "dir" && /^\d+-/.test(e.name)) return [0, 0];
+  const kind = e.kind === "dir" ? kindOfFolder(e.name) : builtInKind(docKind(e.name)?.kind ?? "");
+  return kind ? [1, BUILT_IN_KINDS.indexOf(kind)] : [2, 0];
+}
+
+function fileLabel(e: Entry, number: string): string {
+  if (e.kind === "dir") return kindOfFolder(e.name)?.folder?.label ?? `${e.name}/`;
+  const doc = docKind(e.name);
+  return doc ? kindLabel(doc.kind) : e.name.replace(/\.(md|mdx)$/, "").slice(number ? number.length + 1 : 0);
+}
+
 function fileList(entries: Entry[], current: string): string {
-  const items = entries
-    .filter((e) => e.kind !== "dir")
-    .map((e) => {
-      const doc = docKind(e.name);
-      const number = /^(\d+)-/.exec(e.name)?.[1] ?? "";
-      const stem = e.name.replace(/\.(md|mdx)$/, "").slice(number ? number.length + 1 : 0);
-      const label = doc ? kindLabel(doc.kind) : stem;
-      const active = e.rel === current ? ' class="active" aria-current="page"' : "";
-      const external = e.kind === "doc" ? "" : ' target="_blank" rel="noopener"';
-      return (
-        `<li><a href="${entryHref(e)}"${active}${external} title="${escapeHtml(e.name)}">` +
-        `<span class="num">${number}</span><span class="label">${escapeHtml(label)}</span>` +
-        `${e.kind === "doc" ? "" : `<span class="tag">${e.kind}</span>`}</a></li>`
-      );
-    });
+  const ranked = entries.map((e) => ({ e, rank: fileRank(e) }));
+  ranked.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
+  const items = ranked.map(({ e }) => {
+    const number = e.kind === "dir" ? "" : (/^(\d+)-/.exec(e.name)?.[1] ?? "");
+    const opensHere = e.kind === "doc" || e.kind === "dir";
+    const active = e.rel === current ? ' class="active" aria-current="page"' : "";
+    const external = opensHere ? "" : ' target="_blank" rel="noopener"';
+    return (
+      `<li><a href="${entryHref(e)}"${active}${external} title="${escapeHtml(e.name)}">` +
+      `<span class="num">${number}</span><span class="label">${escapeHtml(fileLabel(e, number))}</span>` +
+      `${opensHere ? "" : `<span class="tag">${e.kind}</span>`}</a></li>`
+    );
+  });
   return `<ul class="files">${items.join("")}</ul>`;
 }
 

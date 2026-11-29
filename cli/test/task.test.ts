@@ -22,7 +22,7 @@ describe.serial("keylight task", () => {
     for (const file of ["10-review-demo.md", "02-tdd-demo.md", "01-research-demo.md", ".keylight.json"]) {
       writeFileSync(join(folder, file), "");
     }
-    mkdirSync(join(folder, "review-loop"));
+    mkdirSync(join(folder, "reviews"));
 
     const expected = [
       "task   demo",
@@ -32,7 +32,7 @@ describe.serial("keylight task", () => {
       "  01-research-demo.md",
       "  02-tdd-demo.md",
       "  10-review-demo.md",
-      "  review-loop/",
+      "  reviews/",
       "  task.md",
       "",
     ].join("\n");
@@ -138,12 +138,12 @@ describe.serial("keylight task", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeFileSync(join(repo.folder("demo"), "04-structure-outline-x.md"), "");
     expect((await keylight("task", "next", "review-prompt", "phase-1")).stdout).toBe(
-      ".artifacts/tasks/demo/review-prompts/01-review-prompt-phase-1.md\n",
+      ".artifacts/tasks/demo/reviews/01-review-prompt-phase-1.md\n",
     );
-    expect(existsSync(join(repo.folder("demo"), "review-prompts"))).toBe(true);
-    writeFileSync(join(repo.folder("demo"), "review-prompts", "01-review-prompt-phase-1.md"), "");
+    expect(existsSync(join(repo.folder("demo"), "reviews"))).toBe(true);
+    writeFileSync(join(repo.folder("demo"), "reviews", "01-review-prompt-phase-1.md"), "");
     expect((await keylight("task", "next", "review-prompt", "phase-2")).stdout).toBe(
-      ".artifacts/tasks/demo/review-prompts/02-review-prompt-phase-2.md\n",
+      ".artifacts/tasks/demo/reviews/02-review-prompt-phase-2.md\n",
     );
     expect((await keylight("task", "next", "tdd", "retry")).stdout).toBe(".artifacts/tasks/demo/05-tdd-retry.md\n");
   });

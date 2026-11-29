@@ -191,7 +191,7 @@ function nextDocument(repo: Repo, named: string | undefined, kind: string | unde
     throw new TaskError("usage: keylight task next <kind> <slug>   e.g. keylight task next tdd retry-policy");
   }
   const link = join(repo.checkout, LINK_DIR, currentTask(repo, named));
-  const inner = builtInKind(kind)?.folder;
+  const inner = builtInKind(kind)?.folder?.name;
   const dir = inner ? join(link, inner) : link;
   // Created now, so a program handed the path can write the file without making its folder.
   mkdirSync(dir, { recursive: true });
