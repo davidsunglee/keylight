@@ -8,7 +8,7 @@ export interface DocumentKind {
   /** How the viewer names the kind. */
   label: string;
   /** A folder of the task folder that holds every document of the kind, for a kind that would crowd the folder. */
-  folder?: string;
+  folder?: { name: string; label: string };
 }
 
 /** The kinds keylight's own skills write, in workflow order. */
@@ -19,12 +19,18 @@ export const BUILT_IN_KINDS: readonly DocumentKind[] = [
   { kind: "tdd", label: "TDD" },
   { kind: "structure-outline", label: "Outline" },
   { kind: "decisions", label: "Decisions" },
-  { kind: "review-prompt", label: "Review prompt", folder: "review-prompts" },
+  // The review loop keeps each review's rounds in a folder of its own beside them, named for the review.
+  { kind: "review-prompt", label: "Review prompt", folder: { name: "reviews", label: "Reviews" } },
   { kind: "pr-description", label: "PR" },
 ];
 
 export function builtInKind(kind: string): DocumentKind | undefined {
   return BUILT_IN_KINDS.find((known) => known.kind === kind);
+}
+
+/** The built-in kind whose documents a folder of that name holds. */
+export function kindOfFolder(name: string): DocumentKind | undefined {
+  return BUILT_IN_KINDS.find((known) => known.folder?.name === name);
 }
 
 export interface DocumentName {

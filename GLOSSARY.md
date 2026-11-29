@@ -135,7 +135,7 @@ The short kebab-case part of a document's file name that tells documents of one 
 _Avoid_: description
 
 **Review prompt**:
-A document saying what one review of the implementation is aimed at; a task's review prompts are kept together in its `review-prompts/` folder.
+A document saying what one review of the implementation is aimed at; a task's review prompts are kept in its `reviews/` folder, beside the rounds of each review.
 
 **Phase**:
 A numbered section of a structure outline or decisions document, marked ✅ when done.

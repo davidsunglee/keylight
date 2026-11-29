@@ -17,7 +17,7 @@ function documentKinds(settings: Settings): string[] {
 
 /** The newest document of `kind` in the task folder, as a path inside it, or null when there is none. */
 export function findDocument(folder: string, kind: string, settings: Settings): string | null {
-  const inner = builtInKind(kind)?.folder;
+  const inner = builtInKind(kind)?.folder?.name;
   const dir = inner ? join(folder, inner) : folder;
   if (!existsSync(dir)) return null;
   const name = newestDocument(readdirSync(dir), kind, documentKinds(settings));
