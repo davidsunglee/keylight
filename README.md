@@ -380,13 +380,17 @@ These tools drive headless WebKit, the engine behind Safari on Mac and iPhone
 hold one document per thing the viewer renders; a new rendering feature adds one.
 
 ```sh
-# Start a viewer over the committed fixtures and render-check them at desktop and phone width.
+# Start a viewer over the committed fixtures and render-check them at desktop and phone width,
+# then check live updates at each width.
 bun run check:browser
 
 # Render every document that has a diagram (every document with --all) in a running viewer;
 # report failed or missing diagrams, a document route that answers other than 200 (a redirect included),
 # artifacts not found or not loading, script errors and sideways overflow. Documents are .md and .mdx files.
 bun viewer/test/render-check.ts --root <dir> [--port N] [--mobile] [--all] [--match TEXT] [--limit N] [--shots DIR]
+
+# Check that an open document shows a change its stream never reported. Starts its own viewer.
+bun viewer/test/live-check.ts [--mobile]
 
 # Screenshot one page.
 bun viewer/test/shot.ts /view/<path> out.png [--mobile] [--dark] [--at CSS] [--theme NAME]

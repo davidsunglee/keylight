@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // The browser gate: starts a viewer over the committed fixtures on a spare
 // port, runs render-check.ts at desktop and iPhone 15 widths against it, and
-// stops the viewer whatever the outcome. Takes no arguments.
+// stops the viewer whatever the outcome. At each width it also runs
+// live-check.ts, which brings its own viewer. Takes no arguments.
 //
 //   bun run check:browser
 
@@ -59,6 +60,9 @@ try {
       console.log(`\n${pass.name}`);
       const status = await run([join(import.meta.dir, "render-check.ts"), ...viewerArgs, "--all", ...pass.args]);
       if (status !== 0) failed.push(pass.name);
+      if (interrupted) break;
+      const live = await run([join(import.meta.dir, "live-check.ts"), ...pass.args]);
+      if (live !== 0) failed.push(`${pass.name} live updates`);
     }
   }
 } finally {

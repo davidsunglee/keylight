@@ -485,12 +485,19 @@ events.addEventListener("theme", reloadThemeCss);
 
 if (watching) {
   const live = document.getElementById("live");
-  events.addEventListener("open", () => (live.hidden = false));
+  const catchUp = () => refresh().catch(console.error);
+  events.addEventListener("open", () => {
+    live.hidden = false;
+    // The stream reports nothing from before it opened, and the viewer's watch
+    // can miss a change in its first moments: read the document now and again shortly.
+    catchUp();
+    setTimeout(catchUp, 1000);
+  });
   events.addEventListener("error", () => (live.hidden = true));
-  events.addEventListener("change", () => refresh().catch(console.error));
+  events.addEventListener("change", catchUp);
   // A phone that slept through an update catches up when it wakes.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") refresh().catch(console.error);
+    if (document.visibilityState === "visible") catchUp();
   });
 }
 
