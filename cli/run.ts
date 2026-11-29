@@ -392,14 +392,29 @@ function concludeStep(name: string, step: Step, ctx: RunContext, cwd: string, ne
   return answer.outcome;
 }
 
+/** The recorded worktree, when it is no longer on disk. */
+function removedWorktree(state: State): string | undefined {
+  return state.worktree && !existsSync(state.worktree) ? state.worktree : undefined;
+}
+
+/** Why a step that runs in the task's worktree cannot start. */
+function worktreeProblem(state: State): Problem | null {
+  if (!state.worktree) return { problem: `it runs in the task's worktree, and the worktree step has not run` };
+  if (!removedWorktree(state)) return null;
+  return {
+    problem: `it runs in the task's worktree, which is no longer at ${state.worktree}`,
+    next: "keylight worktree",
+  };
+}
+
 async function runStep(name: string, ctx: RunContext, run: StepRun): Promise<Outcome> {
   const step = ctx.workflows.steps[name]!;
   if (step.run === "worktree") return runWorktreeStep(name, ctx, run.dryRun);
 
   const launch = launchFor(ctx.workflows, ctx.state.profile, name);
   const inWorktree = step.in === "worktree";
-  if (inWorktree && !ctx.state.worktree && !run.dryRun)
-    return { problem: `it runs in the task's worktree, and the worktree step has not run` };
+  const missing = inWorktree && !run.dryRun ? worktreeProblem(ctx.state) : null;
+  if (missing) return missing;
   const cwd = inWorktree ? (ctx.state.worktree ?? "<worktree>") : ctx.state.checkout;
   const request = sessionRequest(name, step, launch, cwd, ctx, run.entry);
   const harness = HARNESSES[launch.harness];
@@ -504,7 +519,11 @@ function reportStop(step: string, outcome: Exclude<Outcome, "done">, next: strin
   }
   const why = /[.!?]$/.test(outcome.problem) ? outcome.problem : `${outcome.problem}.`;
   console.error(
-    [`\nkeylight: ${step} is not finished: ${why}`, ...(outcome.details ?? []), nextLine("keylight run")].join("\n"),
+    [
+      `\nkeylight: ${step} is not finished: ${why}`,
+      ...(outcome.details ?? []),
+      nextLine(outcome.next ?? "keylight run"),
+    ].join("\n"),
   );
   return 1;
 }
@@ -598,6 +617,12 @@ function printSteps(state: State, store: string, workflows: Workflows): string[]
   return [...problems];
 }
 
+function worktreeStillNeeded(state: State, workflows: Workflows): boolean {
+  return workflowNamed(workflows, state.workflow).some(
+    (name) => state.steps[name]?.status !== "done" && workflows.steps[name]?.in === "worktree",
+  );
+}
+
 export function printStatus(config: Config, workflows: Workflows, named: string | undefined): number {
   const repo = currentRepo();
   const task = currentTask(repo, named);
@@ -609,9 +634,11 @@ export function printStatus(config: Config, workflows: Workflows, named: string 
     return 0;
   }
   console.log(`workflow  ${state.workflow}  (profile ${state.profile})`);
-  if (state.worktree) console.log(`worktree  ${state.worktree}`);
+  const removed = removedWorktree(state);
+  if (state.worktree) console.log(`worktree  ${state.worktree}${removed ? "  (removed)" : ""}`);
   const problems = printSteps(state, store, workflows);
   console.log(`store     ${relative(process.cwd(), store) || "."}`);
+  if (removed && worktreeStillNeeded(state, workflows)) console.log(nextLine("keylight worktree"));
   for (const problem of problems) console.log(problem);
   if (problems.length && profileProblem(workflows, state.profile)) console.log(profileFix(workflows));
   return 0;

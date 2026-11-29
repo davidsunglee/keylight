@@ -29,6 +29,8 @@ export interface Problem {
   problem: string;
   /** Where to look, such as the session's log. */
   details?: string[];
+  /** The command that clears the problem, when running the workflow again would only meet it again. */
+  next?: string;
 }
 
 export interface SessionIo {

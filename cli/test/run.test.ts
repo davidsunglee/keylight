@@ -655,6 +655,57 @@ describe.serial("profiles", () => {
   });
 });
 
+describe.serial("a task whose worktree has been removed", () => {
+  const BEFORE_PR = done("research-questions", "research", "tdd", "structure-outline", "worktree", "implement-outline");
+
+  test("run refuses a step that works there before starting it, and the worktree command brings it back", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using harness = fakeHarness();
+    const removed = join(repo.home, "removed");
+    const path = join(repo.home, ".keylight/workspaces/demo/demo-repo");
+    writeState(repo, BEFORE_PR, { worktree: removed, base: "abc" });
+    harness.plan({ pr: [{ replay: HEADLESS, write: { "05-pr-description-demo.md": "" } }] });
+
+    expect(await keylight("run")).toEqual({
+      code: 1,
+      stdout: `${documents(repo)}demo  design workflow · default profile\n`,
+      stderr:
+        `\nkeylight: pr is not finished: it runs in the task's worktree, which is no longer at ${removed}.\n` +
+        "Next:  keylight worktree\n",
+    });
+    expect(harness.launches()).toEqual([]);
+    expect(readState(repo).steps.pr).toBeUndefined();
+
+    expect((await keylight("worktree")).code).toBe(0);
+    expect((await keylight("run")).code).toBe(0);
+    expect(harness.launches().map((launch) => [stepOf(launch), launch.cwd])).toEqual([["pr", path]]);
+  });
+
+  test("status marks the worktree removed and names the command while a step still needs it", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    const removed = join(repo.home, "removed");
+    writeState(repo, BEFORE_PR, { worktree: removed });
+
+    const pending = plain((await keylight("status")).stdout).split("\n");
+    expect(pending[2]).toBe(`worktree  ${removed}  (removed)`);
+    expect(pending.slice(-3)).toEqual(["store     ../artifacts/demo-repo/demo", "Next:  keylight worktree", ""]);
+
+    writeState(repo, done(...DESIGN), { worktree: removed });
+    const finished = plain((await keylight("status")).stdout).split("\n");
+    expect(finished[2]).toBe(`worktree  ${removed}  (removed)`);
+    expect(finished.slice(-2)).toEqual(["store     ../artifacts/demo-repo/demo", ""]);
+  });
+
+  test("status shows a worktree that is still there as before", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    writeState(repo, BEFORE_PR, { worktree: repo.worktree });
+
+    const lines = plain((await keylight("status")).stdout).split("\n");
+    expect(lines[2]).toBe(`worktree  ${repo.worktree}`);
+    expect(lines.at(-2)).toBe("store     ../artifacts/demo-repo/demo");
+  });
+});
+
 describe.serial("a task whose profile has gone from the settings", () => {
   const GONE = 'no profile named "old". Known: default';
   const FIX = "Next:  keylight run --profile default";
@@ -761,7 +812,7 @@ describe.serial("keylight status", () => {
     writeState(
       repo,
       { grill: {}, worktree: {}, "implement-decisions": { status: "started" } },
-      { workflow: "direct", worktree: join(repo.outside, "wt") },
+      { workflow: "direct", worktree: repo.outside },
     );
 
     expect(await keylight("status")).toEqual({
@@ -769,7 +820,7 @@ describe.serial("keylight status", () => {
       stdout: [
         "task      demo",
         "workflow  direct  (profile default)",
-        `worktree  ${join(repo.outside, "wt")}`,
+        `worktree  ${repo.outside}`,
         "  ✓ grill                03-decisions-demo.md",
         "  ✓ worktree             ",
         "  ▸ implement-decisions  03-decisions-demo.md  1/2 phases",
