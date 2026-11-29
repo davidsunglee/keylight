@@ -57,7 +57,7 @@ export function writeRecord(repo: TempRepo, steps: Record<string, StepFixture>, 
   const workflow = more.workflow ?? "design";
   const record = TaskRecord.create(repo.folder("demo"), { workflow, profile, checkout: repo.checkout }, settings)!;
   for (const [name, { status = "done", harness, session }] of Object.entries(steps)) {
-    if (harness || status === "started") record.openStep(name, { harness: harness ?? "claude", id: session });
+    if (harness || status === "open") record.openStep(name, { harness: harness ?? "claude", id: session });
     if (status === "done") record.finishStep(name);
   }
   const worktree = more.taskWorktree;

@@ -345,7 +345,7 @@ describe.serial("finishing a step", () => {
     const unwritten = await run();
     expect(unwritten.code).toBe(1);
     expect(unwritten.stderr).toBe(notFinished("produce", "no notes document was written to the task folder."));
-    expect(readRecord(repo).step("produce")?.status).toBe("started");
+    expect(readRecord(repo).step("produce")?.status).toBe("open");
 
     expect((await run({ produce: { "01-notes-demo.md": "" } })).stderr).toBe(
       notFinished("phased", "there is no plan document."),
@@ -407,7 +407,7 @@ describe.serial("finishing a step", () => {
         "It may not exist or you may not have access to it. Run --model to pick a different model.\n" +
         `Log:  ${log}\nInspect:  cd ${repo.checkout} && claude --resume ${id}\nNext:  keylight run\n`,
     );
-    expect(readRecord(repo).step("research-questions")).toMatchObject({ status: "started", session: { id: id } });
+    expect(readRecord(repo).step("research-questions")).toMatchObject({ status: "open", session: { id: id } });
 
     expect((await keylight("run")).stderr).toStartWith(
       "\nkeylight: research-questions is not finished: the session exited with status 3.\nLog:  ",
@@ -450,7 +450,7 @@ describe.serial("going back to a step", () => {
     using harness = fakeHarness();
     writeRecord(repo, {
       ...done("research-questions", "research"),
-      tdd: { status: "started", harness: "claude", session: "open-tdd" },
+      tdd: { status: "open", harness: "claude", session: "open-tdd" },
       "structure-outline": { harness: "claude", session: "outline-session" },
     });
     harness.plan({
@@ -470,7 +470,7 @@ describe.serial("going back to a step", () => {
     writeRecord(repo, {
       "research-questions": { harness: "claude", session: "rq-session" },
       research: {},
-      tdd: { status: "started", harness: "codex", session: "codex-session" },
+      tdd: { status: "open", harness: "codex", session: "codex-session" },
     });
     harness.plan({
       "research-questions": [{ replay: HEADLESS, write: { "01-research-questions-demo.md": "" } }],
@@ -603,7 +603,7 @@ describe.serial("profiles", () => {
       changedAt: expect.any(String),
       session: { harness: "codex" },
     });
-    expect(record.step("tdd")).toMatchObject({ status: "started", session: { harness: "codex", id: "codex-tdd" } });
+    expect(record.step("tdd")).toMatchObject({ status: "open", session: { harness: "codex", id: "codex-tdd" } });
 
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
     const resumed = await keylight("run", "--until", "tdd");
@@ -645,7 +645,7 @@ describe.serial("profiles", () => {
 
     await keylight("run", "--until", "tdd");
     expect(readRecord(repo).step("tdd")).toEqual({
-      status: "started",
+      status: "open",
       changedAt: expect.any(String),
       session: { harness: "codex" },
     });
@@ -837,7 +837,7 @@ describe.serial("keylight status", () => {
     writeFileSync(join(folder, "03-decisions-demo.md"), "## ✅ Phase 1: a\n## Phase 2: b\n");
     writeRecord(
       repo,
-      { grill: {}, worktree: {}, "implement-decisions": { status: "started" } },
+      { grill: {}, worktree: {}, "implement-decisions": { status: "open" } },
       { workflow: "direct", taskWorktree: { path: repo.outside } },
     );
 
@@ -865,7 +865,7 @@ describe.serial("keylight status", () => {
     writeFileSync(join(repo.folder("demo"), "03-decisions-demo.md"), "## ✅ Phase 1: a\n");
     writeRecord(
       repo,
-      { ...done("grill", "worktree", "implement-decisions", "review"), pr: { status: "started" } },
+      { ...done("grill", "worktree", "implement-decisions", "review"), pr: { status: "open" } },
       {
         workflow: "direct",
       },

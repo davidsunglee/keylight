@@ -250,7 +250,7 @@ function runWorktreeStep(name: string, ctx: RunContext, dryRun: boolean): Outcom
 function resumedSession({ name, step }: ResolvedStep, launch: Launch, ctx: RunContext, entry: EntryMode) {
   const previous = ctx.record.step(name);
   // Going back to a finished step means resuming its session: a new one would write a second document.
-  const open = previous?.status === "started" || entry === "reopen";
+  const open = previous?.status === "open" || entry === "reopen";
   const resumes =
     step.mode === "interactive" && open && entry !== "fresh" && previous?.session?.harness === launch.harness;
   return resumes ? previous.session?.id : undefined;
@@ -516,7 +516,7 @@ function printSteps(record: TaskRecord, workflow: ResolvedWorkflow, settings: Se
   for (const resolved of workflow.steps) {
     const { name } = resolved;
     const status = record.step(name)?.status;
-    const symbol = status === "done" ? "✓" : status === "started" || !nextShown ? "▸" : "·";
+    const symbol = status === "done" ? "✓" : status === "open" || !nextShown ? "▸" : "·";
     if (status !== "done") nextShown = true;
     console.log(`  ${symbol} ${name.padEnd(width)}  ${stepSummary(resolved, record, settings, problems)}`);
     const note = status === "done" ? undefined : record.note(name);

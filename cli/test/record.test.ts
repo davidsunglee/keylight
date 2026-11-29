@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TaskRecord } from "../record";
 import { ConfigError, loadSettings } from "../settings";
@@ -40,7 +40,27 @@ describe("TaskRecord", () => {
 
     const reread = TaskRecord.open(folder.path)!;
     expect(reread.note("tdd")).toBe("Use the retry design");
-    expect(reread.step("research")).toMatchObject({ status: "started", session: { harness: "claude", id: "abc" } });
+    expect(reread.step("research")).toMatchObject({ status: "open", session: { harness: "claude", id: "abc" } });
+  });
+
+  test("the file groups each step's session and the task worktree", () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    record.openStep("tdd", { harness: "codex" });
+    record.recordSession("tdd", "abc");
+    record.recordTaskWorktree({ path: "/worktree", baseCommit: "123" }, settings);
+    record.keepNote("pr", "Mention the migration");
+
+    const at = expect.any(String);
+    expect(JSON.parse(readFileSync(join(folder.path, ".keylight.json"), "utf8"))).toEqual({
+      ...TARGET,
+      taskWorktree: { path: "/worktree", baseCommit: "123" },
+      steps: {
+        tdd: { status: "open", changedAt: at, session: { harness: "codex", id: "abc" } },
+        worktree: { status: "done", changedAt: at },
+      },
+      notes: { pr: "Mention the migration" },
+    });
   });
 
   test("in dry-run mode every change stays in memory", () => {

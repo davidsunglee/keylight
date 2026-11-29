@@ -69,12 +69,12 @@ describe.serial("an interactive step at a terminal", () => {
     expect(open.code).toBe(0);
     expect(plain(open.stdout)).toEndWith("\ntdd is left open.\nNext:  keylight run\n");
     const id = valueAfter(harness.launches()[0] as Launch, "--session-id");
-    expect(readRecord(repo).step("tdd")).toMatchObject({ status: "started", session: { harness: "claude", id: id } });
+    expect(readRecord(repo).step("tdd")).toMatchObject({ status: "open", session: { harness: "claude", id: id } });
 
     const resumed = await keylight("run");
     expect(banners(resumed.stdout)).toEqual(["▸ tdd  claude · interactive · resuming"]);
     expect(harness.launches()[1]?.argv).toEqual(["--resume", id, "--add-dir", repo.folder("demo")]);
-    expect(readRecord(repo).step("tdd")?.status).toBe("started");
+    expect(readRecord(repo).step("tdd")?.status).toBe("open");
 
     await keylight("run");
     expect(harness.launches()[2]?.argv).toEqual(["--resume", id, "--add-dir", repo.folder("demo")]);
@@ -203,7 +203,7 @@ describe.serial("a note for the next step", () => {
     using harness = fakeHarness();
     writeRecord(repo, {
       ...done("research-questions", "research"),
-      "structure-outline": { status: "started", harness: "claude", session: "outline-session" },
+      "structure-outline": { status: "open", harness: "claude", session: "outline-session" },
     });
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
     using terminal = atTerminal(["3"]);
@@ -232,7 +232,7 @@ describe.serial("a note for the next step", () => {
     using harness = fakeHarness();
     writeRecord(repo, {
       ...done("research-questions", "research"),
-      tdd: { status: "started", harness: "claude", session: "tdd-session" },
+      tdd: { status: "open", harness: "claude", session: "tdd-session" },
     });
 
     expect(await keylight("run", "--note", "Mind the cache")).toEqual({
