@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ConfigError, documentKinds, launchFor, loadSettings, workflowNamed } from "../settings";
+import { ConfigError, documentKinds, loadSettings, type ResolvedWorkflow, resolveWorkflow } from "../settings";
 import { tempDir } from "./support";
 
 /** Loads the built-in settings under `yaml` as the user's file. */
@@ -125,11 +125,19 @@ describe("loadSettings", () => {
   });
 });
 
-describe("workflowNamed and launchFor", () => {
-  test("a workflow's steps, or the known names", () => {
+describe("resolveWorkflow", () => {
+  const launches = (resolved: ResolvedWorkflow) => Object.fromEntries(resolved.steps.map((s) => [s.name, s.launch]));
+
+  test("a workflow's steps in order, or the known names", () => {
     const settings = load();
-    expect(workflowNamed(settings, "direct")).toEqual(["grill", "worktree", "implement-decisions", "review", "pr"]);
-    expect(() => workflowNamed(settings, "nope")).toThrow(
+    expect(resolveWorkflow(settings, "direct", "default").steps.map((s) => s.name)).toEqual([
+      "grill",
+      "worktree",
+      "implement-decisions",
+      "review",
+      "pr",
+    ]);
+    expect(() => resolveWorkflow(settings, "nope", "default")).toThrow(
       new ConfigError('no workflow named "nope". Known: direct, design, product'),
     );
   });
@@ -147,27 +155,35 @@ describe("workflowNamed and launchFor", () => {
         "",
       ].join("\n"),
     );
-    expect(launchFor(settings, "mixed", "tdd")).toEqual({
-      harness: "claude",
-      model: "claude-model",
-      effort: "high",
-      permissions: "plan",
-    });
-    expect(launchFor(settings, "mixed", "research")).toEqual({
+    const resolved = launches(resolveWorkflow(settings, "design", "mixed"));
+    expect(resolved.tdd).toEqual({ harness: "claude", model: "claude-model", effort: "high", permissions: "plan" });
+    expect(resolved.research).toEqual({
       harness: "codex",
       model: "codex-model",
       effort: "medium",
       permissions: "read-only",
     });
-    expect(launchFor(settings, "default", "pr")).toEqual({ harness: "claude" });
-    expect(() => launchFor(settings, "nope", "pr")).toThrow('no profile named "nope". Known: default, mixed');
+    expect(launches(resolveWorkflow(settings, "design", "default")).pr).toEqual({ harness: "claude" });
   });
 
-  test("a harness other than claude or codex is refused", () => {
+  test("a code step has no launch", () => {
+    const worktree = resolveWorkflow(load(), "design", "default").steps.find((s) => s.name === "worktree");
+    expect(worktree).toEqual({ name: "worktree", step: { title: "the worktree", code: "worktree" } });
+  });
+
+  test("a profile the settings do not define is every session step's problem", () => {
+    const resolved = resolveWorkflow(load(), "direct", "nope");
+    const unknown = 'no profile named "nope". Known: default';
+    expect(resolved.unknownProfile).toBe(unknown);
+    expect(resolved.steps.map((s) => s.problem)).toEqual([unknown, undefined, unknown, unknown, unknown]);
+    expect(resolved.steps.every((s) => s.launch === undefined)).toBe(true);
+  });
+
+  test("a harness other than claude or codex is that step's problem", () => {
     const settings = load('profiles:\n  odd:\n    "*": { harness: gemini }\n');
-    expect(() => launchFor(settings, "odd", "tdd")).toThrow(
-      new ConfigError('profile "odd", step "tdd": harness must be claude or codex, not "gemini"'),
-    );
+    const tdd = resolveWorkflow(settings, "design", "odd").steps.find((s) => s.name === "tdd");
+    expect(tdd?.problem).toBe('profile "odd", step "tdd": harness must be claude or codex, not "gemini"');
+    expect(tdd?.launch).toBeUndefined();
   });
 });
 

@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freePort } from "../../viewer/test/support";
 import { runCommand } from "../commands";
+import { done, readRecord, stepRecords, writeRecord } from "./run-support";
 import { atTerminal, git, keylight, scopedEnv, standInViewer, tempRepo } from "./support";
 
 const today = () => new Date().toISOString().slice(0, 10);
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const DESIGN_STEPS = [
   "research-questions",
   "research",
@@ -71,12 +71,9 @@ describe.serial("start and status", () => {
     expect(readFileSync(join(folder, "task.md"), "utf8")).toBe(
       `---\ntask: flaky\nrepo: demo-repo\ncreated: ${today()}\n---\n\n# Fix the flaky test\n\nFix the flaky test\n`,
     );
-    expect(readJson(join(folder, ".keylight.json"))).toEqual({
-      workflow: "design",
-      profile: "default",
-      checkout: repo.checkout,
-      steps: {},
-    });
+    const record = readRecord(repo, "flaky");
+    expect([record.workflow, record.profile, record.checkout]).toEqual(["design", "default", repo.checkout]);
+    expect(stepRecords(repo, "flaky")).toEqual({});
     expect(existsSync(join(repo.checkout, ".artifacts/tasks/flaky/task.md"))).toBe(true);
   });
 
@@ -94,10 +91,8 @@ describe.serial("start and status", () => {
       "--no-run",
     );
     expect(created.stdout).toBe("Created task plan (direct workflow).\n");
-    expect(readJson(join(repo.folder("plan"), ".keylight.json"))).toMatchObject({
-      workflow: "direct",
-      profile: "fast",
-    });
+    const record = readRecord(repo, "plan");
+    expect([record.workflow, record.profile]).toEqual(["direct", "fast"]);
 
     expect(await keylight("start", "Again", "--name", "plan", "--no-run")).toEqual({
       code: 1,
@@ -106,8 +101,8 @@ describe.serial("start and status", () => {
     });
   });
 
-  test("start refuses a missing description, an invalid name, an unknown workflow and a ticket without a key", async () => {
-    using _repo = tempRepo();
+  test("start refuses a missing description, an invalid name, an unknown workflow or profile and a ticket without a key", async () => {
+    using repo = tempRepo();
     expect((await keylight("start", "--no-run")).stderr).toBe(
       'keylight: usage: keylight start <ticket | "description"> [--workflow NAME] [--profile NAME] [--name TASK]\n',
     );
@@ -119,6 +114,12 @@ describe.serial("start and status", () => {
       stdout: "",
       stderr: 'keylight: no workflow named "nope". Known: direct, design, product\n',
     });
+    expect(await keylight("start", "Fix it", "--name", "fix", "--profile", "nope")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: 'keylight: no profile named "nope". Known: default\n',
+    });
+    expect(existsSync(repo.folder("fix"))).toBe(false);
     const ticket = await keylight("start", "ABC-123", "--no-run");
     expect(ticket.code).toBe(1);
     expect(ticket.stderr).toStartWith("keylight: ABC-123 looks like a Linear ticket, and LINEAR_API_KEY is not set.");
@@ -131,7 +132,7 @@ describe.serial("start and status", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toStartWith("Created task dry (design workflow).\ndry  design workflow · default profile\n");
     expect(result.stdout).not.toContain("Documents:");
-    expect(readJson(join(repo.folder("dry"), ".keylight.json")).steps).toEqual({});
+    expect(stepRecords(repo, "dry")).toEqual({});
   });
 
   test("status before and after a workflow starts", async () => {
@@ -143,15 +144,7 @@ describe.serial("start and status", () => {
     });
 
     writeFileSync(join(repo.folder("demo"), "01-research-questions-demo.md"), "");
-    writeFileSync(
-      join(repo.folder("demo"), ".keylight.json"),
-      JSON.stringify({
-        workflow: "design",
-        profile: "default",
-        checkout: repo.checkout,
-        steps: { "research-questions": { status: "done", at: "2024-01-01T00:00:00Z" } },
-      }),
-    );
+    writeRecord(repo, done("research-questions"));
     expect((await keylight("status")).stdout).toBe(
       [
         "task      demo",
@@ -199,11 +192,7 @@ describe.serial("run", () => {
 
   test("a finished workflow prints the documents link and says so", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    const steps = Object.fromEntries(DESIGN_STEPS.map((step) => [step, { status: "done", at: "2024-01-01" }]));
-    writeFileSync(
-      join(repo.folder("demo"), ".keylight.json"),
-      JSON.stringify({ workflow: "design", profile: "default", checkout: repo.checkout, steps }),
-    );
+    writeRecord(repo, done(...DESIGN_STEPS));
     expect(await keylight("run")).toEqual({
       code: 0,
       stdout:
@@ -258,10 +247,9 @@ describe.serial("gate and worktree", () => {
     });
     expect(git(path, "branch", "--show-current")).toBe("work");
     expect(existsSync(join(path, ".artifacts/tasks/work/task.md"))).toBe(true);
-    const state = readJson(join(repo.folder("work"), ".keylight.json"));
-    expect(state.worktree).toBe(path);
-    expect(state.base).toBe(base);
-    expect(state.steps.worktree.status).toBe("done");
+    const record = readRecord(repo, "work");
+    expect(record.taskWorktree).toEqual({ path, baseCommit: base });
+    expect(record.step("worktree")?.status).toBe("done");
 
     expect((await keylight("worktree")).stdout).toStartWith(`reusing ${path}\n`);
   });

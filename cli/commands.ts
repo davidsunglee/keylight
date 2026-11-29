@@ -9,10 +9,11 @@ import { join, relative, resolve, sep } from "node:path";
 import type { Subprocess } from "bun";
 import { startViewer, viewPath } from "../viewer/server";
 import { type Config, flag, loadConfig, localUrl } from "./config";
-import { gatePrompt, initState, printStatus, type RunOptions, readState, recordWorktree, runWorkflow } from "./run";
+import { checkTarget, TaskRecord } from "./record";
+import { gatePrompt, printStatus, type RunOptions, runWorkflow } from "./run";
 import { nextLine } from "./say";
 import { addEntry, ensurePage, scratchHome } from "./scratch";
-import { ConfigError, loadSettings, type Settings, workflowNamed } from "./settings";
+import { ConfigError, loadSettings, type Settings } from "./settings";
 import { seed, taskDescription } from "./start";
 import { currentRepo, currentTask, ensureTask, TASK_USAGE, TaskError, taskCommand, taskFolder } from "./task";
 import { setupWorktree } from "./worktree";
@@ -145,16 +146,15 @@ async function start(invocation: Invocation): Promise<number> {
   const settings = loadSettings(config.configDir);
   const options = runOptions(invocation);
   const repo = currentRepo();
-  const workflow = options.workflow ?? settings.default;
-  workflowNamed(settings, workflow);
+  const target = { workflow: options.workflow ?? settings.default, profile: options.profile ?? settings.profile };
+  // Checked before seeding, which may ask Linear or a model.
+  checkTarget(settings, target);
   const seeded = await seed(invocation.positional.join(" "), flag(argv, "name"));
-  const folder = taskFolder(repo, config, seeded.task);
-  if (existsSync(folder) && readState(folder)) {
+  const { folder } = ensureTask(repo, config, seeded.task, taskDescription(seeded, repo.name));
+  if (!TaskRecord.create(folder, { ...target, checkout: repo.checkout }, settings)) {
     throw new TaskError(`task ${seeded.task} already exists.\n${nextLine(`keylight run --task ${seeded.task}`)}`);
   }
-  ensureTask(repo, config, seeded.task, taskDescription(seeded, repo.name));
-  initState(folder, repo.checkout, settings, workflow, options.profile ?? settings.profile);
-  console.log(`Created task ${seeded.task} (${workflow} workflow).`);
+  console.log(`Created task ${seeded.task} (${target.workflow} workflow).`);
   if (argv.includes("--no-run")) return 0;
   return continueWorkflow(config, settings, { ...options, named: seeded.task });
 }
@@ -190,7 +190,10 @@ function worktree({ config, named }: Invocation): number {
   const repo = currentRepo();
   const task = currentTask(repo, named);
   const created = setupWorktree(repo, config, task);
-  recordWorktree(taskFolder(repo, config, task), created, settings);
+  TaskRecord.open(taskFolder(repo, config, task))?.recordTaskWorktree(
+    { path: created.path, baseCommit: created.base },
+    settings,
+  );
   for (const note of created.notes) console.log(note);
   console.log(`worktree  ${created.path}\nbase      ${created.base}`);
   return 0;
