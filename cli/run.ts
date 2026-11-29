@@ -8,8 +8,9 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
+import { phaseProgress } from "../core/documents";
 import type { Config } from "./config";
-import { findDocument, phaseProgress } from "./documents";
+import { findDocument } from "./documents";
 import { HARNESSES, type Harness, type Problem, type Session, type SessionRequest } from "./harness";
 import { TaskRecord } from "./record";
 import { ask, choose, nextLine } from "./say";

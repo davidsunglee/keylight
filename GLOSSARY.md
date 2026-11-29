@@ -134,6 +134,9 @@ What a document is, such as `research`, `tdd` or `decisions`, named in its file 
 The short kebab-case part of a document's file name that tells documents of one kind apart.
 _Avoid_: description
 
+**Review prompt**:
+A document saying what one review of the implementation is aimed at; a task's review prompts are kept together in its `review-prompts/` folder.
+
 **Phase**:
 A numbered section of a structure outline or decisions document, marked ✅ when done.
 

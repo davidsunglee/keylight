@@ -15,13 +15,15 @@
   ],
   "includeEntryExports": true,
   "project": [
+    "core/**/*.ts!",
     "cli/**/*.ts!",
     "viewer/**/*.ts!",
     "viewer/public/**/*.js!",
     "checks/**/*.ts!",
     "cli/test/**/*.ts",
     "viewer/test/**/*.ts",
-    "checks/**/*.test.ts"
+    "checks/**/*.test.ts",
+    "core/test/**/*.ts"
   ],
   "ignoreDependencies": ["mermaid"],
   "ignoreUnresolved": ["/assets/mermaid/mermaid.esm.min.mjs"],

@@ -20,6 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
+import { builtInKind, nextDocumentName } from "../core/documents";
 import type { Config } from "./config";
 import { nextLine } from "./say";
 
@@ -190,9 +191,11 @@ function nextDocument(repo: Repo, named: string | undefined, kind: string | unde
     throw new TaskError("usage: keylight task next <kind> <slug>   e.g. keylight task next tdd retry-policy");
   }
   const link = join(repo.checkout, LINK_DIR, currentTask(repo, named));
-  const numbers = readdirSync(link).map((name) => Number(/^(\d+)-/.exec(name)?.[1] ?? 0));
-  const next = String(Math.max(0, ...numbers) + 1).padStart(2, "0");
-  console.log(show(join(link, `${next}-${kind}-${slug}.md`)));
+  const inner = builtInKind(kind)?.folder;
+  const dir = inner ? join(link, inner) : link;
+  // Created now, so a program handed the path can write the file without making its folder.
+  mkdirSync(dir, { recursive: true });
+  console.log(show(join(dir, nextDocumentName(readdirSync(dir), kind, slug))));
 }
 
 /** `args` are the positional arguments after `task`; `named` is --task or KEYLIGHT_TASK. Failures are thrown as TaskError. */

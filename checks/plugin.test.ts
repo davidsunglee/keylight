@@ -3,6 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
+import { BUILT_IN_KINDS } from "../core/documents";
 
 const root = join(import.meta.dir, "..");
 const pluginDir = join(root, "plugin");
@@ -68,6 +69,15 @@ describe("skill links", () => {
       }
     }
     expect(broken).toEqual([]);
+  });
+});
+
+describe("document kinds", () => {
+  test("the kinds table in TASKS.md lists exactly the built-in kinds, in order", () => {
+    const tasks = readFileSync(join(pluginDir, "skills/keylight/TASKS.md"), "utf8");
+    const table = tasks.slice(tasks.indexOf("| Kind | Document |")).split("\n\n")[0]!;
+    const listed = [...table.matchAll(/^\| `([a-z-]+)` \|/gm)].map((row) => row[1]);
+    expect(listed).toEqual(BUILT_IN_KINDS.map(({ kind }) => kind));
   });
 });
 

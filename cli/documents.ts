@@ -1,25 +1,25 @@
-// The documents in a task folder: `NN-<kind>-<slug>.md`, or `<kind>.md`.
+// A task folder's documents, read from disk.
 
-import { readdirSync } from "node:fs";
-import { documentKinds, type Settings } from "./settings";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { BUILT_IN_KINDS, builtInKind, newestDocument } from "../core/documents";
+import type { Settings } from "./settings";
 
-/** The newest document of a kind in the task folder, or null when there is none. */
-export function findDocument(folder: string, kind: string, settings: Settings): string | null {
-  const kinds = documentKinds(settings);
-  const matches = readdirSync(folder)
-    .filter((file) => {
-      if (file === `${kind}.md`) return true;
-      const rest = /^\d+-(.+)\.md$/.exec(file)?.[1];
-      // `research-questions-x` is not a `research` document: the longest kind wins.
-      return rest !== undefined && kinds.find((k) => rest.startsWith(`${k}-`)) === kind;
-    })
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  return matches.at(-1) ?? null;
+/** The built-in document kinds, and any other kind a step of the settings produces or tracks. */
+function documentKinds(settings: Settings): string[] {
+  const kinds = new Set(BUILT_IN_KINDS.map(({ kind }) => kind));
+  for (const step of Object.values(settings.steps)) {
+    if (step.produces) kinds.add(step.produces);
+    if (step.phases) kinds.add(step.phases);
+  }
+  return [...kinds];
 }
 
-export function phaseProgress(document: string): { total: number; done: number } {
-  // A heading shown inside a code block is an example, not a phase.
-  const text = document.replace(/^(`{3,}|~{3,}).*\n[\s\S]*?^\1.*$/gm, "");
-  const headings = text.match(/^#{2,4}\s+(?:✅\s*)?Phase\s+\d+.*$/gm) ?? [];
-  return { total: headings.length, done: headings.filter((h) => h.includes("✅")).length };
+/** The newest document of `kind` in the task folder, as a path inside it, or null when there is none. */
+export function findDocument(folder: string, kind: string, settings: Settings): string | null {
+  const inner = builtInKind(kind)?.folder;
+  const dir = inner ? join(folder, inner) : folder;
+  if (!existsSync(dir)) return null;
+  const name = newestDocument(readdirSync(dir), kind, documentKinds(settings));
+  return name && (inner ? join(inner, name) : name);
 }

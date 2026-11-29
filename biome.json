@@ -139,6 +139,26 @@
       }
     },
     {
+      "includes": ["core/**/*.ts", "!core/test/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../cli/**", "../viewer/**", "../../cli/**", "../../viewer/**"],
+                    "message": "Core is shared by the CLI and the viewer, so it depends on neither."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["cli/record.ts", "cli/settings.ts", "cli/documents.ts"],
       "linter": {
         "rules": {
@@ -148,8 +168,8 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["../**", "./*", "!./record", "!./settings", "!./documents", "!./config"],
-                    "message": "The task record, settings and documents depend only on each other and config, so every entry point can share them."
+                    "group": ["../**", "!../core/**", "./*", "!./record", "!./settings", "!./documents", "!./config"],
+                    "message": "The task record, settings and documents depend only on each other, config and core, so every entry point can share them."
                   }
                 ]
               }
