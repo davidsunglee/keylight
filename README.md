@@ -17,8 +17,8 @@ keylight/
         ├── keylight/   # shared: task-folder conventions, sub-agent briefs,
         │               # HTML artifact template; also the overview skill
         ├── show-me/    # visual conventions, used by other skills and on its own
-        ├── create-*/   # one per stage, each with its template and final answer
-        ├── iterate-*/  # revise a stage's document in place
+        ├── create-*/   # one per document kind, each with its template and final answer
+        ├── iterate-*/  # revise a document in place
         └── setup-worktree/  implement-outline/  implement-decisions/  describe-pr/
 ```
 
@@ -28,8 +28,9 @@ same files.
 
 ## Task folders
 
-A task's documents live in one central root, outside any repository, so they
-outlive worktrees and can be backed up as a unit.
+A task's documents live in its task folder under one central artifact root,
+outside any repository, so they outlive task worktrees and can be backed up as
+a unit.
 
 ```text
 ~/Artifacts/                              # KEYLIGHT_ROOT
@@ -43,11 +44,11 @@ outlive worktrees and can be backed up as a unit.
         ├── pr-description.md
         └── *.html                        # diagrams, mockups
 
-<worktree>/.artifacts/tasks/<task>  ->  ~/Artifacts/<repo>/<task>
+<checkout>/.artifacts/tasks/<task>  ->  ~/Artifacts/<repo>/<task>
 ```
 
-The worktree symlink is ignored through `.git/info/exclude`, never
-`.gitignore`. `<repo>` is the repository's name, shared by all its worktrees.
+The task link is ignored through `.git/info/exclude`, never `.gitignore`.
+`<repo>` is the repository's name, shared by all its checkouts.
 
 ```sh
 keylight task                     # the task linked here, and its files
@@ -62,9 +63,10 @@ or `KEYLIGHT_TASK`.
 
 ## Workflows
 
-`keylight run` takes a task through a workflow, one fresh session per step. It
-is a plain loop: start the step's session, wait for it to end, check what the
-step was meant to leave behind, start the next. No model decides the order.
+`keylight run` takes a task through a workflow, a new session for each session
+step. It is a plain loop: start the step's session, wait for it to end, check
+what the step was meant to leave behind, start the next. No model decides the
+order.
 
 | Workflow | Steps |
 | --- | --- |
@@ -75,8 +77,8 @@ step was meant to leave behind, start the next. No model decides the order.
 ```sh
 keylight start COR-310                  # seed from a Linear ticket (needs LINEAR_API_KEY), then run
 keylight start "what to build" --workflow direct
-keylight run                            # continue from the first unfinished step
-keylight run --from tdd                 # go back to a step: continues its session (--fresh starts it over)
+keylight run                            # go on from the first open step
+keylight run --from tdd                 # go back to a step: resumes its session (--fresh starts it over)
 keylight run --from tdd --until tdd     # one step; --dry-run prints the commands instead
 keylight run --note "start with the CLI"  # a note for the first session the run starts
 keylight status                         # the steps and how far they are
@@ -110,8 +112,8 @@ keylight status                         # the steps and how far they are
 - **A step is finished when its evidence is there**: its document exists, or
   every phase heading in the decisions document carries ✅, or its `check`
   command passes. Otherwise the runner stops and says what is missing.
-- **The worktree step is code**, not a session. `keylight worktree` runs it by
-  hand.
+- **The worktree step is a code step**: keylight creates the task worktree
+  itself, without a session. `keylight worktree` runs it by hand.
 
 Run it in a Rex tab per task: `rex run -- keylight run`.
 
@@ -185,7 +187,7 @@ Keep the page open beside the session; it reloads as entries arrive, newest
 first. Text shapes (call trees, file trees, diffs, pseudocode) stay in the
 message. The rule lives in `plugin/skills/keylight/SCRATCH.md` and is referenced by
 `show-me`, `create-tdd`, `iterate-tdd`, `create-prd`, `iterate-prd` and the
-`grill` step. Later stages skip `scratch.md` when they read the task folder.
+`grill` step. Later steps skip `scratch.md` when they read the task folder.
 With no task linked, the page goes to `<root>/<repo>/scratch/`.
 
 ### Coding standards
@@ -197,7 +199,7 @@ against the same file, so design and review share one source.
 
 ## Skills
 
-| Stage | Skill |
+| Step | Skill |
 | --- | --- |
 | Research questions | `create-research-questions` |
 | Research | `create-research` |
@@ -297,7 +299,7 @@ keylight url  path/to/03-tdd-x.md   # print the link only (what skills call)
 keylight stop
 ```
 
-A path may go through a worktree symlink; it resolves to the same link.
+A path may go through a task link; it resolves to the same viewer link.
 
 | Setting | Flag | Environment | Default |
 | --- | --- | --- | --- |

@@ -65,7 +65,7 @@ There is no required upstream artifact. The product context might be a full PRD,
 <step index="2" name="write-the-skeleton">
 
 <instructions>
-Write the doc to the path that `keylight task next tdd <description>` prints.
+Write the doc to the path that `keylight task next tdd <slug>` prints.
 
 **Keep the skeleton as minimal as possible. No preamble, no setup, no summaries.** The faster you reach the first question, the more the user stays engaged in building the TDD. Write only:
 - Frontmatter with `type: design-tdd`, plus the top-level title
@@ -139,7 +139,7 @@ If the codebase uses an ORM or a schema-definition library, the equivalent ORM-s
 
 ## HTML artifacts for complex concepts
 
-When a concept is too complex for Mermaid or plain text - combining data flow, structure, annotations, or side-by-side comparisons - write a focused HTML artifact named `diagram-<description>.html` and embed it in the doc, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md). Keep each artifact focused on the decision at hand; use realistic labels, not lorem ipsum.
+When a concept is too complex for Mermaid or plain text - combining data flow, structure, annotations, or side-by-side comparisons - write a focused HTML artifact named `diagram-<slug>.html` and embed it in the doc, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md). Keep each artifact focused on the decision at hand; use realistic labels, not lorem ipsum.
 </guidance>
 
 </step>

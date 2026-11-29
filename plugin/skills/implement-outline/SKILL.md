@@ -49,11 +49,11 @@ Example prompt:
 ```
 Read /absolute/path/to/keylight/agents/outline-implementer.md and follow it.
 
-Implement Phase [N] from the structure outline at .artifacts/tasks/<task>/NN-structure-outline-<description>.md
+Implement Phase [N] from the structure outline at .artifacts/tasks/<task>/NN-structure-outline-<slug>.md
 
 Companion documents (read these for context):
-- Research: .artifacts/tasks/<task>/NN-research-<description>.md
-- TDD: .artifacts/tasks/<task>/NN-tdd-<description>.md
+- Research: .artifacts/tasks/<task>/NN-research-<slug>.md
+- TDD: .artifacts/tasks/<task>/NN-tdd-<slug>.md
 
 The outline describes intent and signatures — use your judgment to write the actual implementation.
 Structure outline takes precedence over the other documents if they conflict.
@@ -76,7 +76,7 @@ IMPORTANT — keep your prompt short. The implementer reads the documents itself
 
 The outline decides which phases get a review: normally in the phase's `#### Review`, sometimes in its overview. Run the `kl:review-loop` skill on the committed phase when the outline calls for it, or the user asked for reviews. Where the outline is silent about a phase, the decision is yours, by the review rule in [`../create-structure-outline/SKILL.md`](../create-structure-outline/SKILL.md).
 
-Give it the review prompt the implementer wrote, the boundary `phase-N`, the phase's starting commit as the fixed point, and the task folder's `store` path as its artifact directory. The review commits its own fixes and ends clean, or stops at one of its gates and puts the question to the human. The phase goes on once the review is clean.
+Give it the review prompt the implementer wrote, the boundary `phase-N`, the phase's starting commit as the fixed point, and the task folder's `folder` path as its artifact directory. The review commits its own fixes and ends clean, or stops at one of its gates and puts the question to the human. The phase goes on once the review is clean.
 
 ### 4. Settle the phase's manual checks
 

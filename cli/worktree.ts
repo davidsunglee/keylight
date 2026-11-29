@@ -160,7 +160,7 @@ function createCheckouts(
 }
 
 export function setupWorktree(repo: Repo, config: Config, task: string): Worktree {
-  const checkout = repo.worktree;
+  const checkout = repo.checkout;
   const notes: string[] = [];
 
   // Already in a task's own worktree: the work happens here.
@@ -178,6 +178,6 @@ export function setupWorktree(repo: Repo, config: Config, task: string): Worktre
   }
 
   const primary = createCheckouts(workspace, checkout, task, branch, notes);
-  ensureTask({ worktree: primary, name: repo.name }, config, task);
+  ensureTask({ checkout: primary, name: repo.name }, config, task);
   return { path: primary, base: headOf(primary), notes };
 }

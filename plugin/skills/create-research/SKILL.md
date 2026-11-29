@@ -80,7 +80,7 @@ Then wait for the user's research query.
    - Answer the user's specific questions with concrete evidence
 
 5. **Gather metadata for the research document:**
-   - Filename: the path that `keylight task next research <description>` prints
+   - Filename: the path that `keylight task next research <slug>` prints
    - The values the template's frontmatter needs: date and time with timezone, commit hash, branch, and repository name
 
 6. **Generate research document:**

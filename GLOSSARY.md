@@ -1,0 +1,147 @@
+# keylight
+
+Keylight takes a piece of work from question to pull request through a workflow of steps, each writing documents that the next step reads, and shows those documents in a local viewer.
+
+## Places
+
+**Artifact root**:
+The one central folder, outside every repository, that holds every task folder and is the only place the viewer serves from.
+_Avoid_: store, artifacts dir
+
+**Task folder**:
+A task's real folder in the artifact root, `<root>/<repo>/<task>`, holding its documents, artifacts and task record.
+_Avoid_: store, artifact store, task dir
+
+**Task link**:
+The symlink `<checkout>/.artifacts/tasks/<task>` through which a checkout reaches a task folder.
+_Avoid_: dir
+
+**Checkout**:
+Any git working tree a person or session works in, the repository's main one included.
+_Avoid_: worktree (for the general case), workspace
+
+**Task worktree**:
+The checkout the worktree step creates for one task, where its implementation steps run.
+_Avoid_: worktree (unqualified), workspace
+
+**Base commit**:
+The commit a task worktree starts from, against which its implementation is reviewed.
+_Avoid_: fixed point, starting commit
+
+## Definitions
+
+**Settings**:
+The workflows, steps and profiles keylight runs: the built-in definitions with the user's overrides merged over them.
+_Avoid_: config, workflows (for the whole)
+
+**Workflow**:
+A named, ordered list of steps.
+
+**Step**:
+One entry in a workflow: either a session step or a code step.
+_Avoid_: stage
+
+**Session step**:
+A step carried out by a session that opens with a skill.
+
+**Code step**:
+A step carried out by keylight itself, such as creating the task worktree.
+_Avoid_: run step
+
+**Headless step**:
+A session step that runs unattended to the end.
+
+**Interactive step**:
+A session step a person works in; it ends when they quit the session.
+
+**Evidence**:
+What a step must leave behind to count as finished: its document, all its phases marked done, or its check passing.
+_Avoid_: unmet, requirements
+
+**Profile**:
+A named set of launch settings, given for every step, per harness, and per step.
+
+**Launch**:
+A profile resolved for one step: the harness, model, effort, permissions and arguments its session starts with.
+
+**Resolved workflow**:
+A workflow's steps under one profile, each with its launch or the reason it cannot launch.
+
+## Progress
+
+**Task**:
+One piece of work, named in kebab case, with one task folder shared by every checkout working on it.
+
+**Task description**:
+The request a task starts from, kept as `task.md` in its task folder.
+_Avoid_: summary, the ask, seed text
+
+**Seed**:
+To create a task's description from a ticket or from a person's words.
+
+**Task record**:
+What keylight keeps about a task's progress that its documents cannot show: its workflow, profile, checkouts, base commit, step progress and notes.
+_Avoid_: state
+
+**Run**:
+One invocation that takes a task through a range of its workflow's steps.
+
+**Open step**:
+A step that has begun and is not finished; its session can be resumed or its evidence is missing.
+_Avoid_: started, unfinished
+
+**Done step**:
+A step whose evidence was there and, for an interactive step, that the person confirmed complete.
+
+## Sessions
+
+**Harness**:
+Claude Code or Codex, the program a session step's session runs in.
+_Avoid_: tool, agent CLI
+
+**Session**:
+One harness conversation carrying out one step.
+
+**Resume**:
+To start a session's harness again on the same conversation.
+_Avoid_: continue
+
+**Opening message**:
+The first message a new session receives: the skill to run, the step's prompt, any prompt files, any note.
+
+**Note**:
+A line a person leaves for the next new session of a later step, delivered in its opening message.
+
+**Gate**:
+A named point inside a step where the skill fetches a message to act on.
+
+**Prompt file**:
+A file of text a person always wants delivered, either with a step's opening message or at one of its gates.
+
+**Brief**:
+The instructions a sub-agent is told to read by path.
+_Avoid_: agent definition
+
+## Documents
+
+**Document**:
+A Markdown file in a task folder.
+
+**Document kind**:
+What a document is, such as `research`, `tdd` or `decisions`, named in its file name `NN-<kind>-<slug>.md`.
+
+**Slug**:
+The short kebab-case part of a document's file name that tells documents of one kind apart.
+_Avoid_: description
+
+**Phase**:
+A numbered section of a structure outline or decisions document, marked ✅ when done.
+
+**Artifact**:
+Any file the viewer serves from the artifact root.
+
+**HTML artifact**:
+A self-contained page in a task folder, shown sandboxed, on its own or embedded in a document.
+
+**Scratch page**:
+A task's page of visuals shown during conversations, newest first; never an input to a step.

@@ -81,7 +81,7 @@ describe.serial("the keylight executable", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const result = await spawnKeylight(["scratch"], { stdin: "Piped entry\n" });
     expect(result.stdout).toBe(`http://localhost:${repo.viewer.port}/view/demo-repo/demo/scratch.md\n`);
-    expect(readFileSync(join(repo.store("demo"), "scratch.md"), "utf8")).toEndWith("\n\nPiped entry\n");
+    expect(readFileSync(join(repo.folder("demo"), "scratch.md"), "utf8")).toEndWith("\n\nPiped entry\n");
   });
 
   test("view opens the local address in the browser", async () => {

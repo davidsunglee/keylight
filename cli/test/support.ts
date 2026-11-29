@@ -112,7 +112,7 @@ export function standInViewer(root: string): StandInViewer {
 
 export interface TempRepo extends Disposable {
   /** The repository's checkout, and the working directory while the fixture lives. */
-  worktree: string;
+  checkout: string;
   name: string;
   root: string;
   configDir: string;
@@ -121,7 +121,7 @@ export interface TempRepo extends Disposable {
   outside: string;
   /** The home directory while the fixture lives. */
   home: string;
-  store(task: string): string;
+  folder(task: string): string;
 }
 
 /**
@@ -132,13 +132,13 @@ export interface TempRepo extends Disposable {
 export function tempRepo(options: { tasks?: string[] } = {}): TempRepo {
   const base = makeTempDir();
   const name = "demo-repo";
-  const worktree = join(base, name);
+  const checkout = join(base, name);
   const root = join(base, "artifacts");
   const configDir = join(base, "config");
   const outside = join(base, "outside");
   const home = join(base, "home");
   for (const dir of [root, configDir, outside, home]) mkdirSync(dir, { recursive: true });
-  copyRepository(worktree);
+  copyRepository(checkout);
   const viewer = standInViewer(root);
   const env = scopedEnv({
     KEYLIGHT_ROOT: root,
@@ -146,26 +146,26 @@ export function tempRepo(options: { tasks?: string[] } = {}): TempRepo {
     KEYLIGHT_PORT: String(viewer.port),
     KEYLIGHT_PUBLIC_URL: undefined,
     KEYLIGHT_TASK: undefined,
-    KEYLIGHT_TASK_DIR: undefined,
+    KEYLIGHT_TASK_FOLDER: undefined,
     KEYLIGHT_STEP: undefined,
-    KEYLIGHT_WORKTREE: undefined,
-    KEYLIGHT_BASE: undefined,
+    KEYLIGHT_TASK_WORKTREE: undefined,
+    KEYLIGHT_BASE_COMMIT: undefined,
     XDG_CONFIG_HOME: undefined,
     LINEAR_API_KEY: undefined,
   });
   const cwd = process.cwd();
-  process.chdir(worktree);
+  process.chdir(checkout);
   const savedHome = homeDir.path;
   homeDir.path = home;
   const fixture: TempRepo = {
-    worktree,
+    checkout,
     name,
     root,
     configDir,
     viewer,
     outside,
     home,
-    store: (task) => join(root, name, task),
+    folder: (task) => join(root, name, task),
     [Symbol.dispose]: () => {
       process.chdir(cwd);
       homeDir.path = savedHome;
@@ -176,7 +176,7 @@ export function tempRepo(options: { tasks?: string[] } = {}): TempRepo {
   };
   try {
     const config = { root, port: viewer.port, publicUrl: null, configDir };
-    for (const task of options.tasks ?? []) ensureTask({ worktree, name }, config, task);
+    for (const task of options.tasks ?? []) ensureTask({ checkout, name }, config, task);
   } catch (err) {
     fixture[Symbol.dispose]();
     throw err;

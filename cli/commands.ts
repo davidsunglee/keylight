@@ -12,9 +12,9 @@ import { type Config, flag, loadConfig, localUrl } from "./config";
 import { gatePrompt, initState, printStatus, type RunOptions, readState, recordWorktree, runWorkflow } from "./run";
 import { nextLine } from "./say";
 import { addEntry, ensurePage, scratchHome } from "./scratch";
-import { seed, taskSummary } from "./start";
-import { currentRepo, currentTask, ensureTask, storeOf, TASK_USAGE, TaskError, taskCommand } from "./task";
-import { ConfigError, loadWorkflows, type Workflows, workflowNamed } from "./workflow";
+import { ConfigError, loadSettings, type Settings, workflowNamed } from "./settings";
+import { seed, taskDescription } from "./start";
+import { currentRepo, currentTask, ensureTask, TASK_USAGE, TaskError, taskCommand, taskFolder } from "./task";
 import { setupWorktree } from "./worktree";
 
 const VALUE_FLAGS = new Set([
@@ -98,13 +98,13 @@ const RUN_USAGE = [
   "       [--workflow NAME] [--profile NAME] [--name TASK] [--no-run]",
   "keylight run                       continue the task's workflow from its first unfinished step",
   "       [--from STEP] [--until STEP] [--fresh] [--dry-run] [--workflow NAME] [--profile NAME]",
-  "       --from goes back to a step and continues its session; --fresh starts that step over",
+  "       --from goes back to a step and resumes its session; --fresh starts that step over",
   '       [--note "TEXT"]             something for the first new session to take into account',
   "keylight status                    the task's steps and how far they are",
   "keylight worktree                  create the task's worktree and link the task into it",
   "keylight gate <step> <gate>        print the prompt for a point inside a step",
   "keylight scratch                   add the visual on stdin to the task's scratch page; print its link",
-  "       [--dir]                     print the page's folder instead (HTML artifacts go beside it)",
+  "       [--folder]                  print the page's folder instead (HTML artifacts go beside it)",
 ].join("\n");
 
 function help(): number {
@@ -142,55 +142,55 @@ function runOptions({ argv, named }: Invocation): RunOptions {
 
 async function start(invocation: Invocation): Promise<number> {
   const { config, argv } = invocation;
-  const workflows = loadWorkflows(config.configDir);
+  const settings = loadSettings(config.configDir);
   const options = runOptions(invocation);
   const repo = currentRepo();
-  const workflow = options.workflow ?? workflows.default;
-  workflowNamed(workflows, workflow);
+  const workflow = options.workflow ?? settings.default;
+  workflowNamed(settings, workflow);
   const seeded = await seed(invocation.positional.join(" "), flag(argv, "name"));
-  const store = storeOf(repo, config, seeded.task);
-  if (existsSync(store) && readState(store)) {
+  const folder = taskFolder(repo, config, seeded.task);
+  if (existsSync(folder) && readState(folder)) {
     throw new TaskError(`task ${seeded.task} already exists.\n${nextLine(`keylight run --task ${seeded.task}`)}`);
   }
-  ensureTask(repo, config, seeded.task, taskSummary(seeded, repo.name));
-  initState(store, repo.worktree, workflows, workflow, options.profile ?? workflows.profile);
+  ensureTask(repo, config, seeded.task, taskDescription(seeded, repo.name));
+  initState(folder, repo.checkout, settings, workflow, options.profile ?? settings.profile);
   console.log(`Created task ${seeded.task} (${workflow} workflow).`);
   if (argv.includes("--no-run")) return 0;
-  return continueWorkflow(config, workflows, { ...options, named: seeded.task });
+  return continueWorkflow(config, settings, { ...options, named: seeded.task });
 }
 
 function run(invocation: Invocation): Promise<number> {
   const { config } = invocation;
-  return continueWorkflow(config, loadWorkflows(config.configDir), runOptions(invocation));
+  return continueWorkflow(config, loadSettings(config.configDir), runOptions(invocation));
 }
 
-async function continueWorkflow(config: Config, workflows: Workflows, options: RunOptions): Promise<number> {
+async function continueWorkflow(config: Config, settings: Settings, options: RunOptions): Promise<number> {
   // Sessions print viewer links; an agent's sandbox may not be able to start the viewer itself.
   if (!options.dryRun && !(await ensureServer(config))) {
     const repo = currentRepo();
-    console.log(`Documents: ${linkFor(config, storeOf(repo, config, currentTask(repo, options.named)))}`);
+    console.log(`Documents: ${linkFor(config, taskFolder(repo, config, currentTask(repo, options.named)))}`);
   }
-  return runWorkflow(config, workflows, options);
+  return runWorkflow(config, settings, options);
 }
 
 function status({ config, named }: Invocation): number {
-  return printStatus(config, loadWorkflows(config.configDir), named);
+  return printStatus(config, loadSettings(config.configDir), named);
 }
 
 function gate({ config, positional }: Invocation): number {
-  const workflows = loadWorkflows(config.configDir);
+  const settings = loadSettings(config.configDir);
   const [step = process.env.KEYLIGHT_STEP, point] = positional.length > 1 ? positional : [undefined, positional[0]];
   if (!step || !point) throw new TaskError("usage: keylight gate <step> <gate>   e.g. keylight gate tdd system-design");
-  console.log(gatePrompt(step, point, currentRepo().worktree, config, workflows));
+  console.log(gatePrompt(step, point, currentRepo().checkout, config, settings));
   return 0;
 }
 
 function worktree({ config, named }: Invocation): number {
-  const workflows = loadWorkflows(config.configDir);
+  const settings = loadSettings(config.configDir);
   const repo = currentRepo();
   const task = currentTask(repo, named);
   const created = setupWorktree(repo, config, task);
-  recordWorktree(storeOf(repo, config, task), created, workflows);
+  recordWorktree(taskFolder(repo, config, task), created, settings);
   for (const note of created.notes) console.log(note);
   console.log(`worktree  ${created.path}\nbase      ${created.base}`);
   return 0;
@@ -198,8 +198,8 @@ function worktree({ config, named }: Invocation): number {
 
 async function scratch({ config, argv, named }: Invocation): Promise<number> {
   const home = scratchHome(config, named);
-  if (argv.includes("--dir")) {
-    console.log(home.dir);
+  if (argv.includes("--folder")) {
+    console.log(home.folder);
     return 0;
   }
   const entry = process.stdin.isTTY ? "" : (await Bun.stdin.text()).trim();

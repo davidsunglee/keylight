@@ -5,7 +5,7 @@
 // uses, with every option keylight itself can emit set. No session starts.
 
 import { HARNESSES, namingCommand, type SessionRequest } from "../harness";
-import type { Launch, Step } from "../workflow";
+import type { Launch, Step } from "../settings";
 
 const MESSAGE = "MESSAGE";
 const SESSION = "00000000-0000-4000-8000-000000000000";
@@ -15,14 +15,14 @@ interface Command {
   argv: string[];
 }
 
-function sessionArgv(harness: Launch["harness"], session: Step["session"], resume?: string): string[] {
+function sessionArgv(harness: Launch["harness"], mode: Step["mode"], resume?: string): string[] {
   const request: SessionRequest = {
     name: "STEP",
-    step: { skill: "SKILL", session },
+    step: { skill: "SKILL", mode },
     launch: { harness, model: "MODEL", effort: "EFFORT", permissions: "PERMISSIONS" },
     message: MESSAGE,
     task: "TASK",
-    store: "/STORE",
+    folder: "/FOLDER",
     resume,
   };
   return HARNESSES[harness].sessionCommand(request).argv;

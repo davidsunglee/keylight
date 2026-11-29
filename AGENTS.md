@@ -9,6 +9,11 @@
 
 Design principles are in [`CODING_STANDARDS.md`](CODING_STANDARDS.md).
 
+## Domain Language
+
+- Name domain concepts in code, skills and docs with the terms in [`GLOSSARY.md`](GLOSSARY.md). A change that settles a new term or renames one updates the glossary in the same commit.
+- Decisions the code alone cannot explain are in [`docs/adr/`](docs/adr/). Read the ones bearing on an area before reshaping it.
+
 ## Standing Requirements
 
 - The viewer and the whole workflow work on a phone. Check every viewer change at phone width.

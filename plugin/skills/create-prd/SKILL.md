@@ -61,7 +61,7 @@ If the work touches UI/UX, your mockups should match the **user's product** - it
 <step index="2" name="write-the-skeleton">
 
 <instructions>
-Write the doc to the path that `keylight task next prd <description>` prints.
+Write the doc to the path that `keylight task next prd <slug>` prints.
 
 **Keep the skeleton as minimal as possible. No preamble, no setup, no summaries.** The faster you reach the first question, the more the user stays engaged in building the PRD. Write only:
 - Frontmatter with `type: design-prd`, plus the top-level title
@@ -110,7 +110,7 @@ When an answer reshapes the work, touch every affected section in the same pass:
 
 Mockups are how you communicate visually - use them liberally when discussing UI.
 
-- Write each mockup as `mockup-<description>.html`, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md) for where it goes, how to embed it in the PRD, and how to show it in conversation
+- Write each mockup as `mockup-<slug>.html`, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md) for where it goes, how to embed it in the PRD, and how to show it in conversation
 - Follow the **user's product** design system (colors, fonts, components) found in Step 1, rather than the artifact template; use realistic labels, not lorem ipsum
 - Keep each mockup focused on the decision at hand
 

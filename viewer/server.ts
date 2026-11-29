@@ -229,7 +229,7 @@ const KIND_LABEL: Record<string, string> = {
   "pr-walkthrough": "Walkthrough",
 };
 
-/** The workflow stage a file belongs to, from the `NN-<kind>-<slug>.md` convention. */
+/** The document kind of a file, from the `NN-<kind>-<slug>.md` convention. */
 function docKind(name: string): { kind: string; slug: string } | null {
   const stem = name.replace(/\.[^.]+$/, "");
   if (KIND_LABEL[stem]) return { kind: stem, slug: "" };
@@ -274,7 +274,7 @@ function taskAt(root: string, dir: string, files: Entry[]): Task {
   };
 }
 
-/** Directories named by ID get a readable name from the first staged entry with a slug. */
+/** Directories named by ID get a readable name from the first numbered document with a slug. */
 function readableName(dir: string, entries: Entry[]): string | undefined {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(basename(dir))) return undefined;
   return entries.map((e) => docKind(e.name)?.slug).find(Boolean);
@@ -365,10 +365,10 @@ function fileList(entries: Entry[], current: string): string {
   const items = entries
     .filter((e) => e.kind !== "dir")
     .map((e) => {
-      const stage = docKind(e.name);
+      const doc = docKind(e.name);
       const number = /^(\d+)-/.exec(e.name)?.[1] ?? "";
       const stem = e.name.replace(/\.(md|mdx)$/, "").slice(number ? number.length + 1 : 0);
-      const label = stage ? (KIND_LABEL[stage.kind] ?? stage.kind) : stem;
+      const label = doc ? (KIND_LABEL[doc.kind] ?? doc.kind) : stem;
       const active = e.rel === current ? ' class="active" aria-current="page"' : "";
       const external = e.kind === "doc" ? "" : ' target="_blank" rel="noopener"';
       return (
@@ -464,15 +464,15 @@ function dirPage(site: Site, abs: string): string {
 function indexPage(site: Site): string {
   const tasks = scanTasks(site.root);
   const cards = tasks.map((t) => {
-    const staged = t.files
-      .map((f) => ({ f, stage: docKind(f.name) }))
-      .filter((x): x is { f: Entry; stage: { kind: string; slug: string } } => x.stage !== null);
-    // One chip per stage, pointing at the latest file of that stage.
-    const byKind = new Map(staged.map((x) => [x.stage.kind, x.f]));
+    const numbered = t.files
+      .map((f) => ({ f, doc: docKind(f.name) }))
+      .filter((x): x is { f: Entry; doc: { kind: string; slug: string } } => x.doc !== null);
+    // One chip per document kind, pointing at the latest document of that kind.
+    const byKind = new Map(numbered.map((x) => [x.doc.kind, x.f]));
     const chips = [...byKind].map(
       ([kind, f]) => `<a class="chip" href="${entryHref(f)}">${escapeHtml(KIND_LABEL[kind] ?? kind)}</a>`,
     );
-    const other = t.files.length - staged.length;
+    const other = t.files.length - numbered.length;
     const search = escapeHtml(`${t.name} ${t.group} ${t.rel}`.toLowerCase());
     return (
       `<li class="task" data-search="${search}"><div class="task-head">` +

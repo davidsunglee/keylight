@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { git, keylight, type TempRepo, tempRepo } from "./support";
 
 function workspace(repo: TempRepo, settings: object, file = ".keylight/workspace.json") {
-  mkdirSync(join(repo.worktree, file, ".."), { recursive: true });
-  writeFileSync(join(repo.worktree, file), JSON.stringify(settings));
+  mkdirSync(join(repo.checkout, file, ".."), { recursive: true });
+  writeFileSync(join(repo.checkout, file), JSON.stringify(settings));
 }
 
 const defaultPath = (repo: TempRepo) => join(repo.home, ".keylight/workspaces/demo/demo-repo");
@@ -17,15 +17,15 @@ const defaultPath = (repo: TempRepo) => join(repo.home, ".keylight/workspaces/de
 describe.serial("keylight worktree", () => {
   test("creates the checkout under ~/.keylight/workspaces on the task's branch, with the local files copied", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    writeFileSync(join(repo.worktree, ".env.local"), "TOKEN=1\n");
-    mkdirSync(join(repo.worktree, ".claude"));
-    writeFileSync(join(repo.worktree, ".claude/settings.local.json"), "{}\n");
-    writeFileSync(join(repo.worktree, "notes.txt"), "not copied\n");
+    writeFileSync(join(repo.checkout, ".env.local"), "TOKEN=1\n");
+    mkdirSync(join(repo.checkout, ".claude"));
+    writeFileSync(join(repo.checkout, ".claude/settings.local.json"), "{}\n");
+    writeFileSync(join(repo.checkout, "notes.txt"), "not copied\n");
     const path = defaultPath(repo);
 
     expect(await keylight("worktree")).toEqual({
       code: 0,
-      stdout: `created ${path} on branch demo, copied 2 local files\nworktree  ${path}\nbase      ${git(repo.worktree, "rev-parse", "HEAD")}\n`,
+      stdout: `created ${path} on branch demo, copied 2 local files\nworktree  ${path}\nbase      ${git(repo.checkout, "rev-parse", "HEAD")}\n`,
       stderr: "",
     });
     expect(git(path, "branch", "--show-current")).toBe("demo");
@@ -38,7 +38,7 @@ describe.serial("keylight worktree", () => {
 
   test("checks out a branch that already exists, and reuses a checkout that already exists", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    git(repo.worktree, "branch", "demo");
+    git(repo.checkout, "branch", "demo");
     const path = defaultPath(repo);
 
     expect((await keylight("worktree")).stdout).toStartWith(`created ${path} on branch demo\n`);
@@ -59,7 +59,7 @@ describe.serial("keylight worktree", () => {
   test("inside a worktree already, the work stays there", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const other = join(repo.outside, "feature");
-    git(repo.worktree, "worktree", "add", "-q", "-b", "feature", other);
+    git(repo.checkout, "worktree", "add", "-q", "-b", "feature", other);
     process.chdir(other);
     await keylight("task", "new", "demo");
 
@@ -76,12 +76,12 @@ describe.serial("keylight worktree", () => {
     const note = "worktrees are disabled for this repository; checked out branch task/demo-demo-repo in place";
 
     expect((await keylight("worktree")).stdout).toBe(
-      `${note}\nworktree  ${repo.worktree}\nbase      ${git(repo.worktree, "rev-parse", "HEAD")}\n`,
+      `${note}\nworktree  ${repo.checkout}\nbase      ${git(repo.checkout, "rev-parse", "HEAD")}\n`,
     );
-    expect(git(repo.worktree, "branch", "--show-current")).toBe("task/demo-demo-repo");
-    git(repo.worktree, "checkout", "-q", "main");
+    expect(git(repo.checkout, "branch", "--show-current")).toBe("task/demo-demo-repo");
+    git(repo.checkout, "checkout", "-q", "main");
     expect((await keylight("worktree")).stdout).toStartWith(`${note}\n`);
-    expect(git(repo.worktree, "branch", "--show-current")).toBe("task/demo-demo-repo");
+    expect(git(repo.checkout, "branch", "--show-current")).toBe("task/demo-demo-repo");
   });
 
   test("runs the setup command in a new checkout, and a failing one is an error", async () => {
@@ -187,9 +187,9 @@ describe.serial("keylight worktree", () => {
       'keylight: workspace settings need a repos entry with "localPath": "."\n',
     );
 
-    writeFileSync(join(repo.worktree, ".keylight/workspace.json"), "{ nope");
+    writeFileSync(join(repo.checkout, ".keylight/workspace.json"), "{ nope");
     expect((await keylight("worktree")).stderr).toStartWith(
-      `keylight: ${join(repo.worktree, ".keylight/workspace.json")}: `,
+      `keylight: ${join(repo.checkout, ".keylight/workspace.json")}: `,
     );
   });
 

@@ -14,19 +14,19 @@ import { join, relative } from "node:path";
 import type { Config } from "./config";
 import { HARNESSES, type Harness, type Problem, type Session, type SessionRequest } from "./harness";
 import { ask, choose, nextLine } from "./say";
-import { currentRepo, currentTask, LINK_DIR, type Repo, storeOf, TaskError } from "./task";
 import {
   ConfigError,
   documentKinds,
   type Launch,
   launchFor,
-  loadWorkflows,
+  loadSettings,
   profileProblem,
+  type Settings,
   SKILLS_DIR,
   type Step,
-  type Workflows,
   workflowNamed,
-} from "./workflow";
+} from "./settings";
+import { currentRepo, currentTask, LINK_DIR, type Repo, TaskError, taskFolder } from "./task";
 import { setupWorktree } from "./worktree";
 
 interface StepState {
@@ -68,50 +68,50 @@ const STATE_FILE = ".keylight.json";
 const dim = (text: string) => (process.stdout.isTTY ? `\x1b[2m${text}\x1b[0m` : text);
 const bold = (text: string) => (process.stdout.isTTY ? `\x1b[1m${text}\x1b[0m` : text);
 
-export function readState(store: string): State | null {
-  const file = join(store, STATE_FILE);
+export function readState(folder: string): State | null {
+  const file = join(folder, STATE_FILE);
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as State) : null;
 }
 
-function writeState(store: string, state: State) {
-  writeFileSync(join(store, STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
+function writeState(folder: string, state: State) {
+  writeFileSync(join(folder, STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
 }
 
 /** State for a task that has none yet. Steps whose documents already exist count as done. */
 export function initState(
-  store: string,
+  folder: string,
   checkout: string,
-  workflows: Workflows,
+  settings: Settings,
   workflow: string,
   profile: string,
   save = true,
 ): State {
   const state: State = { workflow, profile, checkout, steps: {} };
-  for (const name of workflowNamed(workflows, workflow)) {
-    const step = workflows.steps[name]!;
-    if (!step.produces || !findDocument(store, step.produces, workflows)) break;
+  for (const name of workflowNamed(settings, workflow)) {
+    const step = settings.steps[name]!;
+    if (!step.produces || !findDocument(folder, step.produces, settings)) break;
     state.steps[name] = { status: "done", at: new Date().toISOString() };
   }
-  if (save) writeState(store, state);
+  if (save) writeState(folder, state);
   return state;
 }
 
 /** Note the task's worktree, when the task has a workflow under way. */
-export function recordWorktree(store: string, worktree: { path: string; base: string }, workflows: Workflows) {
-  const state = readState(store);
+export function recordWorktree(folder: string, worktree: { path: string; base: string }, settings: Settings) {
+  const state = readState(folder);
   if (!state) return;
   state.worktree = worktree.path;
   state.base = worktree.base;
-  for (const name of workflowNamed(workflows, state.workflow)) {
-    if (workflows.steps[name]?.run === "worktree") state.steps[name] = { status: "done", at: new Date().toISOString() };
+  for (const name of workflowNamed(settings, state.workflow)) {
+    if (settings.steps[name]?.code === "worktree") state.steps[name] = { status: "done", at: new Date().toISOString() };
   }
-  writeState(store, state);
+  writeState(folder, state);
 }
 
 /** The newest document of a kind in the task folder: `NN-<kind>-<slug>.md`, or `<kind>.md`. */
-function findDocument(store: string, kind: string, workflows: Workflows): string | null {
-  const kinds = documentKinds(workflows);
-  const matches = readdirSync(store)
+function findDocument(folder: string, kind: string, settings: Settings): string | null {
+  const kinds = documentKinds(settings);
+  const matches = readdirSync(folder)
     .filter((file) => {
       if (file === `${kind}.md`) return true;
       const rest = /^\d+-(.+)\.md$/.exec(file)?.[1];
@@ -150,9 +150,9 @@ function promptFile(name: string, cwd: string, config: Config): string | null {
  * The message for a point inside a step, e.g. the end of the TDD's system
  * design. Falls back to the copy shipped with the step's skill.
  */
-export function gatePrompt(stepName: string, gate: string, cwd: string, config: Config, workflows: Workflows): string {
+export function gatePrompt(stepName: string, gate: string, cwd: string, config: Config, settings: Settings): string {
   // A keylight skill is named `kl:<folder>`; other plugins' skills ship no gate text here.
-  const folder = workflows.steps[stepName]?.skill?.replace(/^kl:/, "");
+  const folder = settings.steps[stepName]?.skill?.replace(/^kl:/, "");
   const text =
     promptFile(`${stepName}.${gate}`, cwd, config) ??
     (folder ? firstFile([join(SKILLS_DIR, folder, `gate-${gate}.md`)]) : null);
@@ -177,7 +177,7 @@ function openingMessage(
   const added = promptFile(name, cwd, config);
   if (added) parts.push(added);
   if (note) parts.push(`A note from the user for this step: ${note}`);
-  if (step.session === "headless") parts.push(UNATTENDED);
+  if (step.mode === "headless") parts.push(UNATTENDED);
   return parts.join("\n\n");
 }
 
@@ -188,21 +188,21 @@ function shellQuote(argv: string[]): string {
 interface RunContext {
   repo: Repo;
   task: string;
-  store: string;
+  folder: string;
   config: Config;
-  workflows: Workflows;
+  settings: Settings;
   state: State;
 }
 
 /** What a step should have left behind. Returns the problem, or null when it is all there. */
-function unmet(step: Step, ctx: RunContext, cwd: string): string | null {
-  if (step.produces && !findDocument(ctx.store, step.produces, ctx.workflows)) {
+function missingEvidence(step: Step, ctx: RunContext, cwd: string): string | null {
+  if (step.produces && !findDocument(ctx.folder, step.produces, ctx.settings)) {
     return `no ${step.produces} document was written to the task folder`;
   }
   if (step.phases) {
-    const doc = findDocument(ctx.store, step.phases, ctx.workflows);
+    const doc = findDocument(ctx.folder, step.phases, ctx.settings);
     if (!doc) return `there is no ${step.phases} document`;
-    const { total, done } = phaseProgress(readFileSync(join(ctx.store, doc), "utf8"));
+    const { total, done } = phaseProgress(readFileSync(join(ctx.folder, doc), "utf8"));
     if (!total) return `${doc} has no phases`;
     if (done < total) return `${done} of ${total} phases are marked done in ${doc}`;
   }
@@ -223,17 +223,17 @@ function stepEnv(ctx: RunContext, name?: string): Record<string, string> {
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     KEYLIGHT_TASK: ctx.task,
-    KEYLIGHT_TASK_DIR: ctx.store,
+    KEYLIGHT_TASK_FOLDER: ctx.folder,
   };
   if (name) env.KEYLIGHT_STEP = name;
-  if (ctx.state.worktree) env.KEYLIGHT_WORKTREE = ctx.state.worktree;
-  if (ctx.state.base) env.KEYLIGHT_BASE = ctx.state.base;
+  if (ctx.state.worktree) env.KEYLIGHT_TASK_WORKTREE = ctx.state.worktree;
+  if (ctx.state.base) env.KEYLIGHT_BASE_COMMIT = ctx.state.base;
   return env;
 }
 
 /** How a session step is launched, e.g. `claude · opus · headless · sub-agents haiku`. */
 function sessionLabel(step: Step, launch: Launch): string {
-  const session = [launch.harness, launch.model, launch.effort, step.session].filter(Boolean).join(" · ");
+  const session = [launch.harness, launch.model, launch.effort, step.mode].filter(Boolean).join(" · ");
   const subagents = Object.keys(HARNESSES[launch.harness].subagentEnv(launch)).length
     ? [launch.subagents?.model, launch.subagents?.effort].filter(Boolean).join(" · ")
     : "";
@@ -259,7 +259,7 @@ interface StepRun {
 
 function markStep(ctx: RunContext, name: string, status: StepState["status"], more: Partial<StepState> = {}) {
   ctx.state.steps[name] = { ...ctx.state.steps[name], ...more, status, at: new Date().toISOString() };
-  writeState(ctx.store, ctx.state);
+  writeState(ctx.folder, ctx.state);
 }
 
 /**
@@ -272,7 +272,7 @@ function askFinished(
   noteFor: string | undefined,
   ctx: RunContext,
 ): Answer {
-  const title = (step: string) => ctx.workflows.steps[step]?.title ?? step;
+  const title = (step: string) => ctx.settings.steps[step]?.title ?? step;
   const options = finishedOptions(following && title(following), noteFor !== undefined);
   const labels = options.map(([label]) => label);
   for (;;) {
@@ -318,11 +318,11 @@ interface Answer {
 
 /** The step a note given after `name` would reach: the next one that opens a new session. */
 function noteTarget(name: string, ctx: RunContext): string | undefined {
-  const steps = workflowNamed(ctx.workflows, ctx.state.workflow);
-  const target = steps.slice(steps.indexOf(name) + 1).find((later) => ctx.workflows.steps[later]?.skill);
+  const steps = workflowNamed(ctx.settings, ctx.state.workflow);
+  const target = steps.slice(steps.indexOf(name) + 1).find((later) => ctx.settings.steps[later]?.skill);
   if (!target) return undefined;
-  const launch = launchFor(ctx.workflows, ctx.state.profile, target);
-  return resumedSession(target, ctx.workflows.steps[target]!, launch, ctx, "resume") ? undefined : target;
+  const launch = launchFor(ctx.settings, ctx.state.profile, target);
+  return resumedSession(target, ctx.settings.steps[target]!, launch, ctx, "resume") ? undefined : target;
 }
 
 function keepNote(ctx: RunContext, step: string, note: string) {
@@ -350,7 +350,7 @@ function resumedSession(
   const previous = ctx.state.steps[name];
   // Going back to a finished step means continuing its session: a new one would write a second document.
   const open = previous?.status === "started" || entry === "reopen";
-  const continues = step.session === "interactive" && open && entry !== "fresh" && previous?.harness === launch.harness;
+  const continues = step.mode === "interactive" && open && entry !== "fresh" && previous?.harness === launch.harness;
   return continues ? previous.session : undefined;
 }
 
@@ -358,17 +358,17 @@ function sessionRequest(name: string, step: Step, launch: Launch, cwd: string, c
   const { state } = ctx;
   const values = {
     task: ctx.task,
-    dir: join(LINK_DIR, ctx.task),
-    store: ctx.store,
-    worktree: state.worktree ?? "<worktree>",
-    base: state.base ?? "<starting commit>",
+    link: join(LINK_DIR, ctx.task),
+    folder: ctx.folder,
+    task_worktree: state.worktree ?? "<task worktree>",
+    base_commit: state.base ?? "<base commit>",
     skills: SKILLS_DIR,
   };
   const harness = HARNESSES[launch.harness];
   const note = state.notes?.[name];
   const message = openingMessage(name, step, harness, existsSync(cwd) ? cwd : state.checkout, ctx.config, values, note);
   const resume = resumedSession(name, step, launch, ctx, entry);
-  return { name, step, launch, message, task: ctx.task, store: ctx.store, resume } satisfies SessionRequest;
+  return { name, step, launch, message, task: ctx.task, folder: ctx.folder, resume } satisfies SessionRequest;
 }
 
 function printDryRun(cwd: string, settings: Record<string, string>, session: Session) {
@@ -380,9 +380,9 @@ function printDryRun(cwd: string, settings: Record<string, string>, session: Ses
 }
 
 function concludeStep(name: string, step: Step, ctx: RunContext, cwd: string, next: string | undefined): Outcome {
-  const problem = unmet(step, ctx, cwd);
+  const problem = missingEvidence(step, ctx, cwd);
   if (problem) return { problem };
-  const asks = step.session === "interactive" && step.confirm !== false && process.stdin.isTTY;
+  const asks = step.mode === "interactive" && step.confirm !== false && process.stdin.isTTY;
   const noteFor = next && noteTarget(name, ctx);
   const answer: Answer = asks ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" };
   // Left as started, so the next run resumes this session instead of moving on.
@@ -408,14 +408,14 @@ function worktreeProblem(state: State): Problem | null {
 }
 
 async function runStep(name: string, ctx: RunContext, run: StepRun): Promise<Outcome> {
-  const step = ctx.workflows.steps[name]!;
-  if (step.run === "worktree") return runWorktreeStep(name, ctx, run.dryRun);
+  const step = ctx.settings.steps[name]!;
+  if (step.code === "worktree") return runWorktreeStep(name, ctx, run.dryRun);
 
-  const launch = launchFor(ctx.workflows, ctx.state.profile, name);
+  const launch = launchFor(ctx.settings, ctx.state.profile, name);
   const inWorktree = step.in === "worktree";
   const missing = inWorktree && !run.dryRun ? worktreeProblem(ctx.state) : null;
   if (missing) return missing;
-  const cwd = inWorktree ? (ctx.state.worktree ?? "<worktree>") : ctx.state.checkout;
+  const cwd = inWorktree ? (ctx.state.worktree ?? "<task worktree>") : ctx.state.checkout;
   const request = sessionRequest(name, step, launch, cwd, ctx, run.entry);
   const harness = HARNESSES[launch.harness];
   const session = harness.sessionCommand(request);
@@ -433,37 +433,37 @@ async function runStep(name: string, ctx: RunContext, run: StepRun): Promise<Out
   const problem = await harness.runSession(session, {
     cwd,
     env: { ...stepEnv(ctx, name), ...settings },
-    headless: step.session === "headless",
+    headless: step.mode === "headless",
     log: () => logFile(ctx, name),
     onSessionFound: (id) => markStep(ctx, name, "started", { session: id }),
   });
   return problem ?? concludeStep(name, step, ctx, cwd, run.next);
 }
 
-function runContext(config: Config, workflows: Workflows, options: RunOptions): RunContext {
+function runContext(config: Config, settings: Settings, options: RunOptions): RunContext {
   const repo = currentRepo();
   const task = currentTask(repo, options.named);
-  const store = storeOf(repo, config, task);
+  const folder = taskFolder(repo, config, task);
   // Checked before anything is recorded, so a mistyped name is never kept as the task's own.
-  if (options.workflow) workflowNamed(workflows, options.workflow);
-  const unknown = options.profile ? profileProblem(workflows, options.profile) : null;
+  if (options.workflow) workflowNamed(settings, options.workflow);
+  const unknown = options.profile ? profileProblem(settings, options.profile) : null;
   if (unknown) throw new ConfigError(unknown);
-  let state = readState(store);
+  let state = readState(folder);
   if (!state) {
     state = initState(
-      store,
-      repo.worktree,
-      workflows,
-      options.workflow ?? workflows.default,
-      options.profile ?? workflows.profile,
+      folder,
+      repo.checkout,
+      settings,
+      options.workflow ?? settings.default,
+      options.profile ?? settings.profile,
       !options.dryRun,
     );
   } else if (options.workflow || options.profile) {
     state.workflow = options.workflow ?? state.workflow;
     state.profile = options.profile ?? state.profile;
-    if (!options.dryRun) writeState(store, state);
+    if (!options.dryRun) writeState(folder, state);
   }
-  return { repo, task, store, config, workflows, state };
+  return { repo, task, folder, config, settings, state };
 }
 
 interface StepRange {
@@ -478,7 +478,7 @@ interface StepRange {
  * when every step is done and no --from is given.
  */
 function stepRange(ctx: RunContext, options: RunOptions): StepRange | null {
-  const steps = workflowNamed(ctx.workflows, ctx.state.workflow);
+  const steps = workflowNamed(ctx.settings, ctx.state.workflow);
   for (const flagged of [options.from, options.until]) {
     if (flagged && !steps.includes(flagged))
       throw new TaskError(`"${flagged}" is not a step of the ${ctx.state.workflow} workflow (${steps.join(", ")})`);
@@ -494,8 +494,8 @@ function stepRange(ctx: RunContext, options: RunOptions): StepRange | null {
 /** A run can last hours: read the settings again, so an edit to a profile or step applies from the next step on. */
 function reloadWorkflows(ctx: RunContext, step: string) {
   try {
-    const latest = loadWorkflows(ctx.config.configDir);
-    if (latest.steps[step]) ctx.workflows = latest;
+    const latest = loadSettings(ctx.config.configDir);
+    if (latest.steps[step]) ctx.settings = latest;
   } catch (err) {
     if (!(err instanceof ConfigError)) throw err;
     console.error(`keylight: keeping the settings already loaded: ${err.message}`);
@@ -529,33 +529,33 @@ function reportStop(step: string, outcome: Exclude<Outcome, "done">, next: strin
 }
 
 /** The command that gives a task a profile the settings define, for one whose own has gone from them. */
-function profileFix(workflows: Workflows): string {
-  return nextLine(`keylight run --profile ${workflows.profile}`);
+function profileFix(settings: Settings): string {
+  return nextLine(`keylight run --profile ${settings.profile}`);
 }
 
 /** Keeps --note for the first session the run starts, which must be a new one: a resumed session takes no opening message. */
 function takeNote(ctx: RunContext, range: StepRange, options: RunOptions) {
-  const index = range.steps.findIndex((name) => ctx.workflows.steps[name]?.skill);
+  const index = range.steps.findIndex((name) => ctx.settings.steps[name]?.skill);
   const name = range.steps[index];
   if (name === undefined) throw new TaskError("--note needs a step that starts a session, and this run has none");
-  const launch = launchFor(ctx.workflows, ctx.state.profile, name);
-  if (resumedSession(name, ctx.workflows.steps[name]!, launch, ctx, entryMode(index === 0, options)))
+  const launch = launchFor(ctx.settings, ctx.state.profile, name);
+  if (resumedSession(name, ctx.settings.steps[name]!, launch, ctx, entryMode(index === 0, options)))
     throw new TaskError(
       `${name} continues its session, which takes no opening message: type the note there, or add --fresh to start ${name} over`,
     );
   keepNote(ctx, name, options.note!);
-  if (!options.dryRun) writeState(ctx.store, ctx.state);
+  if (!options.dryRun) writeState(ctx.folder, ctx.state);
 }
 
-export async function runWorkflow(config: Config, workflows: Workflows, options: RunOptions): Promise<number> {
-  const ctx = runContext(config, workflows, options);
+export async function runWorkflow(config: Config, settings: Settings, options: RunOptions): Promise<number> {
+  const ctx = runContext(config, settings, options);
   const range = stepRange(ctx, options);
   if (!range) {
     console.log(`Every step of ${ctx.state.workflow} is done for ${ctx.task}.`);
     return 0;
   }
-  const gone = profileProblem(ctx.workflows, ctx.state.profile);
-  if (gone) throw new TaskError(`${gone}\n${profileFix(ctx.workflows)}`);
+  const gone = profileProblem(ctx.settings, ctx.state.profile);
+  if (gone) throw new TaskError(`${gone}\n${profileFix(ctx.settings)}`);
   if (options.note) takeNote(ctx, range, options);
   console.log(`${bold(ctx.task)}  ${dim(`${ctx.state.workflow} workflow · ${ctx.state.profile} profile`)}`);
   for (const [index, name] of range.steps.entries()) {
@@ -575,11 +575,11 @@ export async function runWorkflow(config: Config, workflows: Workflows, options:
   return 0;
 }
 
-function documentNote(step: Step, store: string, workflows: Workflows): string {
+function documentNote(step: Step, folder: string, settings: Settings): string {
   const kind = step.produces ?? step.phases;
-  const doc = kind ? findDocument(store, kind, workflows) : null;
+  const doc = kind ? findDocument(folder, kind, settings) : null;
   if (!doc || !step.phases) return doc ?? "";
-  const { total, done } = phaseProgress(readFileSync(join(store, doc), "utf8"));
+  const { total, done } = phaseProgress(readFileSync(join(folder, doc), "utf8"));
   return total ? `${doc}  ${done}/${total} phases` : doc;
 }
 
@@ -587,12 +587,12 @@ function documentNote(step: Step, store: string, workflows: Workflows): string {
  * What a step's status line says after its name: its document once it has started, how it will launch before.
  * A launch the settings cannot describe leaves the line empty and is added to `problems`.
  */
-function stepSummary(name: string, state: State, store: string, workflows: Workflows, problems: Set<string>): string {
-  const step = workflows.steps[name]!;
-  if (state.steps[name]?.status) return documentNote(step, store, workflows);
-  if (step.run) return dim("code");
+function stepSummary(name: string, state: State, folder: string, settings: Settings, problems: Set<string>): string {
+  const step = settings.steps[name]!;
+  if (state.steps[name]?.status) return documentNote(step, folder, settings);
+  if (step.code) return dim("code");
   try {
-    return dim(sessionLabel(step, launchFor(workflows, state.profile, name)));
+    return dim(sessionLabel(step, launchFor(settings, state.profile, name)));
   } catch (err) {
     if (!(err instanceof ConfigError)) throw err;
     problems.add(err.message);
@@ -601,8 +601,8 @@ function stepSummary(name: string, state: State, store: string, workflows: Workf
 }
 
 /** Prints the steps, and returns what in the settings kept a step's launch from being shown. */
-function printSteps(state: State, store: string, workflows: Workflows): string[] {
-  const steps = workflowNamed(workflows, state.workflow);
+function printSteps(state: State, folder: string, settings: Settings): string[] {
+  const steps = workflowNamed(settings, state.workflow);
   const width = Math.max(...steps.map((name) => name.length));
   const problems = new Set<string>();
   let nextShown = false;
@@ -610,24 +610,24 @@ function printSteps(state: State, store: string, workflows: Workflows): string[]
     const status = state.steps[name]?.status;
     const symbol = status === "done" ? "✓" : status === "started" || !nextShown ? "▸" : "·";
     if (status !== "done") nextShown = true;
-    console.log(`  ${symbol} ${name.padEnd(width)}  ${stepSummary(name, state, store, workflows, problems)}`);
+    console.log(`  ${symbol} ${name.padEnd(width)}  ${stepSummary(name, state, folder, settings, problems)}`);
     const note = status === "done" ? undefined : state.notes?.[name];
     if (note) console.log(dim(`    note: ${note}`));
   }
   return [...problems];
 }
 
-function worktreeStillNeeded(state: State, workflows: Workflows): boolean {
-  return workflowNamed(workflows, state.workflow).some(
-    (name) => state.steps[name]?.status !== "done" && workflows.steps[name]?.in === "worktree",
+function worktreeStillNeeded(state: State, settings: Settings): boolean {
+  return workflowNamed(settings, state.workflow).some(
+    (name) => state.steps[name]?.status !== "done" && settings.steps[name]?.in === "worktree",
   );
 }
 
-export function printStatus(config: Config, workflows: Workflows, named: string | undefined): number {
+export function printStatus(config: Config, settings: Settings, named: string | undefined): number {
   const repo = currentRepo();
   const task = currentTask(repo, named);
-  const store = storeOf(repo, config, task);
-  const state = readState(store);
+  const folder = taskFolder(repo, config, task);
+  const state = readState(folder);
   console.log(`task      ${task}`);
   if (!state) {
     console.log(`workflow  (not started)\n${nextLine("keylight run [--workflow NAME]")}`);
@@ -636,10 +636,10 @@ export function printStatus(config: Config, workflows: Workflows, named: string 
   console.log(`workflow  ${state.workflow}  (profile ${state.profile})`);
   const removed = removedWorktree(state);
   if (state.worktree) console.log(`worktree  ${state.worktree}${removed ? "  (removed)" : ""}`);
-  const problems = printSteps(state, store, workflows);
-  console.log(`store     ${relative(process.cwd(), store) || "."}`);
-  if (removed && worktreeStillNeeded(state, workflows)) console.log(nextLine("keylight worktree"));
+  const problems = printSteps(state, folder, settings);
+  console.log(`folder    ${relative(process.cwd(), folder) || "."}`);
+  if (removed && worktreeStillNeeded(state, settings)) console.log(nextLine("keylight worktree"));
   for (const problem of problems) console.log(problem);
-  if (problems.length && profileProblem(workflows, state.profile)) console.log(profileFix(workflows));
+  if (problems.length && profileProblem(settings, state.profile)) console.log(profileFix(settings));
   return 0;
 }

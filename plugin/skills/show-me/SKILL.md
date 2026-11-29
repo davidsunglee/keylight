@@ -116,6 +116,6 @@ function expandSkill(command: string): string {
 }
 ```
 
-- For a visual UI, layout, state comparison, or concept too dense for Mermaid, create one focused HTML artifact named `show-me-<description>.html`, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md). Use real labels and data, and support desktop and mobile.
+- For a visual UI, layout, state comparison, or concept too dense for Mermaid, create one focused HTML artifact named `show-me-<slug>.html`, following [`../keylight/HTML-ARTIFACTS.md`](../keylight/HTML-ARTIFACTS.md). Use real labels and data, and support desktop and mobile.
 
 - Place each visual next to the short text it supports. Keep only the calls, files, props, states, and boundaries needed to answer the user's current question.

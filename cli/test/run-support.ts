@@ -29,18 +29,18 @@ export const banners = (stdout: string) =>
 export const stepOf = (launch: Launch) => launch.env.KEYLIGHT_STEP;
 export const valueAfter = (launch: Launch, flag: string) => launch.argv[launch.argv.indexOf(flag) + 1] ?? "";
 export const readState = (repo: TempRepo, task = "demo") =>
-  JSON.parse(readFileSync(join(repo.store(task), ".keylight.json"), "utf8")) as State;
+  JSON.parse(readFileSync(join(repo.folder(task), ".keylight.json"), "utf8")) as State;
 
 export function writeState(repo: TempRepo, steps: Record<string, Partial<StepState>>, more: Partial<State> = {}) {
   const at = "2024-01-01T00:00:00.000Z";
   const state = {
     workflow: "design",
     profile: "default",
-    checkout: repo.worktree,
+    checkout: repo.checkout,
     ...more,
     steps: Object.fromEntries(Object.entries(steps).map(([name, step]) => [name, { status: "done", at, ...step }])),
   };
-  writeFileSync(join(repo.store("demo"), ".keylight.json"), JSON.stringify(state));
+  writeFileSync(join(repo.folder("demo"), ".keylight.json"), JSON.stringify(state));
 }
 
 export const documents = (repo: TempRepo) => `Documents: http://localhost:${repo.viewer.port}/view/demo-repo/demo\n`;

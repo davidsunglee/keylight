@@ -47,7 +47,7 @@ describe.serial("help and dispatch", () => {
     expect(runCommand(["stop", "--port", "0"])).rejects.toThrow("Invalid port: 0");
   });
 
-  test("a broken workflows file is reported as one line and exit 1", async () => {
+  test("a broken settings file is reported as one line and exit 1", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const file = join(repo.configDir, "workflows.yaml");
     writeFileSync(file, "workflows:\n  mine: [nope]\n");
@@ -62,22 +62,22 @@ describe.serial("help and dispatch", () => {
 describe.serial("start and status", () => {
   test("start --no-run creates the task, its summary and its state", async () => {
     using repo = tempRepo();
-    const store = repo.store("flaky");
+    const folder = repo.folder("flaky");
     expect(await keylight("start", "Fix the flaky test", "--name", "flaky", "--no-run")).toEqual({
       code: 0,
       stdout: "Created task flaky (design workflow).\n",
       stderr: "",
     });
-    expect(readFileSync(join(store, "task.md"), "utf8")).toBe(
+    expect(readFileSync(join(folder, "task.md"), "utf8")).toBe(
       `---\ntask: flaky\nrepo: demo-repo\ncreated: ${today()}\n---\n\n# Fix the flaky test\n\nFix the flaky test\n`,
     );
-    expect(readJson(join(store, ".keylight.json"))).toEqual({
+    expect(readJson(join(folder, ".keylight.json"))).toEqual({
       workflow: "design",
       profile: "default",
-      checkout: repo.worktree,
+      checkout: repo.checkout,
       steps: {},
     });
-    expect(existsSync(join(repo.worktree, ".artifacts/tasks/flaky/task.md"))).toBe(true);
+    expect(existsSync(join(repo.checkout, ".artifacts/tasks/flaky/task.md"))).toBe(true);
   });
 
   test("start takes the workflow and profile flags and refuses a task that already has a workflow", async () => {
@@ -94,7 +94,10 @@ describe.serial("start and status", () => {
       "--no-run",
     );
     expect(created.stdout).toBe("Created task plan (direct workflow).\n");
-    expect(readJson(join(repo.store("plan"), ".keylight.json"))).toMatchObject({ workflow: "direct", profile: "fast" });
+    expect(readJson(join(repo.folder("plan"), ".keylight.json"))).toMatchObject({
+      workflow: "direct",
+      profile: "fast",
+    });
 
     expect(await keylight("start", "Again", "--name", "plan", "--no-run")).toEqual({
       code: 1,
@@ -128,7 +131,7 @@ describe.serial("start and status", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toStartWith("Created task dry (design workflow).\ndry  design workflow · default profile\n");
     expect(result.stdout).not.toContain("Documents:");
-    expect(readJson(join(repo.store("dry"), ".keylight.json")).steps).toEqual({});
+    expect(readJson(join(repo.folder("dry"), ".keylight.json")).steps).toEqual({});
   });
 
   test("status before and after a workflow starts", async () => {
@@ -139,13 +142,13 @@ describe.serial("start and status", () => {
       stderr: "",
     });
 
-    writeFileSync(join(repo.store("demo"), "01-research-questions-demo.md"), "");
+    writeFileSync(join(repo.folder("demo"), "01-research-questions-demo.md"), "");
     writeFileSync(
-      join(repo.store("demo"), ".keylight.json"),
+      join(repo.folder("demo"), ".keylight.json"),
       JSON.stringify({
         workflow: "design",
         profile: "default",
-        checkout: repo.worktree,
+        checkout: repo.checkout,
         steps: { "research-questions": { status: "done", at: "2024-01-01T00:00:00Z" } },
       }),
     );
@@ -160,7 +163,7 @@ describe.serial("start and status", () => {
         "  · worktree            code",
         "  · implement-outline   claude · interactive",
         "  · pr                  claude · headless",
-        "store     ../artifacts/demo-repo/demo",
+        "folder    ../artifacts/demo-repo/demo",
         "",
       ].join("\n"),
     );
@@ -175,9 +178,9 @@ describe.serial("run", () => {
     expect(result.stderr).toBe("");
     const banners = result.stdout.split("\n").filter((line) => line.startsWith("▸ "));
     expect(banners.map((line) => line.split("  ")[0])).toEqual(DESIGN_STEPS.map((step) => `▸ ${step}`));
-    expect(result.stdout).toContain(`  in ${repo.worktree}\n  claude -p '/kl:create-research-questions`);
+    expect(result.stdout).toContain(`  in ${repo.checkout}\n  claude -p '/kl:create-research-questions`);
     expect(result.stdout).not.toContain("Documents:");
-    expect(existsSync(join(repo.store("demo"), ".keylight.json"))).toBe(false);
+    expect(existsSync(join(repo.folder("demo"), ".keylight.json"))).toBe(false);
   });
 
   test("--from and --until choose the steps, and must name steps of the workflow", async () => {
@@ -198,8 +201,8 @@ describe.serial("run", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const steps = Object.fromEntries(DESIGN_STEPS.map((step) => [step, { status: "done", at: "2024-01-01" }]));
     writeFileSync(
-      join(repo.store("demo"), ".keylight.json"),
-      JSON.stringify({ workflow: "design", profile: "default", checkout: repo.worktree, steps }),
+      join(repo.folder("demo"), ".keylight.json"),
+      JSON.stringify({ workflow: "design", profile: "default", checkout: repo.checkout, steps }),
     );
     expect(await keylight("run")).toEqual({
       code: 0,
@@ -221,8 +224,8 @@ describe.serial("gate and worktree", () => {
       stderr: "",
     });
 
-    mkdirSync(join(repo.worktree, ".keylight/prompts"), { recursive: true });
-    writeFileSync(join(repo.worktree, ".keylight/prompts/tdd.system-design.md"), "Our own check.\n");
+    mkdirSync(join(repo.checkout, ".keylight/prompts"), { recursive: true });
+    writeFileSync(join(repo.checkout, ".keylight/prompts/tdd.system-design.md"), "Our own check.\n");
     {
       using _env = scopedEnv({ KEYLIGHT_STEP: "tdd" });
       expect((await keylight("gate", "system-design")).stdout).toBe("Our own check.\n");
@@ -242,11 +245,11 @@ describe.serial("gate and worktree", () => {
   test("worktree creates the task's checkout, links the task into it and records it", async () => {
     using repo = tempRepo();
     await keylight("start", "Work", "--name", "work", "--no-run");
-    mkdirSync(join(repo.worktree, ".keylight"));
+    mkdirSync(join(repo.checkout, ".keylight"));
     const template = join(repo.outside, "workspaces/{{ TASKSLUG }}/{{ REPOBASENAME }}");
-    writeFileSync(join(repo.worktree, ".keylight/workspace.json"), JSON.stringify({ pathTemplate: template }));
+    writeFileSync(join(repo.checkout, ".keylight/workspace.json"), JSON.stringify({ pathTemplate: template }));
     const path = join(repo.outside, "workspaces/work/demo-repo");
-    const base = git(repo.worktree, "rev-parse", "HEAD");
+    const base = git(repo.checkout, "rev-parse", "HEAD");
 
     expect(await keylight("worktree")).toEqual({
       code: 0,
@@ -255,7 +258,7 @@ describe.serial("gate and worktree", () => {
     });
     expect(git(path, "branch", "--show-current")).toBe("work");
     expect(existsSync(join(path, ".artifacts/tasks/work/task.md"))).toBe(true);
-    const state = readJson(join(repo.store("work"), ".keylight.json"));
+    const state = readJson(join(repo.folder("work"), ".keylight.json"));
     expect(state.worktree).toBe(path);
     expect(state.base).toBe(base);
     expect(state.steps.worktree.status).toBe("done");
@@ -269,7 +272,7 @@ describe.serial("the viewer commands", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const base = `http://localhost:${repo.viewer.port}`;
     expect(await keylight("url")).toEqual({ code: 0, stdout: `${base}/\n`, stderr: "" });
-    writeFileSync(join(repo.store("demo"), "notes #1.md"), "");
+    writeFileSync(join(repo.folder("demo"), "notes #1.md"), "");
     expect((await keylight("url", ".artifacts/tasks/demo/notes #1.md")).stdout).toBe(
       `${base}/view/demo-repo/demo/notes%20%231.md\n`,
     );
@@ -279,7 +282,7 @@ describe.serial("the viewer commands", () => {
 
   test("a public URL replaces the local address in printed links", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    expect((await keylight("url", "--public-url", "https://box.example.ts.net/", repo.store("demo"))).stdout).toBe(
+    expect((await keylight("url", "--public-url", "https://box.example.ts.net/", repo.folder("demo"))).stdout).toBe(
       "https://box.example.ts.net/view/demo-repo/demo\n",
     );
     using _env = scopedEnv({ KEYLIGHT_PUBLIC_URL: "https://env.example" });
