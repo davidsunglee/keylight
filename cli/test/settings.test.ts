@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ConfigError, documentKinds, loadSettings, type ResolvedWorkflow, resolveWorkflow } from "../settings";
+import { ConfigError, loadSettings, type ResolvedWorkflow, resolveWorkflow } from "../settings";
 import { tempDir } from "./support";
 
 /** Loads the built-in settings under `yaml` as the user's file. */
@@ -184,16 +184,5 @@ describe("resolveWorkflow", () => {
     const tdd = resolveWorkflow(settings, "design", "odd").steps.find((s) => s.name === "tdd");
     expect(tdd?.problem).toBe('profile "odd", step "tdd": harness must be claude or codex, not "gemini"');
     expect(tdd?.launch).toBeUndefined();
-  });
-});
-
-describe("documentKinds", () => {
-  test("every kind a step produces or tracks, longest first", () => {
-    const kinds = documentKinds(load());
-    expect(kinds.indexOf("research-questions")).toBeLessThan(kinds.indexOf("research"));
-    expect([...kinds].sort()).toEqual(
-      ["decisions", "pr-description", "prd", "research", "research-questions", "structure-outline", "tdd"].sort(),
-    );
-    expect(kinds.map((kind) => kind.length)).toEqual([...kinds.map((kind) => kind.length)].sort((a, b) => b - a));
   });
 });

@@ -11,6 +11,7 @@ import {
   watch,
 } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { BUILT_IN_KINDS, builtInKind, type DocumentName, parseDocumentName } from "../core/documents";
 import { EMBED_SANDBOX, escapeHtml, IMAGE_EXT, type OutlineItem, renderMarkdown, urlPath } from "./render";
 import { loadThemes, type ThemeSet, themeCss } from "./themes";
 
@@ -216,28 +217,9 @@ function listDir(root: string, dir: string): Entry[] {
   return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
-const DOC_KINDS = ["research-questions", "research", "design-discussion", "prd", "tdd", "structure-outline", "plan"];
-const KIND_LABEL: Record<string, string> = {
-  "research-questions": "Questions",
-  research: "Research",
-  "design-discussion": "Design",
-  prd: "PRD",
-  tdd: "TDD",
-  "structure-outline": "Outline",
-  plan: "Plan",
-  "pr-description": "PR",
-  "pr-walkthrough": "Walkthrough",
-};
-
-/** The document kind of a file, from the `NN-<kind>-<slug>.md` convention. */
-function docKind(name: string): { kind: string; slug: string } | null {
-  const stem = name.replace(/\.[^.]+$/, "");
-  if (KIND_LABEL[stem]) return { kind: stem, slug: "" };
-  const match = /^\d+-(.+)$/.exec(stem);
-  if (!match) return null;
-  const kind = DOC_KINDS.find((k) => match[1] === k || match[1]!.startsWith(`${k}-`));
-  return kind ? { kind, slug: match[1]!.slice(kind.length + 1) } : null;
-}
+const KINDS = BUILT_IN_KINDS.map(({ kind }) => kind);
+const docKind = (name: string) => parseDocumentName(name, KINDS);
+const kindLabel = (kind: string) => builtInKind(kind)?.label ?? kind;
 
 interface Task {
   rel: string;
@@ -368,7 +350,7 @@ function fileList(entries: Entry[], current: string): string {
       const doc = docKind(e.name);
       const number = /^(\d+)-/.exec(e.name)?.[1] ?? "";
       const stem = e.name.replace(/\.(md|mdx)$/, "").slice(number ? number.length + 1 : 0);
-      const label = doc ? (KIND_LABEL[doc.kind] ?? doc.kind) : stem;
+      const label = doc ? kindLabel(doc.kind) : stem;
       const active = e.rel === current ? ' class="active" aria-current="page"' : "";
       const external = e.kind === "doc" ? "" : ' target="_blank" rel="noopener"';
       return (
@@ -464,15 +446,16 @@ function dirPage(site: Site, abs: string): string {
 function indexPage(site: Site): string {
   const tasks = scanTasks(site.root);
   const cards = tasks.map((t) => {
-    const numbered = t.files
+    // A kind kept in its own folder is a minor one: its documents count among the other files.
+    const main = t.files
       .map((f) => ({ f, doc: docKind(f.name) }))
-      .filter((x): x is { f: Entry; doc: { kind: string; slug: string } } => x.doc !== null);
-    // One chip per document kind, pointing at the latest document of that kind.
-    const byKind = new Map(numbered.map((x) => [x.doc.kind, x.f]));
+      .filter((x): x is { f: Entry; doc: DocumentName } => x.doc !== null && !builtInKind(x.doc.kind)?.folder);
+    // One chip per main document kind, pointing at the latest document of that kind.
+    const byKind = new Map(main.map((x) => [x.doc.kind, x.f]));
     const chips = [...byKind].map(
-      ([kind, f]) => `<a class="chip" href="${entryHref(f)}">${escapeHtml(KIND_LABEL[kind] ?? kind)}</a>`,
+      ([kind, f]) => `<a class="chip" href="${entryHref(f)}">${escapeHtml(kindLabel(kind))}</a>`,
     );
-    const other = t.files.length - numbered.length;
+    const other = t.files.length - main.length;
     const search = escapeHtml(`${t.name} ${t.group} ${t.rel}`.toLowerCase());
     return (
       `<li class="task" data-search="${search}"><div class="task-head">` +

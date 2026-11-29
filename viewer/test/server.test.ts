@@ -89,9 +89,12 @@ function buildFixture() {
     "keylight/empty/readme.txt": "no documents",
   });
   plant(10 * MINUTE, { "a/b/c/notes.md": "# Three levels down\n", "a/b/c/d/deep.md": "# Too deep\n" });
-  plant(2 * 60 * MINUTE, { [`keylight/${OPAQUE}/01-design-discussion-cache-layer.md`]: "# Cache layer\n" });
+  plant(2 * 60 * MINUTE, {
+    [`keylight/${OPAQUE}/01-decisions-cache-layer.md`]: "# Cache layer\n",
+    [`keylight/${OPAQUE}/02-review-prompt-cache-layer.md`]: "# Review\n",
+  });
   plant(3 * 24 * 60 * MINUTE, { "keylight/older/01-prd-older.md": "# Older\n" });
-  plant(Date.now() - new Date(2025, 2, 4, 12).getTime(), { "archive/2025/plan.md": "# Old plan\n" });
+  plant(Date.now() - new Date(2025, 2, 4, 12).getTime(), { "archive/2025/pr-description.md": "# Old PR\n" });
   plant(0, { "node_modules/pkg/README.md": "# Dependency\n", "top.md": "# At the root\n" });
   symlinkSync(join(outside, "dir"), join(root, "keylight", "escape"));
   symlinkSync(join(outside, "dir", "secret.txt"), join(root, "keylight", "add-gates", "secret.txt"));
@@ -259,7 +262,7 @@ describe("the index", () => {
     expect(body).toContain('placeholder="Filter 5 tasks"');
   });
 
-  test("shows each task's group and age, and a chip per stage with a count of other files", async () => {
+  test("shows each task's group and age, and a chip per main document kind with a count of other files", async () => {
     const body = await text("/");
     const cards = body.split('<li class="task"').slice(1);
     expect(cards[0]).toBe(
@@ -272,10 +275,12 @@ describe("the index", () => {
     );
     expect(cards[1]).toContain('<span class="when">a/b &middot; 10m ago</span>');
     expect(cards[2]).toContain('<span class="when">keylight &middot; 2h ago</span>');
-    expect(cards[2]).toContain(`href="/view/keylight/${OPAQUE}/01-design-discussion-cache-layer.md">Design</a>`);
+    expect(cards[2]).toContain(`href="/view/keylight/${OPAQUE}/01-decisions-cache-layer.md">Decisions</a>`);
+    expect(cards[2]).not.toContain("review-prompt");
+    expect(cards[2]).toContain(`<a class="chip more" href="/view/keylight/${OPAQUE}">+1</a>`);
     expect(cards[3]).toContain('<span class="when">keylight &middot; 3d ago</span>');
     expect(cards[4]).toContain('<span class="when">archive &middot; Mar 4, 2025</span>');
-    expect(cards[4]).toContain('href="/view/archive/2025/plan.md">Plan</a>');
+    expect(cards[4]).toContain('href="/view/archive/2025/pr-description.md">PR</a>');
   });
 
   test("offers the configured themes, grouped by kind, with Auto first", async () => {
@@ -384,8 +389,8 @@ describe("documents and directories", () => {
     expect(body).toContain("<p>Stream&lt;T&gt; stays text, and <b>bold</b> stays bold.</p>");
   });
 
-  test("/view/ names a directory called by an ID after its first staged document", async () => {
-    const body = await text(`/view/keylight/${OPAQUE}/01-design-discussion-cache-layer.md`);
+  test("/view/ names a directory called by an ID after its first numbered document", async () => {
+    const body = await text(`/view/keylight/${OPAQUE}/01-decisions-cache-layer.md`);
     expect(body).toContain(`<a href="/view/keylight/${OPAQUE}">cache-layer</a>`);
     expect(await text(`/view/keylight/${OPAQUE}`)).toContain("<h1>cache-layer</h1>");
   });

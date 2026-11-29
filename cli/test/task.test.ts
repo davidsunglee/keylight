@@ -134,6 +134,20 @@ describe.serial("keylight task", () => {
     expect((await keylight("task", "next", "tdd", "retry")).stdout).toBe("../.artifacts/tasks/demo/10-tdd-retry.md\n");
   });
 
+  test("next numbers a kind kept in its own folder within that folder, and creates the folder", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    writeFileSync(join(repo.folder("demo"), "04-structure-outline-x.md"), "");
+    expect((await keylight("task", "next", "review-prompt", "phase-1")).stdout).toBe(
+      ".artifacts/tasks/demo/review-prompts/01-review-prompt-phase-1.md\n",
+    );
+    expect(existsSync(join(repo.folder("demo"), "review-prompts"))).toBe(true);
+    writeFileSync(join(repo.folder("demo"), "review-prompts", "01-review-prompt-phase-1.md"), "");
+    expect((await keylight("task", "next", "review-prompt", "phase-2")).stdout).toBe(
+      ".artifacts/tasks/demo/review-prompts/02-review-prompt-phase-2.md\n",
+    );
+    expect((await keylight("task", "next", "tdd", "retry")).stdout).toBe(".artifacts/tasks/demo/05-tdd-retry.md\n");
+  });
+
   test("next refuses a missing or invalid kind or slug", async () => {
     using _repo = tempRepo({ tasks: ["demo"] });
     const usage = "keylight: usage: keylight task next <kind> <slug>   e.g. keylight task next tdd retry-policy\n";

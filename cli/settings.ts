@@ -191,13 +191,3 @@ export function resolveWorkflow(settings: Settings, workflow: string, profile: s
   });
   return { workflow, profile, steps, ...(unknownProfile && { unknownProfile }) };
 }
-
-/** Every document kind a step produces, longest first, to tell `research` from `research-questions`. */
-export function documentKinds(settings: Settings): string[] {
-  const kinds = new Set<string>();
-  for (const step of Object.values(settings.steps)) {
-    if (step.produces) kinds.add(step.produces);
-    if (step.phases) kinds.add(step.phases);
-  }
-  return [...kinds].sort((a, b) => b.length - a.length);
-}
