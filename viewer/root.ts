@@ -61,18 +61,16 @@ function kindOf(name: string, isDir: boolean): Entry["kind"] {
   return "file";
 }
 
-/** The file or directory `rel` names below `base`, or null when it is outside `base` or names no file. */
+/**
+ * The file or directory `rel` names below `base`, or null when it is outside `base` or names no file.
+ * One removed while it is looked up throws an error `isNoSuchPath` recognizes.
+ */
 export function lookup(base: string, rel: string): Entry | null {
   if (rel.includes("\0")) return null;
   const abs = resolve(base, rel);
   if (abs !== base && !abs.startsWith(base + sep)) return null;
   if (relativeInRoot(base, abs) === null) return null;
-  try {
-    return entry(base, abs, statSync(abs));
-  } catch (error) {
-    if (isNoSuchPath(error)) return null;
-    throw error;
-  }
+  return entry(base, abs, statSync(abs));
 }
 
 /** The documents, artifacts and directories in `dir`, a directory below `root`, in name order. */
