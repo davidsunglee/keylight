@@ -1,18 +1,10 @@
 // The artifact viewer: serves one artifact root over loopback HTTP.
 
-import {
-  existsSync,
-  type FSWatcher,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  type Stats,
-  statSync,
-  watch,
-} from "node:fs";
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { existsSync, type FSWatcher, readFileSync, watch } from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { BUILT_IN_KINDS, builtInKind, type DocumentName, kindOfFolder, parseDocumentName } from "../core/documents";
-import { EMBED_SANDBOX, escapeHtml, IMAGE_EXT, type OutlineItem, renderMarkdown, urlPath } from "./render";
+import { EMBED_SANDBOX, escapeHtml, type OutlineItem, renderMarkdown, urlPath } from "./render";
+import { type Entry, isNoSuchPath, list, lookup } from "./root";
 import { loadThemes, type ThemeSet, themeCss } from "./themes";
 
 const HERE = import.meta.dir;
@@ -70,6 +62,8 @@ export function startViewer(options: ViewerOptions): Viewer {
     idleTimeout: 0, // Event streams stay open.
     fetch: (req) =>
       handle(site, req).catch((err) => {
+        // Found when the request began, then removed before it was read: as missing as one never there.
+        if (isNoSuchPath(err)) return notFound(site, new URL(req.url).pathname);
         console.error(err);
         return new Response("Internal error", { status: 500 });
       }),
@@ -150,73 +144,6 @@ function themePicker(set: ThemeSet): string {
   );
 }
 
-// Codes for a path that names no file: missing, removed while a request was in
-// flight, a symlink loop, or a name too long to exist.
-const NO_SUCH_PATH = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"]);
-
-/**
- * Absolute path for a path inside `base`, or null if it escapes or names no file.
- * Any other failure to resolve it, such as an unreadable file, is thrown.
- */
-function locate(base: string, rel: string): string | null {
-  if (rel.includes("\0")) return null;
-  const abs = resolve(base, rel);
-  if (abs !== base && !abs.startsWith(base + sep)) return null;
-  let real: string;
-  let realBase: string;
-  try {
-    real = realpathSync(abs);
-    realBase = realpathSync(base);
-  } catch (error) {
-    if (NO_SUCH_PATH.has((error as NodeJS.ErrnoException).code ?? "")) return null;
-    throw error;
-  }
-  if (real !== realBase && !real.startsWith(realBase + sep)) return null;
-  return abs;
-}
-
-interface Entry {
-  name: string;
-  rel: string;
-  mtime: number;
-  kind: "doc" | "html" | "image" | "dir";
-}
-
-function isDocument(name: string): boolean {
-  return [".md", ".mdx"].includes(extname(name).toLowerCase());
-}
-
-function entryKind(name: string, isDir: boolean): Entry["kind"] | null {
-  if (isDir) return "dir";
-  if (isDocument(name)) return "doc";
-  const ext = extname(name).toLowerCase();
-  if (ext === ".html" || ext === ".htm") return "html";
-  if (IMAGE_EXT.has(ext)) return "image";
-  return null;
-}
-
-function listDir(root: string, dir: string): Entry[] {
-  const out: Entry[] = [];
-  for (const d of readdirSync(dir, { withFileTypes: true })) {
-    if (d.name.startsWith(".") || d.name === "node_modules") continue;
-    const abs = join(dir, d.name);
-    const rel = relative(root, abs);
-    let stat: Stats;
-    try {
-      // A symlink that is broken or leaves the root is never served, so it is not listed.
-      if (d.isSymbolicLink() && !locate(root, rel)) continue;
-      stat = statSync(abs);
-    } catch {
-      // Removed since the directory was read, or unreadable: a listing leaves out
-      // what it cannot describe, where a request for it reports the failure.
-      continue;
-    }
-    const kind = entryKind(d.name, stat.isDirectory());
-    if (kind) out.push({ name: d.name, rel, mtime: stat.mtimeMs, kind });
-  }
-  return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-}
-
 const KINDS = BUILT_IN_KINDS.map(({ kind }) => kind);
 const docKind = (name: string) => parseDocumentName(name, KINDS);
 const kindLabel = (kind: string) => builtInKind(kind)?.label ?? kind;
@@ -233,7 +160,7 @@ interface Task {
 function scanTasks(root: string): Task[] {
   const tasks: Task[] = [];
   const walk = (dir: string, depth: number) => {
-    const entries = listDir(root, dir);
+    const entries = list(root, dir);
     const files = entries.filter((e) => e.kind !== "dir");
     if (dir !== root && files.some((f) => f.kind === "doc")) {
       tasks.push(taskAt(root, dir, files));
@@ -410,50 +337,47 @@ interface DocView {
   version: string;
 }
 
-async function docView(root: string, abs: string): Promise<{ view: DocView; entries: Entry[] }> {
-  const stat = statSync(abs);
-  const rendered = renderMarkdown(await Bun.file(abs).text(), abs, root);
+async function docView(root: string, doc: Entry): Promise<{ view: DocView; entries: Entry[] }> {
+  const rendered = renderMarkdown(await Bun.file(doc.abs).text(), doc.abs, root);
   // Listed after the read, so a file added during it still appears: the page's
   // change stream opens only once the response arrives.
-  const entries = listDir(root, dirname(abs));
+  const entries = list(root, dirname(doc.abs));
   return {
     entries,
     view: {
       title: rendered.title,
       html: rendered.html,
-      files: fileList(entries, relative(root, abs)),
+      files: fileList(entries, doc.rel),
       outline: outlineList(rendered.outline),
-      version: `${stat.mtimeMs}-${stat.size}`,
+      version: `${doc.mtime}-${doc.size}`,
     },
   };
 }
 
-async function docPage(site: Site, abs: string): Promise<string> {
-  const rel = relative(site.root, abs);
-  const { view, entries } = await docView(site.root, abs);
+async function docPage(site: Site, doc: Entry): Promise<string> {
+  const { view, entries } = await docView(site.root, doc);
   return shell(site, {
     title: view.title,
-    crumbs: crumbs(rel, readableName(dirname(abs), entries)),
+    crumbs: crumbs(doc.rel, readableName(dirname(doc.abs), entries)),
     sidebar:
       `<section><h2>Files</h2><div id="files">${view.files}</div></section>` +
       `<section><h2>On this page</h2><div id="outline">${view.outline}</div></section>`,
     main: `<article class="doc" id="doc" data-version="${view.version}">${view.html}</article>`,
-    docPath: urlPath(rel),
+    docPath: urlPath(doc.rel),
   });
 }
 
-function dirPage(site: Site, abs: string): string {
-  const rel = relative(site.root, abs);
-  const entries = listDir(site.root, abs);
+function dirPage(site: Site, dir: Entry): string {
+  const entries = list(site.root, dir.abs);
   const rows = entries.map(
     (e) =>
       `<li><a href="${entryHref(e)}"><span class="label">${escapeHtml(e.name)}${e.kind === "dir" ? "/" : ""}</span>` +
       `<span class="when">${ago(e.mtime)}</span></a></li>`,
   );
   return shell(site, {
-    title: basename(abs),
-    crumbs: crumbs(rel),
-    main: `<div class="listing"><h1>${escapeHtml(readableName(abs, entries) ?? basename(abs))}</h1><ul class="rows">${rows.join("") || "<li>No documents here.</li>"}</ul></div>`,
+    title: dir.name,
+    crumbs: crumbs(dir.rel),
+    main: `<div class="listing"><h1>${escapeHtml(readableName(dir.abs, entries) ?? dir.name)}</h1><ul class="rows">${rows.join("") || "<li>No documents here.</li>"}</ul></div>`,
   });
 }
 
@@ -602,16 +526,19 @@ function serveThemeCss(site: Site): Response {
   });
 }
 
+/** A file of the installed Mermaid, asked for under its version's prefix. */
+function mermaidAsset(rel: string): Entry | null {
+  const prefix = mermaidPrefix();
+  return prefix !== null && rel.startsWith(prefix) ? lookup(MERMAID_DIR, rel.slice(prefix.length)) : null;
+}
+
 function serveAsset(_site: Site, _req: Request, url: URL): Response {
   const rel = decodePath(url.pathname, "/assets/");
   if (rel === null) return new Response("Bad path", { status: 400 });
   const fromMermaid = rel.startsWith("mermaid/");
-  const mermaid = fromMermaid ? mermaidPrefix() : null;
-  const abs = fromMermaid
-    ? mermaid !== null && rel.startsWith(mermaid) && locate(MERMAID_DIR, rel.slice(mermaid.length))
-    : locate(PUBLIC_DIR, rel);
-  if (!abs || statSync(abs).isDirectory()) return new Response("Not found", { status: 404 });
-  return new Response(Bun.file(abs), {
+  const asset = fromMermaid ? mermaidAsset(rel) : lookup(PUBLIC_DIR, rel);
+  if (!asset || asset.kind === "dir") return new Response("Not found", { status: 404 });
+  return new Response(Bun.file(asset.abs), {
     headers: { "cache-control": fromMermaid ? "public, max-age=604800" : "no-cache" },
   });
 }
@@ -619,37 +546,37 @@ function serveAsset(_site: Site, _req: Request, url: URL): Response {
 function serveEvents(site: Site, req: Request, url: URL): Response {
   const watched = url.searchParams.get("path");
   if (watched === null) return events(site, null, req.signal);
-  const abs = locate(site.root, watched);
-  if (!abs) return new Response("Not found", { status: 404 });
-  return events(site, statSync(abs).isDirectory() ? abs : dirname(abs), req.signal);
+  const found = lookup(site.root, watched);
+  if (!found) return new Response("Not found", { status: 404 });
+  return events(site, found.kind === "dir" ? found.abs : dirname(found.abs), req.signal);
 }
 
 /** A route for the file or directory named by the path after `prefix`, when it is inside the root. */
-function artifactRoute(prefix: string, serve: (site: Site, abs: string) => Response | Promise<Response>): Route {
+function artifactRoute(prefix: string, serve: (site: Site, entry: Entry) => Response | Promise<Response>): Route {
   return {
     prefix,
     serve: (site, _req, url) => {
       const rel = decodePath(url.pathname, prefix);
-      const abs = rel === null ? null : locate(site.root, rel);
-      return abs ? serve(site, abs) : notFound(site, rel ?? url.pathname);
+      const found = rel === null ? null : lookup(site.root, rel);
+      return found ? serve(site, found) : notFound(site, rel ?? url.pathname);
     },
   };
 }
 
-async function serveView(site: Site, abs: string): Promise<Response> {
-  if (statSync(abs).isDirectory()) return html(dirPage(site, abs));
-  if (isDocument(abs)) return html(await docPage(site, abs));
-  return Response.redirect(`/raw/${urlPath(relative(site.root, abs))}`, 302);
+async function serveView(site: Site, found: Entry): Promise<Response> {
+  if (found.kind === "dir") return html(dirPage(site, found));
+  if (found.kind === "doc") return html(await docPage(site, found));
+  return Response.redirect(`/raw/${urlPath(found.rel)}`, 302);
 }
 
-async function serveFragment(site: Site, abs: string): Promise<Response> {
-  if (!isDocument(abs)) return new Response("Not a document", { status: 400 });
-  return Response.json((await docView(site.root, abs)).view, { headers: { "cache-control": "no-store" } });
+async function serveFragment(site: Site, found: Entry): Promise<Response> {
+  if (found.kind !== "doc") return new Response("Not a document", { status: 400 });
+  return Response.json((await docView(site.root, found)).view, { headers: { "cache-control": "no-store" } });
 }
 
-function serveRaw(site: Site, abs: string): Response {
-  if (statSync(abs).isDirectory()) return Response.redirect(viewPath(relative(site.root, abs)), 302);
-  const file = Bun.file(abs);
+function serveRaw(_site: Site, found: Entry): Response {
+  if (found.kind === "dir") return Response.redirect(viewPath(found.rel), 302);
+  const file = Bun.file(found.abs);
   const headers: Record<string, string> = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
   // HTML, SVG and other XML documents can run their own scripts. Sandboxing
   // the document itself (not just the iframe) keeps them away from the viewer
