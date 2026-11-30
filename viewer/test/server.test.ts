@@ -483,6 +483,22 @@ describe("documents and directories", () => {
     }
   });
 
+  test("a document removed after it was found is a 404, as one never there", async () => {
+    const gone = Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" });
+    const read = spyOn(Bun, "file").mockImplementationOnce(() => {
+      throw gone;
+    });
+    try {
+      const res = await get("/view/keylight/older/01-prd-older.md");
+      expect(res.status).toBe(404);
+      expect(await res.text()).toContain(
+        "<code>/view/keylight/older/01-prd-older.md</code> is not under the artifact root.",
+      );
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   test("a handler's failure is a 500, logged on the server", async () => {
     if (process.getuid?.() === 0) return;
     const unreadable = join(root, "keylight", "older", "01-prd-older.md");

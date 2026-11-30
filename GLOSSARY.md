@@ -148,3 +148,7 @@ A self-contained page in a task folder, shown sandboxed, on its own or embedded 
 
 **Scratch page**:
 A task's page of visuals shown during conversations, newest first; never an input to a step.
+
+**Viewer**:
+The local web server that shows the documents and artifacts under the artifact root, and nothing outside it; started in the background on first use.
+_Avoid_: server, preview
