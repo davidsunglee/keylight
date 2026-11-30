@@ -126,6 +126,41 @@ describe.serial("an interactive step at a terminal", () => {
   });
 });
 
+describe.serial("an interactive step away from a terminal", () => {
+  test("does not start: no session, no document, and the record as it was", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using harness = fakeHarness();
+    writeRecord(repo, done("research-questions", "research"));
+    harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
+
+    const result = await keylight("run");
+    expect(result.code).toBe(1);
+    expect(result.stderr).toBe(
+      "\nkeylight: tdd is not finished: it is interactive, and there is no terminal for its session.\n" +
+        "Next:  keylight run\n",
+    );
+    expect(harness.launches()).toEqual([]);
+    expect(readRecord(repo).step("tdd")).toBeUndefined();
+  });
+
+  test("a terminal on one side only is not enough, and --dry-run still prints the command", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using harness = fakeHarness();
+    writeRecord(repo, done("research-questions", "research"));
+    Object.assign(process.stdin, { isTTY: true });
+    try {
+      expect((await keylight("run")).code).toBe(1);
+    } finally {
+      Object.assign(process.stdin, { isTTY: false });
+    }
+    expect(harness.launches()).toEqual([]);
+
+    const dry = await keylight("run", "--dry-run", "--until", "tdd");
+    expect(dry.code).toBe(0);
+    expect(banners(dry.stdout)).toEqual(["▸ tdd  claude · interactive"]);
+  });
+});
+
 describe.serial("a note for the next step", () => {
   const NOTE = "A note from the user for this step: ";
 
@@ -226,6 +261,7 @@ describe.serial("a note for the next step", () => {
   test("--note reaches the first session of the run, and a dry run keeps nothing", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
+    using _terminal = atTerminal(["", "", "", ""]);
     setUp(repo);
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
 

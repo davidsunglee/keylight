@@ -19,7 +19,7 @@ import {
   writeRecord,
   writeWorkflows,
 } from "./run-support";
-import { FIXTURES, fakeHarness, git, keylight, scopedEnv, tempRepo } from "./support";
+import { atTerminal, FIXTURES, fakeHarness, git, keylight, scopedEnv, tempRepo } from "./support";
 
 const SKILLS = join(import.meta.dir, "../../plugin/skills");
 const HEADLESS = join(FIXTURES, "claude-headless.jsonl");
@@ -50,6 +50,7 @@ describe.serial("keylight run", () => {
       research: [{ replay: SUBAGENT, write: { "02-research-demo.md": "# Research\n" } }],
       tdd: [{ write: { "03-tdd-demo.md": "# TDD\n" } }],
     });
+    using _terminal = atTerminal([""]);
 
     const result = await keylight("run", "--until", "tdd");
     expect(result.code).toBe(0);
@@ -59,7 +60,7 @@ describe.serial("keylight run", () => {
       "▸ research  claude · headless",
       "▸ tdd  claude · interactive",
     ]);
-    expect(result.stdout).toStartWith(
+    expect(plain(result.stdout)).toStartWith(
       `${documents(repo)}demo  design workflow · default profile\n\n▸ research-questions`,
     );
     expect(result.stdout).toEndWith("\nStopped after tdd.\n");
@@ -141,6 +142,7 @@ describe.serial("keylight run", () => {
   test("reads the settings again before each step, and keeps the loaded ones when the file breaks", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
+    using _terminal = atTerminal(["", "", "", ""]);
     const settings = join(repo.configDir, "workflows.yaml");
     harness.plan({
       "research-questions": [
@@ -188,6 +190,7 @@ describe.serial("keylight run", () => {
   test("a task whose documents exist starts after them, and records that", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
+    using _terminal = atTerminal(["", "", "", ""]);
     writeFileSync(join(repo.folder("demo"), "01-research-questions-demo.md"), "");
     writeFileSync(join(repo.folder("demo"), "02-research-demo.md"), "");
     writeFileSync(join(repo.folder("demo"), "04-structure-outline-demo.md"), "");
@@ -203,6 +206,7 @@ describe.serial("keylight run", () => {
   test("--workflow and --profile on a task under way replace the recorded ones", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
+    using _terminal = atTerminal(["", "", "", ""]);
     writeWorkflows(repo, 'profiles:\n  other:\n    "*": { model: sonnet }\n');
     writeRecord(repo, done("research-questions", "research"));
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
@@ -273,6 +277,7 @@ describe.serial("keylight run", () => {
 
     writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline"));
     harness.plan({ pr: [{ replay: HEADLESS, write: { "05-pr-description-demo.md": "" } }] });
+    using _terminal = atTerminal([""]);
     const result = await keylight("run");
     expect(result.code).toBe(0);
     const base = git(repo.checkout, "rev-parse", "HEAD");
@@ -295,6 +300,7 @@ describe.serial("keylight run", () => {
   test("the opening message adds the step's prompt, filled in, and the repository's prompt file before the personal one", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
+    using _terminal = atTerminal(["", "", "", ""]);
     writeWorkflows(
       repo,
       [
@@ -442,6 +448,7 @@ describe.serial("going back to a step", () => {
       tdd: { harness: "claude", session: "tdd-session" },
     });
     writeFileSync(join(repo.folder("demo"), "03-tdd-demo.md"), "");
+    using _terminal = atTerminal(["", ""]);
 
     const reopened = await keylight("run", "--from", "tdd", "--until", "tdd");
     expect(reopened.code).toBe(0);
@@ -469,6 +476,7 @@ describe.serial("going back to a step", () => {
       tdd: [{ write: { "03-tdd-demo.md": "" } }],
       "structure-outline": [{ write: { "04-structure-outline-demo.md": "" } }],
     });
+    using _terminal = atTerminal(["", ""]);
 
     await keylight("run", "--fresh", "--until", "structure-outline");
     const [tdd, outline] = harness.launches() as [Launch, Launch];
@@ -479,6 +487,7 @@ describe.serial("going back to a step", () => {
   test("a headless step and a step whose harness changed start new sessions", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
+    using _terminal = atTerminal(["", "", "", ""]);
     writeRecord(repo, {
       "research-questions": { harness: "claude", session: "rq-session" },
       research: {},
@@ -502,6 +511,7 @@ describe.serial("profiles", () => {
   test("Claude sub-agent settings reach the session as Claude Code's own variables", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
+    using _terminal = atTerminal(["", "", "", ""]);
     writeWorkflows(
       repo,
       'profiles:\n  default:\n    "*": { subagents: { model: haiku, effort: low } }\n    tdd: { subagents: { model: opus } }\n',
@@ -569,6 +579,7 @@ describe.serial("profiles", () => {
   test("a Codex profile runs headless steps with codex exec and resumes the interactive session Codex filed", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
+    using _terminal = atTerminal(["", "", "", ""]);
     writeWorkflows(
       repo,
       'profile: cx\nprofiles:\n  cx:\n    "*": { harness: codex, subagents: { model: haiku } }\n    codex: { model: gpt-x, effort: medium }\n',
@@ -638,6 +649,7 @@ describe.serial("profiles", () => {
   test("an interactive Codex session Codex did not file, or filed unreadably, leaves nothing to resume", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
+    using _terminal = atTerminal(["", "", "", ""]);
     writeWorkflows(repo, 'profiles:\n  default:\n    "*": { harness: codex }\n');
     writeRecord(repo, done("research-questions", "research"));
     harness.plan({ tdd: [{}] });
