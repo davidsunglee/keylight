@@ -30,6 +30,17 @@ const VALUE_FLAGS = new Set([
   "--note",
 ]);
 
+const SWITCHES = new Set(["--dry-run", "--fresh", "--no-run", "--folder", "--no-open"]);
+
+const isValue = (rest: string[], i: number) => VALUE_FLAGS.has(rest[i - 1] ?? "");
+
+/** The options after the command, leaving out what is a flag's value. */
+function options(argv: string[]): string[] {
+  return argv.slice(1).filter((arg, i, rest) => (arg.startsWith("--") || arg === "-h") && !isValue(rest, i));
+}
+
+const isKnown = (option: string) => SWITCHES.has(option) || VALUE_FLAGS.has(option.split("=")[0] ?? "");
+
 interface Invocation {
   command: string;
   argv: string[];
@@ -46,7 +57,7 @@ function parseInvocation(argv: string[]): Invocation {
   return {
     command: argv[0] ?? "help",
     argv,
-    positional: argv.slice(1).filter((arg, i, rest) => !arg.startsWith("--") && !VALUE_FLAGS.has(rest[i - 1] ?? "")),
+    positional: argv.slice(1).filter((arg, i, rest) => !arg.startsWith("--") && !isValue(rest, i)),
     named: flag(argv, "task") ?? (process.env.KEYLIGHT_TASK || undefined),
     get config() {
       config ??= loadConfig(argv);
@@ -79,6 +90,11 @@ export async function runCommand(argv: string[]): Promise<number> {
   const invocation = parseInvocation(argv);
   const handler = Object.hasOwn(COMMANDS, invocation.command) ? COMMANDS[invocation.command] : undefined;
   if (!handler) return reportFailure(`unknown command "${invocation.command}".\n${nextLine("keylight help")}`);
+  // A command that ignored an option it does not know would run as if the option had not been typed.
+  const given = options(argv);
+  if (given.includes("--help") || given.includes("-h")) return help();
+  const unknown = given.find((option) => !isKnown(option));
+  if (unknown) return reportFailure(`unknown option "${unknown}".\n${nextLine("keylight help")}`);
   try {
     return await handler(invocation);
   } catch (err) {

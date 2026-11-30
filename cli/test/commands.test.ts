@@ -5,7 +5,7 @@ import { PING_PATH } from "../../viewer/server";
 import { freePort } from "../../viewer/test/support";
 import { runCommand } from "../commands";
 import { done, readRecord, stepRecords, writeRecord } from "./run-support";
-import { atTerminal, git, keylight, scopedEnv, standInViewer, tempRepo } from "./support";
+import { atTerminal, fakeHarness, git, keylight, scopedEnv, standInViewer, tempRepo } from "./support";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const DESIGN_STEPS = [
@@ -41,6 +41,48 @@ describe.serial("help and dispatch", () => {
         stderr: `keylight: unknown command "${command}".\nNext:  keylight help\n`,
       });
     }
+  });
+
+  test("--help or -h after a command prints the usage and runs nothing", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using harness = fakeHarness();
+    const help = await keylight("help");
+    for (const argv of [
+      ["run", "--help"],
+      ["run", "-h"],
+      ["start", "a description", "--help"],
+    ]) {
+      expect(await keylight(...argv)).toEqual(help);
+    }
+    expect(harness.launches()).toEqual([]);
+    expect(existsSync(join(repo.folder("demo"), ".keylight.json"))).toBe(false);
+  });
+
+  test("an option no command reads stops the command before it does anything", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using harness = fakeHarness();
+    for (const [argv, option] of [
+      [["run", "--form", "tdd"], "--form"],
+      [["run", "--dryrun"], "--dryrun"],
+      [["run", "--untill=tdd"], "--untill=tdd"],
+    ] as const) {
+      expect(await keylight(...argv)).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: `keylight: unknown option "${option}".\nNext:  keylight help\n`,
+      });
+    }
+    expect(harness.launches()).toEqual([]);
+    expect(existsSync(join(repo.folder("demo"), ".keylight.json"))).toBe(false);
+  });
+
+  test("a flag's value may itself start with dashes", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using _harness = fakeHarness();
+    const result = await keylight("run", "--dry-run", "--note", "--help is not handled");
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("▸ research-questions");
+    expect(existsSync(join(repo.folder("demo"), ".keylight.json"))).toBe(false);
   });
 
   test("an invalid port is not a command failure and reaches the caller as an error", async () => {
