@@ -288,7 +288,7 @@ function printDryRun(cwd: string, session: PreparedSession) {
 function concludeStep(name: string, step: Step, ctx: RunContext, cwd: string, next: string | undefined): Outcome {
   const problem = missingEvidence(step, ctx, cwd);
   if (problem) return { problem };
-  const asks = step.mode === "interactive" && step.confirm !== false && process.stdin.isTTY;
+  const asks = step.mode === "interactive" && step.confirm !== false;
   const noteFor = next && noteTarget(name, ctx);
   const answer: Answer = asks ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" };
   // Left as started, so the next run resumes this session instead of moving on.
@@ -328,6 +328,9 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun): P
     printDryRun(cwd, session);
     return "done";
   }
+  // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
+  if (step.mode === "interactive" && !(process.stdin.isTTY && process.stdout.isTTY))
+    return { problem: "it is interactive, and there is no terminal for its session" };
 
   ctx.record.openStep(name, { harness: launch.harness, id: session.id });
   const result = await harness.run(session, {
