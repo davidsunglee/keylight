@@ -11,7 +11,7 @@ import { join, relative } from "node:path";
 import { phaseProgress } from "../core/documents";
 import type { Config } from "./config";
 import { findDocument } from "./documents";
-import { HARNESSES, type Harness, type Problem, type Session, type SessionRequest } from "./harness";
+import { HARNESSES, type PreparedSession, type Problem, type SessionRequest } from "./harness";
 import { TaskRecord } from "./record";
 import { ask, choose, nextLine } from "./say";
 import {
@@ -78,22 +78,24 @@ export function gatePrompt(stepName: string, gate: string, cwd: string, config: 
 const UNATTENDED =
   "Nobody is watching this session. Finish the skill without asking questions; where it tells you to wait for the user, stop and say why.";
 
-function openingMessage(
+const noteLine = (note: string) => `A note from the user for this step: ${note}`;
+
+/** A new session's opening message after the skill to run. */
+function openingParts(
   name: string,
   step: Step,
-  harness: Harness,
   cwd: string,
   config: Config,
   values: Record<string, string>,
   note: string | undefined,
-): string {
-  const parts = [harness.skillInvocation(step.skill!)];
+): string[] {
+  const parts: string[] = [];
   if (step.prompt) parts.push(fill(step.prompt.trim(), values));
   const added = promptFile(name, cwd, config);
   if (added) parts.push(added);
-  if (note) parts.push(`A note from the user for this step: ${note}`);
+  if (note) parts.push(noteLine(note));
   if (step.mode === "headless") parts.push(UNATTENDED);
-  return parts.join("\n\n");
+  return parts;
 }
 
 function shellQuote(argv: string[]): string {
@@ -149,15 +151,6 @@ function stepEnv(ctx: RunContext, name?: string): Record<string, string> {
     env.KEYLIGHT_BASE_COMMIT = worktree.baseCommit;
   }
   return env;
-}
-
-/** How a session step is launched, e.g. `claude · opus · headless · sub-agents haiku`. */
-function sessionLabel(step: Step, launch: Launch): string {
-  const session = [launch.harness, launch.model, launch.effort, step.mode].filter(Boolean).join(" · ");
-  const subagents = Object.keys(HARNESSES[launch.harness].subagentEnv(launch)).length
-    ? [launch.subagents?.model, launch.subagents?.effort].filter(Boolean).join(" · ")
-    : "";
-  return subagents ? `${session} · sub-agents ${subagents}` : session;
 }
 
 function logFile(ctx: RunContext, name: string): string {
@@ -231,12 +224,10 @@ interface Answer {
   note?: string;
 }
 
-/** The step a note given after `name` would reach: the next one that opens a new session. */
+/** The step a note given after `name` would reach: the next session step. */
 function noteTarget(name: string, ctx: RunContext): string | undefined {
   const { steps } = ctx.workflow;
-  const target = steps.slice(steps.findIndex((s) => s.name === name) + 1).find(({ step }) => step.skill);
-  if (!target) return undefined;
-  return target.launch && resumedSession(target, target.launch, ctx, "resume") ? undefined : target.name;
+  return steps.slice(steps.findIndex((s) => s.name === name) + 1).find(({ step }) => step.skill)?.name;
 }
 
 function runWorktreeStep(name: string, ctx: RunContext, dryRun: boolean): Outcome {
@@ -257,9 +248,19 @@ function resumedSession({ name, step }: ResolvedStep, launch: Launch, ctx: RunCo
   return resumes ? previous.session?.id : undefined;
 }
 
-function sessionRequest(resolved: ResolvedStep, launch: Launch, cwd: string, ctx: RunContext, entry: EntryMode) {
+function sessionRequest(
+  resolved: ResolvedStep,
+  launch: Launch,
+  cwd: string,
+  ctx: RunContext,
+  entry: EntryMode,
+): SessionRequest {
   const { name, step } = resolved;
   const { record } = ctx;
+  const note = record.note(name);
+  const target = { step: name, task: ctx.task, folder: ctx.folder, mode: step.mode!, launch };
+  const resume = resumedSession(resolved, launch, ctx, entry);
+  if (resume) return { ...target, resume: { id: resume, ...(note && { message: noteLine(note) }) } };
   const values = {
     task: ctx.task,
     link: join(LINK_DIR, ctx.task),
@@ -268,24 +269,13 @@ function sessionRequest(resolved: ResolvedStep, launch: Launch, cwd: string, ctx
     base_commit: record.taskWorktree?.baseCommit ?? "<base commit>",
     skills: SKILLS_DIR,
   };
-  const harness = HARNESSES[launch.harness];
-  const note = record.note(name);
-  const message = openingMessage(
-    name,
-    step,
-    harness,
-    existsSync(cwd) ? cwd : record.checkout,
-    ctx.config,
-    values,
-    note,
-  );
-  const resume = resumedSession(resolved, launch, ctx, entry);
-  return { name, step, launch, message, task: ctx.task, folder: ctx.folder, resume } satisfies SessionRequest;
+  const parts = openingParts(name, step, existsSync(cwd) ? cwd : record.checkout, ctx.config, values, note);
+  return { ...target, start: { skill: step.skill!, parts } };
 }
 
-function printDryRun(cwd: string, settings: Record<string, string>, session: Session) {
+function printDryRun(cwd: string, session: PreparedSession) {
   console.log(dim(`  in ${cwd}`));
-  const prefix = Object.entries(settings)
+  const prefix = Object.entries(session.env)
     .map(([key, value]) => `${key}=${value} `)
     .join("");
   console.log(`  ${prefix}${shellQuote(session.argv)}`);
@@ -324,28 +314,25 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun): P
   const missing = inWorktree && !run.dryRun ? worktreeProblem(ctx.record) : null;
   if (missing) return missing;
   const cwd = inWorktree ? (ctx.record.taskWorktree?.path ?? "<task worktree>") : ctx.record.checkout;
-  const request = sessionRequest(resolved, launch, cwd, ctx, run.entry);
   const harness = HARNESSES[launch.harness];
-  const session = harness.sessionCommand(request);
-  const settings = harness.subagentEnv(launch);
+  const session = harness.prepare(sessionRequest(resolved, launch, cwd, ctx, run.entry));
 
-  console.log(`\n${bold(`▸ ${name}`)}  ${dim(sessionLabel(step, launch) + (request.resume ? " · resuming" : ""))}`);
+  console.log(`\n${bold(`▸ ${name}`)}  ${dim(session.label)}`);
   const note = ctx.record.note(name);
-  if (note && !request.resume) console.log(dim(`  note: ${note}`));
+  if (note) console.log(dim(`  note: ${note}`));
   if (run.dryRun) {
-    printDryRun(cwd, settings, session);
+    printDryRun(cwd, session);
     return "done";
   }
 
   ctx.record.openStep(name, { harness: launch.harness, id: session.id });
-  const problem = await harness.runSession(session, {
+  const result = await harness.run(session, {
     cwd,
-    env: { ...stepEnv(ctx, name), ...settings },
-    headless: step.mode === "headless",
+    env: { ...stepEnv(ctx, name), ...session.env },
     log: () => logFile(ctx, name),
-    onSessionFound: (id) => id && ctx.record.recordSession(name, id),
   });
-  return problem ?? concludeStep(name, step, ctx, cwd, run.next);
+  if (result.id) ctx.record.recordSession(name, result.id);
+  return result.problem ?? concludeStep(name, step, ctx, cwd, run.next);
 }
 
 function runContext(config: Config, settings: Settings, options: RunOptions): RunContext {
@@ -442,17 +429,11 @@ function checkLaunches(ctx: RunContext, range: StepRange) {
   if (problem) throw new ConfigError(problem);
 }
 
-/** Keeps --note for the first session the run starts, which must be a new one: a resumed session takes no opening message. */
-function takeNote(ctx: RunContext, range: StepRange, options: RunOptions) {
-  const inRange = ctx.workflow.steps.filter(({ name }) => range.steps.includes(name));
-  const index = inRange.findIndex(({ step }) => step.skill);
-  const target = inRange[index];
+/** Keeps --note for the first session step of the run. */
+function takeNote(ctx: RunContext, range: StepRange, note: string) {
+  const target = ctx.workflow.steps.find(({ name, step }) => range.steps.includes(name) && step.skill);
   if (!target) throw new TaskError("--note needs a step that starts a session, and this run has none");
-  if (target.launch && resumedSession(target, target.launch, ctx, entryMode(index === 0, options)))
-    throw new TaskError(
-      `${target.name} resumes its session, which takes no opening message: type the note there, or add --fresh to start ${target.name} over`,
-    );
-  ctx.record.keepNote(target.name, options.note!);
+  ctx.record.keepNote(target.name, note);
 }
 
 export async function runWorkflow(config: Config, settings: Settings, options: RunOptions): Promise<number> {
@@ -463,7 +444,7 @@ export async function runWorkflow(config: Config, settings: Settings, options: R
     return 0;
   }
   checkLaunches(ctx, range);
-  if (options.note) takeNote(ctx, range, options);
+  if (options.note) takeNote(ctx, range, options.note);
   console.log(`${bold(ctx.task)}  ${dim(`${ctx.record.workflow} workflow · ${ctx.record.profile} profile`)}`);
   for (const [index, name] of range.steps.entries()) {
     const resolved = reloadSettings(ctx, name);
@@ -506,7 +487,9 @@ function stepSummary(
     if (problem) problems.add(problem);
     return "";
   }
-  return dim(sessionLabel(step, launch));
+  // Prepared, not run, so the line says exactly what the run will launch.
+  const request = { step: name, task: "", folder: record.folder, mode: step.mode!, launch };
+  return dim(HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } }).label);
 }
 
 /** Prints the steps, and returns what in the settings kept a step's launch from being shown. */

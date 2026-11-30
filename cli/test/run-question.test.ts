@@ -133,7 +133,7 @@ describe.serial("a note for the next step", () => {
     writeRecord(repo, done("research-questions", "research"));
   }
 
-  test("3 asks for a note, counts the step done and opens the next session with it", async () => {
+  test("3 asks for a note, counts the step done and opens the next session with it, which takes it", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     setUp(repo);
@@ -154,11 +154,11 @@ describe.serial("a note for the next step", () => {
     expect(plain(result.stdout)).toContain(
       "\n▸ structure-outline  claude · interactive\n  note: No mocks in phase one\n",
     );
-    expect(notesOf(repo)).toEqual({ "structure-outline": "No mocks in phase one" });
+    expect(notesOf(repo)).toEqual({});
     expect(readRecord(repo).step("tdd")?.status).toBe("done");
   });
 
-  test("a note skips a code step, waits for the session after it, and shows in status until that step is done", async () => {
+  test("a note skips a code step, waits for the session after it, and shows in status until a session takes it", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     writeRecord(repo, done("research-questions", "research", "tdd"));
@@ -174,7 +174,7 @@ describe.serial("a note for the next step", () => {
       "\n  ▸ implement-outline   claude · interactive\n    note: Run the review on every phase\n",
     );
 
-    readRecord(repo).finishStep("implement-outline");
+    readRecord(repo).openStep("implement-outline", { harness: "claude" });
     expect(plain((await keylight("status")).stdout)).not.toContain("note:");
   });
 
@@ -198,21 +198,32 @@ describe.serial("a note for the next step", () => {
     expect(notesOf(repo)).toEqual({});
   });
 
-  test("no note is offered for a step that will continue its session", async () => {
+  test("a note for a step that continues its session is the resumed session's first message", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     writeRecord(repo, {
       ...done("research-questions", "research"),
       "structure-outline": { status: "open", harness: "claude", session: "outline-session" },
     });
-    harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
-    using terminal = atTerminal(["3"]);
+    harness.plan({
+      tdd: [{ write: { "03-tdd-demo.md": "" } }],
+      "structure-outline": [{ write: { "04-structure-outline-demo.md": "" } }],
+    });
+    using terminal = atTerminal(["3", "Keep phases small", "1"]);
 
-    expect(plain((await keylight("run")).stdout)).toEndWith("\ntdd is left open.\nNext:  keylight run\n");
-    expect(terminal.menus).toEqual([["Yes, proceed to the structure outline", "Yes, stop for now", "No"]]);
+    expect((await keylight("run", "--until", "structure-outline")).code).toBe(0);
+    expect(terminal.menus[0]?.[2]).toBe("Yes, send a note to the next session");
+    expect(harness.launches()[1]?.argv).toEqual([
+      "--resume",
+      "outline-session",
+      `${NOTE}Keep phases small`,
+      "--add-dir",
+      repo.folder("demo"),
+    ]);
+    expect(notesOf(repo)).toEqual({});
   });
 
-  test("--note reaches the first new session of the run, and a dry run keeps nothing", async () => {
+  test("--note reaches the first session of the run, and a dry run keeps nothing", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     setUp(repo);
@@ -224,30 +235,32 @@ describe.serial("a note for the next step", () => {
 
     expect((await keylight("run", "--note", "Use the retry design", "--until", "tdd")).code).toBe(0);
     expect(harness.launches()[0]?.argv[0]).toBe(`/kl:create-tdd\n\n${NOTE}Use the retry design`);
-    expect(notesOf(repo)).toEqual({ tdd: "Use the retry design" });
+    expect(notesOf(repo)).toEqual({});
   });
 
-  test("--note is refused when the run starts no new session", async () => {
+  test("--note reaches a session the run resumes, and is refused when the run has no session step", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     writeRecord(repo, {
       ...done("research-questions", "research"),
       tdd: { status: "open", harness: "claude", session: "tdd-session" },
     });
-
-    expect(await keylight("run", "--note", "Mind the cache")).toEqual({
-      code: 1,
-      stdout: documents(repo),
-      stderr:
-        "keylight: tdd resumes its session, which takes no opening message: " +
-        "type the note there, or add --fresh to start tdd over\n",
-    });
     expect(await keylight("run", "--note", "Mind the cache", "--from", "worktree", "--until", "worktree")).toEqual({
       code: 1,
       stdout: documents(repo),
       stderr: "keylight: --note needs a step that starts a session, and this run has none\n",
     });
-    expect(harness.launches()).toEqual([]);
     expect(notesOf(repo)).toEqual({});
+
+    harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
+    using _terminal = atTerminal(["1"]);
+    expect((await keylight("run", "--note", "Mind the cache", "--until", "tdd")).code).toBe(0);
+    expect(harness.launches()[0]?.argv).toEqual([
+      "--resume",
+      "tdd-session",
+      `${NOTE}Mind the cache`,
+      "--add-dir",
+      repo.folder("demo"),
+    ]);
   });
 });

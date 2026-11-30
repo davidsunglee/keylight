@@ -4,7 +4,7 @@
 // cli/harness.ts, the code the runner launches with, for each mode keylight
 // uses, with every option keylight itself can emit set. No session starts.
 
-import { HARNESSES, namingCommand, type SessionRequest } from "../harness";
+import { HARNESSES, namingCommand, type Resumption, type SessionRequest } from "../harness";
 import type { Launch, Step } from "../settings";
 
 const MESSAGE = "MESSAGE";
@@ -15,17 +15,16 @@ interface Command {
   argv: string[];
 }
 
-function sessionArgv(harness: Launch["harness"], mode: Step["mode"], resume?: string): string[] {
-  const request: SessionRequest = {
-    name: "STEP",
-    step: { skill: "SKILL", mode },
-    launch: { harness, model: "MODEL", effort: "EFFORT", permissions: "PERMISSIONS" },
-    message: MESSAGE,
+function sessionArgv(harness: Launch["harness"], mode: Step["mode"], resume?: Resumption): string[] {
+  const target = {
+    step: "STEP",
     task: "TASK",
     folder: "/FOLDER",
-    resume,
+    mode,
+    launch: { harness, model: "MODEL", effort: "EFFORT", permissions: "PERMISSIONS" },
   };
-  return HARNESSES[harness].sessionCommand(request).argv;
+  const request: SessionRequest = resume ? { ...target, resume } : { ...target, start: { skill: MESSAGE, parts: [] } };
+  return HARNESSES[harness].prepare(request).argv;
 }
 
 const COMMANDS: Command[] = [
@@ -33,13 +32,17 @@ const COMMANDS: Command[] = [
   ...(["claude", "codex"] as const).flatMap((harness) => [
     { mode: `${harness} headless`, argv: sessionArgv(harness, "headless") },
     { mode: `${harness} interactive`, argv: sessionArgv(harness, "interactive") },
-    { mode: `${harness} interactive, resumed`, argv: sessionArgv(harness, "interactive", SESSION) },
+    { mode: `${harness} interactive, resumed`, argv: sessionArgv(harness, "interactive", { id: SESSION }) },
+    {
+      mode: `${harness} interactive, resumed with a message`,
+      argv: sessionArgv(harness, "interactive", { id: SESSION, message: MESSAGE }),
+    },
   ]),
 ];
 
 /** The program and subcommands: the words before the first flag or the message. */
 function helpCommand(argv: string[]): string[] {
-  const end = argv.findIndex((arg) => arg.startsWith("-") || arg === MESSAGE || arg === SESSION);
+  const end = argv.findIndex((arg) => arg.startsWith("-") || arg.includes(MESSAGE) || arg === SESSION);
   return argv.slice(0, end === -1 ? argv.length : end);
 }
 

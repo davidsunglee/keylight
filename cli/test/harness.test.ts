@@ -4,33 +4,26 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { HARNESSES, namingCommand, type SessionRequest } from "../harness";
+import { HARNESSES, namingCommand, type Resumption, type SessionRequest } from "../harness";
 import type { Launch, Step } from "../settings";
 import { fakeHarness, tempDir } from "./support";
 
 const CHECK = join(import.meta.dir, "check-harness.ts");
 
-function request(launch: Launch, mode: Step["mode"], resume?: string): SessionRequest {
-  return {
-    name: "tdd",
-    step: { skill: "kl:create-tdd", mode },
-    launch,
-    message: "Go.",
-    task: "demo",
-    folder: "/s",
-    resume,
-  };
+function request(launch: Launch, mode: Step["mode"], resume?: Resumption): SessionRequest {
+  const target = { step: "tdd", task: "demo", folder: "/s", mode, launch };
+  return resume ? { ...target, resume } : { ...target, start: { skill: "kl:create-tdd", parts: ["Go."] } };
 }
 
-describe("the session commands", () => {
+describe("preparing a session", () => {
   test("Claude Code: a named session with an id, streamed when headless, resumed by id", () => {
     const claude = HARNESSES.claude;
     const launch: Launch = { harness: "claude", model: "opus", effort: "high", args: ["--x"] };
-    const headless = claude.sessionCommand(request(launch, "headless"));
+    const headless = claude.prepare(request(launch, "headless"));
     expect(headless.argv).toEqual([
       "claude",
       "-p",
-      "Go.",
+      "/kl:create-tdd\n\nGo.",
       "--session-id",
       headless.id as string,
       "--output-format",
@@ -49,10 +42,11 @@ describe("the session commands", () => {
       "/s",
     ]);
     expect(headless.id).toMatch(/^[0-9a-f-]{36}$/);
-    const interactive = claude.sessionCommand(request({ harness: "claude" }, "interactive"));
+    expect(headless).toMatchObject({ headless: true, label: "claude · opus · high · headless", env: {} });
+    const interactive = claude.prepare(request({ harness: "claude" }, "interactive"));
     expect(interactive.argv).toEqual([
       "claude",
-      "Go.",
+      "/kl:create-tdd\n\nGo.",
       "--session-id",
       interactive.id as string,
       "--name",
@@ -60,18 +54,25 @@ describe("the session commands", () => {
       "--add-dir",
       "/s",
     ]);
-    expect(claude.sessionCommand(request({ harness: "claude", permissions: "plan" }, "interactive", "abc"))).toEqual({
+    const resumed = claude.prepare(request({ harness: "claude", permissions: "plan" }, "interactive", { id: "abc" }));
+    expect(resumed).toEqual({
       argv: ["claude", "--resume", "abc", "--permission-mode", "plan", "--add-dir", "/s"],
+      env: {},
       id: "abc",
+      label: "claude · interactive · resuming",
+      headless: false,
     });
-    expect(claude.skillInvocation("kl:create-tdd")).toBe("/kl:create-tdd");
+    const told = claude.prepare(
+      request({ harness: "claude" }, "interactive", { id: "abc", message: "Mind the cache" }),
+    );
+    expect(told.argv).toEqual(["claude", "--resume", "abc", "Mind the cache", "--add-dir", "/s"]);
     expect(namingCommand("Name it.")).toEqual(["claude", "-p", "Name it.", "--model", "haiku"]);
   });
 
   test("Codex: exec when headless, resume by id, and a writable sandbox unless the profile names one", () => {
     const codex = HARNESSES.codex;
     const launch: Launch = { harness: "codex", model: "gpt-x", effort: "low", args: ["--search"] };
-    expect(codex.sessionCommand(request(launch, "headless"))).toEqual({
+    expect(codex.prepare(request(launch, "headless"))).toEqual({
       argv: [
         "codex",
         "exec",
@@ -84,37 +85,47 @@ describe("the session commands", () => {
         "--add-dir",
         "/s",
         "--search",
-        "Go.",
+        "Run the `kl:create-tdd` skill.\n\nGo.",
       ],
+      env: {},
       id: undefined,
+      label: "codex · gpt-x · low · headless",
+      headless: true,
     });
-    expect(codex.sessionCommand(request({ harness: "codex", permissions: "read-only" }, "interactive")).argv).toEqual([
+    expect(codex.prepare(request({ harness: "codex", permissions: "read-only" }, "interactive")).argv).toEqual([
       "codex",
       "-s",
       "read-only",
       "--add-dir",
       "/s",
-      "Go.",
+      "Run the `kl:create-tdd` skill.\n\nGo.",
     ]);
-    expect(codex.sessionCommand(request({ harness: "codex" }, "interactive", "thread-1"))).toEqual({
+    const resumed = codex.prepare(request({ harness: "codex" }, "interactive", { id: "thread-1" }));
+    expect(resumed).toMatchObject({
       argv: ["codex", "resume", "-s", "workspace-write", "--add-dir", "/s", "thread-1"],
       id: "thread-1",
     });
-    expect(codex.skillInvocation("kl:create-tdd")).toBe("Run the `kl:create-tdd` skill.");
+    const told = codex.prepare(request({ harness: "codex" }, "interactive", { id: "thread-1", message: "Mind it" }));
+    expect(told.argv.slice(-2)).toEqual(["thread-1", "Mind it"]);
   });
 
-  test("only Claude Code takes sub-agent settings", () => {
+  test("only Claude Code takes sub-agent settings, and only then does the label name them", () => {
     const subagents = { model: "haiku", effort: "low" };
-    expect(HARNESSES.claude.subagentEnv({ harness: "claude", subagents })).toEqual({
-      CLAUDE_CODE_SUBAGENT_MODEL: "haiku",
-      CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
-      CLAUDE_CODE_SUBAGENT_EFFORT: "low",
+    expect(HARNESSES.claude.prepare(request({ harness: "claude", subagents }, "headless"))).toMatchObject({
+      env: {
+        CLAUDE_CODE_SUBAGENT_MODEL: "haiku",
+        CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+        CLAUDE_CODE_SUBAGENT_EFFORT: "low",
+      },
+      label: "claude · headless · sub-agents haiku · low",
     });
-    expect(HARNESSES.claude.subagentEnv({ harness: "claude", subagents: { effort: "max" } })).toEqual({
-      CLAUDE_CODE_SUBAGENT_EFFORT: "max",
+    expect(
+      HARNESSES.claude.prepare(request({ harness: "claude", subagents: { effort: "max" } }, "headless")).env,
+    ).toEqual({ CLAUDE_CODE_SUBAGENT_EFFORT: "max" });
+    expect(HARNESSES.codex.prepare(request({ harness: "codex", subagents }, "headless"))).toMatchObject({
+      env: {},
+      label: "codex · headless",
     });
-    expect(HARNESSES.claude.subagentEnv({ harness: "claude" })).toEqual({});
-    expect(HARNESSES.codex.subagentEnv({ harness: "codex", subagents })).toEqual({});
   });
 });
 
@@ -123,19 +134,13 @@ describe.serial("an interactive Codex session", () => {
     using harness = fakeHarness();
     using checkout = tempDir();
     harness.plan({ tdd: [{ codexSessions: ["thread-1"] }] });
-    const found: (string | undefined)[] = [];
-    const problem = await HARNESSES.codex.runSession(
-      { argv: ["sh", "-c", 'codex && rm -rf "$0"', checkout.path] },
-      {
-        cwd: checkout.path,
-        env: { ...(process.env as Record<string, string>), KEYLIGHT_STEP: "tdd" },
-        headless: false,
-        log: () => join(checkout.path, "log"),
-        onSessionFound: (id) => found.push(id),
-      },
-    );
-    expect(problem).toBeNull();
-    expect(found).toEqual([undefined]);
+    const session = { argv: ["sh", "-c", 'codex && rm -rf "$0"', checkout.path], env: {}, label: "", headless: false };
+    const result = await HARNESSES.codex.run(session, {
+      cwd: checkout.path,
+      env: { ...(process.env as Record<string, string>), KEYLIGHT_STEP: "tdd" },
+      log: () => join(checkout.path, "log"),
+    });
+    expect(result).toEqual({ id: undefined });
   });
 });
 
@@ -196,7 +201,7 @@ describe.serial("check:harness", () => {
       "ok    claude headless: -p --session-id --output-format --verbose --permission-mode",
     );
     expect(result.stdout).toContain("ok    codex headless: -m -c -s --add-dir  (`codex exec --help`)");
-    expect(result.stdout.trim().split("\n")).toHaveLength(7);
+    expect(result.stdout.trim().split("\n")).toHaveLength(9);
     expect(harness.launches()).toEqual([]);
   });
 

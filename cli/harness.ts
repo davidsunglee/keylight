@@ -1,6 +1,6 @@
 // What keylight knows about Claude Code and Codex, and the only place a flag of
-// either is spelled. Each harness builds the command that starts or resumes a
-// step's session, adds the environment it reads, and runs the session to its
+// either is spelled. Each harness prepares the command that starts or resumes a
+// step's session, with the environment it reads, and runs the session to its
 // end. The runner asks the step's harness and never names one.
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -9,20 +9,35 @@ import { join } from "node:path";
 import type { FileSink } from "bun";
 import type { Launch, Step } from "./settings";
 
-export interface SessionRequest {
-  name: string;
-  step: Step;
-  launch: Launch;
-  message: string;
-  task: string;
-  folder: string;
-  resume?: string;
+/** A new session's opening message: the skill to run, then the rest of the message in parts. */
+export interface Opening {
+  skill: string;
+  parts: string[];
 }
 
-export interface Session {
+/** A session to resume, and a message to give it first, if any. */
+export interface Resumption {
+  id: string;
+  message?: string;
+}
+
+export type SessionRequest = {
+  step: string;
+  task: string;
+  folder: string;
+  mode: Step["mode"];
+  launch: Launch;
+} & ({ start: Opening; resume?: never } | { resume: Resumption; start?: never });
+
+export interface PreparedSession {
   argv: string[];
+  /** What the harness itself reads from the environment, on top of the step's own. */
+  env: Record<string, string>;
   /** Known before launch only when Claude Code is given one or a session is resumed. Codex names its own. */
   id?: string;
+  /** How the session is launched, e.g. `claude · opus · headless · sub-agents haiku`. */
+  label: string;
+  headless: boolean;
 }
 
 export interface Problem {
@@ -36,26 +51,26 @@ export interface Problem {
 export interface SessionIo {
   cwd: string;
   env: Record<string, string>;
-  headless: boolean;
   /** A new file to keep the session's raw output in. */
   log(): string;
-  /** Records the id of a session the harness could only find once it ended. */
-  onSessionFound(id: string | undefined): void;
+}
+
+export interface SessionResult {
+  problem?: Problem;
+  /** The id of a session the harness could only find once it ended. */
+  id?: string;
 }
 
 export interface Harness {
-  skillInvocation(skill: string): string;
-  sessionCommand(request: SessionRequest): Session;
-  /** The environment that applies the profile's sub-agent settings: empty when the harness takes none. */
-  subagentEnv(launch: Launch): Record<string, string>;
-  runSession(session: Session, io: SessionIo): Promise<Problem | null>;
+  prepare(request: SessionRequest): PreparedSession;
+  run(session: PreparedSession, io: SessionIo): Promise<SessionResult>;
 }
 
 const dim = (text: string) => (process.stdout.isTTY ? `\x1b[2m${text}\x1b[0m` : text);
 
 /** Runs a session with the caller's terminal as its output, and as its input unless headless. */
-function attend(argv: string[], io: SessionIo): Promise<number> {
-  const stdin = io.headless ? "ignore" : "inherit";
+function attend({ argv, headless }: PreparedSession, io: SessionIo): Promise<number> {
+  const stdin = headless ? "ignore" : "inherit";
   return Bun.spawn(argv, { cwd: io.cwd, env: io.env, stdio: [stdin, "inherit", "inherit"] }).exited;
 }
 
@@ -80,21 +95,36 @@ function subagentEnv(launch: Launch): Record<string, string> {
   return env;
 }
 
-function claudeCommand({ name, step, launch, message, task, folder, resume }: SessionRequest): Session {
-  const headless = step.mode === "headless";
-  const id = resume ?? crypto.randomUUID();
+function label(request: SessionRequest, subagents: Record<string, string>): string {
+  const { launch, mode, resume } = request;
+  const parts = [launch.harness, launch.model, launch.effort, mode];
+  if (Object.keys(subagents).length)
+    parts.push(`sub-agents ${[launch.subagents?.model, launch.subagents?.effort].filter(Boolean).join(" · ")}`);
+  if (resume) parts.push("resuming");
+  return parts.filter(Boolean).join(" · ");
+}
+
+function openingMessage(invocation: string, { parts }: Opening): string {
+  return [invocation, ...parts].join("\n\n");
+}
+
+function prepareClaude(request: SessionRequest): PreparedSession {
+  const { step, task, folder, mode, launch, start, resume } = request;
+  const headless = mode === "headless";
+  const id = resume?.id ?? crypto.randomUUID();
   // The message comes first: --add-dir takes several values and would swallow it.
-  const argv = resume
-    ? ["claude", "--resume", resume]
-    : ["claude", ...(headless ? ["-p"] : []), message, "--session-id", id];
+  const argv = start
+    ? ["claude", ...(headless ? ["-p"] : []), openingMessage(`/${start.skill}`, start), "--session-id", id]
+    : ["claude", "--resume", id, ...(resume.message ? [resume.message] : [])];
   if (headless) argv.push("--output-format", "stream-json", "--verbose");
   const permissions = launch.permissions ?? (headless ? "auto" : undefined);
   if (permissions) argv.push("--permission-mode", permissions);
   if (launch.model) argv.push("--model", launch.model);
   if (launch.effort) argv.push("--effort", launch.effort);
-  if (!resume) argv.push("--name", `${task} · ${name}`);
+  if (start) argv.push("--name", `${task} · ${step}`);
   argv.push(...(launch.args ?? []), "--add-dir", folder);
-  return { argv, id };
+  const env = subagentEnv(launch);
+  return { argv, env, id, label: label(request, env), headless };
 }
 
 /** The parts of a stream-json event this code reads. */
@@ -173,30 +203,33 @@ async function streamHeadless(argv: string[], io: SessionIo, log: string): Promi
 }
 
 const claude: Harness = {
-  skillInvocation: (skill) => `/${skill}`,
-  sessionCommand: claudeCommand,
-  subagentEnv,
-  async runSession(session, io) {
-    if (!io.headless) {
-      await attend(session.argv, io);
-      return null;
+  prepare: prepareClaude,
+  async run(session, io) {
+    if (!session.headless) {
+      await attend(session, io);
+      return {};
     }
     const log = io.log();
     const failed = await streamHeadless(session.argv, io, log);
-    if (!failed) return null;
-    return { problem: failed, details: [`Log:  ${log}`, `Inspect:  cd ${io.cwd} && claude --resume ${session.id}`] };
+    if (!failed) return {};
+    const details = [`Log:  ${log}`, `Inspect:  cd ${io.cwd} && claude --resume ${session.id}`];
+    return { problem: { problem: failed, details } };
   },
 };
 
-function codexCommand({ step, launch, message, folder, resume }: SessionRequest): Session {
-  const headless = step.mode === "headless";
+function prepareCodex(request: SessionRequest): PreparedSession {
+  const { folder, mode, launch, start, resume } = request;
+  const headless = mode === "headless";
   const argv = headless ? ["codex", "exec"] : resume ? ["codex", "resume"] : ["codex"];
   if (launch.model) argv.push("-m", launch.model);
   if (launch.effort) argv.push("-c", `model_reasoning_effort="${launch.effort}"`);
   // Codex refuses --add-dir unless the sandbox allows writing, so the task folder needs this in both modes.
   argv.push("-s", launch.permissions ?? "workspace-write");
-  argv.push("--add-dir", folder, ...(launch.args ?? []), resume ?? message);
-  return { argv, id: resume };
+  argv.push("--add-dir", folder, ...(launch.args ?? []));
+  if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));
+  else argv.push(resume.id, ...(resume.message ? [resume.message] : []));
+  // Codex takes no sub-agent settings.
+  return { argv, env: {}, id: resume?.id, label: label(request, {}), headless };
 }
 
 interface CodexThread {
@@ -250,15 +283,12 @@ function codexSessionSince(cwd: string, launched: Date): string | undefined {
 }
 
 const codex: Harness = {
-  skillInvocation: (skill) => `Run the \`${skill}\` skill.`,
-  sessionCommand: codexCommand,
-  subagentEnv: () => ({}),
-  async runSession(session, io) {
+  prepare: prepareCodex,
+  async run(session, io) {
     const launched = new Date();
-    const code = await attend(session.argv, io);
-    if (io.headless) return code === 0 ? null : { problem: `the session exited with status ${code}` };
-    if (!session.id) io.onSessionFound(codexSessionSince(io.cwd, launched));
-    return null;
+    const code = await attend(session, io);
+    if (session.headless) return code === 0 ? {} : { problem: { problem: `the session exited with status ${code}` } };
+    return session.id ? {} : { id: codexSessionSince(io.cwd, launched) };
   },
 };
 

@@ -110,7 +110,7 @@ _Avoid_: continue
 The first message a new session receives: the skill to run, the step's prompt, any prompt files, any note.
 
 **Note**:
-A line a person leaves for the next new session of a later step, delivered in its opening message.
+A line a person leaves for the next session of a later step, delivered in a new session's opening message or as a resumed session's first message.
 
 **Gate**:
 A named point inside a step where the skill fetches a message to act on.

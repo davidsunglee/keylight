@@ -104,11 +104,11 @@ keylight status                         # the steps and how far they are
   `confirm: false` on the step skips the question, and `title` sets how the
   question names it.
 - **A note for the next session.** The third answer asks for a line of text
-  and adds it to the opening message of the next step that starts a session.
-  `keylight run --note "…"` does the same for the first session a run starts.
-  A note reaches new sessions only, so the answer is not offered when the next
-  step would resume its session. `keylight status` shows a note until its step
-  is done.
+  for the next session step: a new session gets it in its opening message, and
+  a resumed one as its first message. `keylight run --note "…"` does the same
+  for the first session step of the run, so `--from tdd --note "…"` takes the
+  note straight back into the TDD's session. A note reaches one session, and
+  `keylight status` shows it until then.
 - **A step is finished when its evidence is there**: its document exists, or
   every phase heading in the decisions document carries ✅, or its `check`
   command passes. Otherwise the runner stops and says what is missing.
