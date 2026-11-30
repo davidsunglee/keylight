@@ -45,34 +45,13 @@ Open or update the pull request for the current task with a concise description 
    - Save it as `pr-description.md` in the task folder. When no task is linked, use a temporary file.
    - Update the PR with `gh pr edit {number} --body-file {output-path}`.
    - Confirm the update succeeded.
-   - Say in one line that the PR is open, with its URL, and go on to step 6.
 
-6. Watch CI until it passes. Where a bullet says to stop, end the watch there and go to step 7:
-   - Wait 1 minute so checks can register: `sleep 60`. Where the harness refuses a foreground sleep, run it in the background and wait for it to finish; the same goes for every wait below.
-   - Check for merge conflicts with `gh pr view {number} --json mergeable,mergeStateStatus`. If `mergeable` is `UNKNOWN`, wait 30 seconds and ask again.
-   - When `mergeable` is `CONFLICTING`:
-     - Do not merge, rebase, or edit any files to resolve the conflicts.
-     - Fetch the base branch from the base repo's remote (`git fetch {remote} {baseRefName}`) and list the conflicting files with `git merge-tree --write-tree --name-only HEAD {remote}/{baseRefName}`.
-     - For each conflicting file, compare both sides (`git log --oneline HEAD...{remote}/{baseRefName} -- {file}` and the diffs) to learn what each side changed.
-     - Work out a merge plan: which base commits conflict, how to resolve each file (keep ours, keep theirs, or combine, and why), and the checks to run after merging.
-     - Stop, and put the plan in the report for the user to approve. Do not watch CI while the PR has conflicts, since many checks will not run until they are fixed.
-   - Check status with `gh pr checks {number}`. If it reports no checks yet, wait another 2 minutes and check again, at most 3 times. If there are still no checks, stop.
-   - While checks are pending, watch them with `gh pr checks {number} --watch --fail-fast` (give the command a 10 minute timeout). If the command times out, run it again.
-   - When a check fails:
-     - Read the failed run's logs with `gh run view {run-id} --log-failed` and find the cause.
-     - If the failure comes from this PR's changes, fix it, run the matching local check, commit, push, and go back to watching.
-     - If the failure is flaky or unrelated to this PR, rerun it once with `gh run rerun {run-id} --failed`. If it fails again, stop.
-     - Stop after 3 fix attempts on the same check.
-   - When all checks pass, wait 1 minute and run `gh pr checks {number}` once more: a check from an outside service can register after the others have finished. If one is pending, go back to watching.
-   - When that second look passes too, the watch is over.
-
-7. End with exactly this report as the final message, whether the checks passed or the watch stopped early. Fill in the saved description's link from `keylight url <path>`:
+6. Report completion with exactly this, filling in the saved description's link from `keylight url <path>`:
 
    ```markdown
    ### Status
 
    - PR: [#{number} - {title}]({pr_url})
-   - CI: [All checks pass, or what stopped the watch and why]
    - Description saved: <link>
    - Ticket: [{TICKET_ID}]({ticket_url}) (if applicable)
 
@@ -91,8 +70,29 @@ Open or update the pull request for the current task with a concise description 
 
    ### Next Steps
 
-   [What is left for the user: review and merge, the merge plan to approve, or the failing check to decide on]
+   The PR description has been updated at [pr_url]. Waiting a minute, then checking for merge conflicts and watching CI checks until they pass.
    ```
+
+   Send this report as a message, then keep working in the same turn. Do not end the turn here; step 7 runs after the report.
+
+7. Watch CI until it passes:
+   - Wait 1 minute so checks can register: `sleep 60`. Where the harness refuses a foreground sleep, run it in the background and wait for it to finish; the same goes for every wait below.
+   - Check for merge conflicts with `gh pr view {number} --json mergeable,mergeStateStatus`. If `mergeable` is `UNKNOWN`, wait 30 seconds and ask again.
+   - When `mergeable` is `CONFLICTING`:
+     - Do not merge, rebase, or edit any files to resolve the conflicts.
+     - Fetch the base branch from the base repo's remote (`git fetch {remote} {baseRefName}`) and list the conflicting files with `git merge-tree --write-tree --name-only HEAD {remote}/{baseRefName}`.
+     - For each conflicting file, compare both sides (`git log --oneline HEAD...{remote}/{baseRefName} -- {file}` and the diffs) to learn what each side changed.
+     - Offer the user a merge plan: which base commits conflict, how to resolve each file (keep ours, keep theirs, or combine, and why), and the checks to run after merging.
+     - Stop and wait for the user to approve the plan. Do not watch CI while the PR has conflicts, since many checks will not run until they are fixed.
+   - Check status with `gh pr checks {number}`. If it reports no checks yet, wait another 2 minutes and check again, at most 3 times. If there are still no checks, tell the user and stop.
+   - While checks are pending, watch them with `gh pr checks {number} --watch --fail-fast` (give the command a 10 minute timeout). If the command times out, run it again.
+   - When a check fails:
+     - Read the failed run's logs with `gh run view {run-id} --log-failed` and find the cause.
+     - If the failure comes from this PR's changes, fix it, run the matching local check, commit, push, and go back to watching.
+     - If the failure is flaky or unrelated to this PR, rerun it once with `gh run rerun {run-id} --failed`. If it fails again, stop and tell the user what failed and why.
+     - Stop and ask the user after 3 fix attempts on the same check.
+   - When all checks pass, wait 1 minute and run `gh pr checks {number}` once more: a check from an outside service can register after the others have finished. If one is pending, go back to watching.
+   - When that second look passes too, send a short final message that says so, with the PR URL and the departures from the outline once more.
 
 Always read and follow [`pr-description-template.md`](pr-description-template.md). Do not expand the PR body beyond that template.
 
