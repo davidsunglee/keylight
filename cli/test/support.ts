@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { format } from "node:util";
 import type { Subprocess } from "bun";
+import { PING_PATH, type Ping } from "../../viewer/server";
 import { runCommand } from "../commands";
 import { ensureTask } from "../task";
 import type { Act, Launch } from "./fakes/harness";
@@ -89,15 +90,15 @@ export interface StandInViewer extends Disposable {
   process: Subprocess;
 }
 
-/** Answers /__ping as a keylight viewer serving `root`, so no test starts a real one by accident. */
+/** Answers the ping as a keylight viewer serving `root`, so no test starts a real one by accident. */
 export function standInViewer(root: string): StandInViewer {
   const sleeper = Bun.spawn(["sleep", "600"], { stdio: ["ignore", "ignore", "ignore"] });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: (req) =>
-      new URL(req.url).pathname === "/__ping"
-        ? Response.json({ app: "keylight-viewer", root, pid: sleeper.pid })
+      new URL(req.url).pathname === PING_PATH
+        ? Response.json({ app: "keylight-viewer", root, pid: sleeper.pid } satisfies Ping)
         : new Response("Not found", { status: 404 }),
   });
   return {

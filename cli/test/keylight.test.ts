@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PING_PATH } from "../../viewer/server";
 import { freePort } from "../../viewer/test/support";
 import { ENTRY, spawnKeylight, tempRepo } from "./support";
 
@@ -26,7 +27,7 @@ function isRunning(pid: number): boolean {
 }
 
 const answers = async (port: number) =>
-  fetch(`http://127.0.0.1:${port}/__ping`, { signal: AbortSignal.timeout(500) }).then(
+  fetch(`http://127.0.0.1:${port}${PING_PATH}`, { signal: AbortSignal.timeout(500) }).then(
     (res) => res.ok,
     () => false,
   );

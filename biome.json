@@ -81,7 +81,7 @@
                 "patterns": [
                   {
                     "group": ["../viewer/**"],
-                    "message": "Only the command table reaches the viewer."
+                    "message": "Only the command table and the viewer process reach the viewer."
                   },
                   {
                     "group": ["./harness"],
@@ -95,7 +95,7 @@
       }
     },
     {
-      "includes": ["cli/commands.ts"],
+      "includes": ["cli/commands.ts", "cli/viewer-process.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -105,7 +105,7 @@
                 "patterns": [
                   {
                     "group": ["../viewer/**", "!../viewer/server"],
-                    "message": "The command table reaches the viewer through viewer/server only."
+                    "message": "The command table and the viewer process reach the viewer through viewer/server only."
                   },
                   {
                     "group": ["./harness"],
@@ -129,7 +129,7 @@
                 "patterns": [
                   {
                     "group": ["../viewer/**"],
-                    "message": "Only the command table reaches the viewer."
+                    "message": "Only the command table and the viewer process reach the viewer."
                   }
                 ]
               }

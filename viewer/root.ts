@@ -27,7 +27,7 @@ export function isNoSuchPath(error: unknown): boolean {
  * Where `path` is below `root` once symlinks are resolved, or null when it is outside or names no file.
  * Any other failure to resolve it, such as an unreadable directory, is thrown.
  */
-function relativeInRoot(root: string, path: string): string | null {
+export function relativeInRoot(root: string, path: string): string | null {
   let real: string;
   let realRoot: string;
   try {

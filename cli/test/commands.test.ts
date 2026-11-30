@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PING_PATH } from "../../viewer/server";
 import { freePort } from "../../viewer/test/support";
 import { runCommand } from "../commands";
 import { done, readRecord, stepRecords, writeRecord } from "./run-support";
@@ -351,7 +352,7 @@ describe.serial("the viewer commands", () => {
         stdout: `http://localhost:${port}/\n`,
         stderr: "",
       });
-      const ping = await (await fetch(`http://127.0.0.1:${port}/__ping`)).json();
+      const ping = await (await fetch(`http://127.0.0.1:${port}${PING_PATH}`)).json();
       expect(ping).toMatchObject({ app: "keylight-viewer", root: repo.root });
       expect(existsSync(join(repo.outside, `keylight-viewer-${port}.log`))).toBe(true);
     } finally {

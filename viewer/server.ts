@@ -5,6 +5,9 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { BUILT_IN_KINDS, builtInKind, type DocumentName, kindOfFolder, parseDocumentName } from "../core/documents";
 import { EMBED_SANDBOX, escapeHtml, type OutlineItem, renderMarkdown, urlPath } from "./render";
 import { type Entry, isNoSuchPath, list, lookup } from "./root";
+
+export { relativeInRoot } from "./root";
+
 import { loadThemes, type ThemeSet, themeCss } from "./themes";
 
 const HERE = import.meta.dir;
@@ -44,6 +47,20 @@ interface WatchedThemes {
   /** Called after the config directory changes. */
   listeners: Set<() => void>;
   close(): void;
+}
+
+/** Where a viewer answers what it is, so a program on the port that is not one is never taken for one. */
+export const PING_PATH = "/__ping";
+
+export interface Ping {
+  app: "keylight-viewer";
+  /** The artifact root it serves. */
+  root: string;
+  pid: number;
+}
+
+export function isViewerPing(body: unknown): body is Ping {
+  return typeof body === "object" && body !== null && (body as Partial<Ping>).app === "keylight-viewer";
 }
 
 /** The address, under the viewer's own, of the page for a document or directory at `rel` below the root. */
@@ -499,7 +516,10 @@ type Route = ({ path: string } | { prefix: string }) & { serve: RouteHandler };
 // The first matching route serves the request.
 const ROUTES: Route[] = [
   { path: "/", serve: (site) => html(indexPage(site)) },
-  { path: "/__ping", serve: (site) => Response.json({ app: "keylight-viewer", root: site.root, pid: process.pid }) },
+  {
+    path: PING_PATH,
+    serve: (site) => Response.json({ app: "keylight-viewer", root: site.root, pid: process.pid } satisfies Ping),
+  },
   // Generated, so it comes before the files under /assets/.
   { path: "/assets/theme.css", serve: serveThemeCss },
   { prefix: "/assets/", serve: serveAsset },

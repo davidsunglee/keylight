@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isNoSuchPath, list, lookup } from "../root";
+import { isNoSuchPath, list, lookup, relativeInRoot } from "../root";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "keylight-root-")));
 const root = join(base, "artifacts");
@@ -75,5 +75,14 @@ describe("list", () => {
     }
     expect(isNoSuchPath(thrown)).toBe(true);
     expect(isNoSuchPath(new Error("other"))).toBe(false);
+  });
+});
+
+describe("relativeInRoot", () => {
+  test("is where a path is below the root once symlinks resolve, or null outside it or naming no file", () => {
+    expect(relativeInRoot(root, join(task, "alias.md"))).toBe("repo/task/01-tdd-x.md");
+    expect(relativeInRoot(root, root)).toBe("");
+    expect(relativeInRoot(root, join(task, "escape.md"))).toBeNull();
+    expect(relativeInRoot(root, join(task, "missing.md"))).toBeNull();
   });
 });
