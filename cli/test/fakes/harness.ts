@@ -63,9 +63,10 @@ function fileCodexSessions(ids: string[]) {
 if (argv.includes("--help")) printHelp();
 
 const step = process.env.KEYLIGHT_STEP ?? "naming";
-// Only what keylight sets is kept: the inherited rest can hold credentials, and a failed assertion prints it.
+// Only what keylight sets or must withhold is kept: the inherited rest can hold credentials, and a failed assertion prints it.
+const kept = ["KEYLIGHT_", "CLAUDE_CODE_SUBAGENT_", "REX_"];
 const env = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => key.startsWith("KEYLIGHT_") || key.startsWith("CLAUDE_CODE_SUBAGENT_")),
+  Object.entries(process.env).filter(([key]) => kept.some((prefix) => key.startsWith(prefix))),
 ) as Record<string, string>;
 const launch: Launch = { program, argv, cwd: process.cwd(), env };
 appendFileSync(join(dir, "launches.jsonl"), `${JSON.stringify(launch)}\n`);

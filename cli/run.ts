@@ -138,9 +138,13 @@ function missingEvidence(step: Step, ctx: RunContext, cwd: string): string | nul
   return null;
 }
 
+/** What would point a session at the Rex pane keylight runs in, where it could act on keylight's own session. */
+const REX_PANE = ["REX_SERVER", "REX_BLOCK", "REX_SESSION"];
+
 function stepEnv(ctx: RunContext, name?: string): Record<string, string> {
+  const inherited = Object.entries(process.env).filter(([key]) => !REX_PANE.includes(key));
   const env: Record<string, string> = {
-    ...(process.env as Record<string, string>),
+    ...(Object.fromEntries(inherited) as Record<string, string>),
     KEYLIGHT_TASK: ctx.task,
     KEYLIGHT_TASK_FOLDER: ctx.folder,
   };

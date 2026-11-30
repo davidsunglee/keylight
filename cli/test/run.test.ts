@@ -19,7 +19,7 @@ import {
   writeRecord,
   writeWorkflows,
 } from "./run-support";
-import { FIXTURES, fakeHarness, git, keylight, tempRepo } from "./support";
+import { FIXTURES, fakeHarness, git, keylight, scopedEnv, tempRepo } from "./support";
 
 const SKILLS = join(import.meta.dir, "../../plugin/skills");
 const HEADLESS = join(FIXTURES, "claude-headless.jsonl");
@@ -30,6 +30,18 @@ const UNATTENDED =
 const DESIGN = ["research-questions", "research", "tdd", "structure-outline", "worktree", "implement-outline", "pr"];
 
 describe.serial("keylight run", () => {
+  test("keeps the Rex pane it runs in from its sessions and checks", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using harness = fakeHarness();
+    using _rex = scopedEnv({ REX_SERVER: "unix:///rex.sock", REX_BLOCK: "block:1", REX_SESSION: "session:1" });
+    harness.plan({ "research-questions": [{ replay: HEADLESS, write: { "01-research-questions-demo.md": "" } }] });
+    writeWorkflows(repo, 'steps:\n  research-questions:\n    check: test -z "$REX_SERVER$REX_BLOCK$REX_SESSION"\n');
+
+    expect(await keylight("run", "--until", "research-questions")).toMatchObject({ code: 0, stderr: "" });
+    const [launch] = harness.launches() as [Launch];
+    for (const key of ["REX_SERVER", "REX_BLOCK", "REX_SESSION"]) expect(launch.env).not.toHaveProperty(key);
+  });
+
   test("runs the steps in workflow order, each in its own session, and marks each done", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
