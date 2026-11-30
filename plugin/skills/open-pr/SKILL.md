@@ -1,6 +1,6 @@
 ---
 name: open-pr
-description: Open or update the pull request for the current task with a concise, visual description, then watch CI until it passes.
+description: Open or update the pull request for the current task with a concise, visual description.
 disable-model-invocation: true
 ---
 
@@ -70,29 +70,8 @@ Open or update the pull request for the current task with a concise description 
 
    ### Next Steps
 
-   The PR description has been updated at [pr_url]. Waiting a minute, then checking for merge conflicts and watching CI checks until they pass.
+   The PR description has been updated at [pr_url].
    ```
-
-   Send this report as a message, then keep working in the same turn. Do not end the turn here; step 7 runs after the report.
-
-7. Watch CI until it passes:
-   - Wait 1 minute so checks can register: `sleep 60`. Where the harness refuses a foreground sleep, run it in the background and wait for it to finish; the same goes for every wait below.
-   - Check for merge conflicts with `gh pr view {number} --json mergeable,mergeStateStatus`. If `mergeable` is `UNKNOWN`, wait 30 seconds and ask again.
-   - When `mergeable` is `CONFLICTING`:
-     - Do not merge, rebase, or edit any files to resolve the conflicts.
-     - Fetch the base branch from the base repo's remote (`git fetch {remote} {baseRefName}`) and list the conflicting files with `git merge-tree --write-tree --name-only HEAD {remote}/{baseRefName}`.
-     - For each conflicting file, compare both sides (`git log --oneline HEAD...{remote}/{baseRefName} -- {file}` and the diffs) to learn what each side changed.
-     - Offer the user a merge plan: which base commits conflict, how to resolve each file (keep ours, keep theirs, or combine, and why), and the checks to run after merging.
-     - Stop and wait for the user to approve the plan. Do not watch CI while the PR has conflicts, since many checks will not run until they are fixed.
-   - Check status with `gh pr checks {number}`. If it reports no checks yet, wait another 2 minutes and check again, at most 3 times. If there are still no checks, tell the user and stop.
-   - While checks are pending, watch them with `gh pr checks {number} --watch --fail-fast` (give the command a 10 minute timeout). If the command times out, run it again.
-   - When a check fails:
-     - Read the failed run's logs with `gh run view {run-id} --log-failed` and find the cause.
-     - If the failure comes from this PR's changes, fix it, run the matching local check, commit, push, and go back to watching.
-     - If the failure is flaky or unrelated to this PR, rerun it once with `gh run rerun {run-id} --failed`. If it fails again, stop and tell the user what failed and why.
-     - Stop and ask the user after 3 fix attempts on the same check.
-   - When all checks pass, wait 1 minute and run `gh pr checks {number}` once more: a check from an outside service can register after the others have finished. If one is pending, go back to watching.
-   - When that second look passes too, send a short final message that says so, with the PR URL and the departures from the outline once more.
 
 Always read and follow [`pr-description-template.md`](pr-description-template.md). Do not expand the PR body beyond that template.
 
