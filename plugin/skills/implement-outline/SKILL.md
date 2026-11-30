@@ -131,7 +131,7 @@ When every phase title carries ✅, respond with exactly this, filling in the ou
 
 ### Next Steps
 
-To create a PR, start a new session and run the `kl:describe-pr` skill.
+To create a PR, start a new session and run the `kl:open-pr` skill.
 
 ---
 

@@ -1,12 +1,12 @@
 ---
-name: describe-pr
-description: Create or update the pull request for the current task with a concise, visual description, then watch CI until it passes.
+name: open-pr
+description: Open or update the pull request for the current task with a concise, visual description, then watch CI until it passes.
 disable-model-invocation: true
 ---
 
-# Describe a Pull Request
+# Open a Pull Request
 
-Create or update the pull request for the current task with a concise description that helps a reviewer understand why the change exists and the shape of the implementation.
+Open or update the pull request for the current task with a concise description that helps a reviewer understand why the change exists and the shape of the implementation.
 
 ## Workflow
 
@@ -22,6 +22,7 @@ Create or update the pull request for the current task with a concise descriptio
 3. Gather only the context needed to explain the change:
    - Read [`../keylight/TASKS.md`](../keylight/TASKS.md), then run `keylight task` to find the task folder. Read the ticket and any relevant task documents.
    - Read the complete PR diff and enough surrounding code to understand behavior and ownership.
+   - When the task has a structure outline or a decisions document, compare the diff with it phase by phase and list each place the implementation departs from it. The list goes in the completion report, never in the PR body.
    - Use `gh pr view` to collect PR metadata and changed files.
    - Read [`../show-me/SKILL.md`](../show-me/SKILL.md) for the visual-outline conventions used in the PR body.
 
@@ -31,11 +32,13 @@ Create or update the pull request for the current task with a concise descriptio
    - Make **Change outline** a compact, `show-me`-inspired structural view rather than prose or a file-by-file changelog.
    - Include only the views that help explain this PR:
      - SQL table and endpoint contract changes, plus pseudocode for business logic.
+     - Key data structure and type changes.
      - A shallow file tree showing changed responsibilities.
      - React component tree changes, including important hooks, state, and package boundaries.
      - Call-tree, call-stack, control-flow, or data-flow changes.
    - Prefer `diff` blocks when showing changes to an existing shape. Show the complete target shape when most of it is new or diff notation would obscure ownership or order.
    - Keep each view focused on the calls, files, fields, components, and boundaries a reviewer needs. Omit categories that did not change.
+   - Open the body with a line of links only when there is one a reviewer can open: the ticket, or a document published where they can reach it. Leave out task-folder paths and viewer addresses, which work on this machine only.
    - Keep the body to the template: no walkthrough artifacts, exhaustive implementation narratives, verification checklists, changelog text, or plan-deviation sections.
 
 5. Save and publish the description:
@@ -63,14 +66,14 @@ Create or update the pull request for the current task with a concise descriptio
 
    ### Deviations from the Outline
 
-   [Brief summary of any deviations found, or "No outline found" / "Implemented as outlined"]
+   [The departures listed in step 3, or "No outline found" / "Implemented as outlined"]
 
    ### Next Steps
 
    The PR description has been updated at [pr_url]. Waiting 5 minutes, then checking for merge conflicts and watching CI checks until they pass.
    ```
 
-   Send this report as a message, then keep working in the same turn. Do not end the turn here; step 7 runs after the report.
+   Send this report as a message, in an unattended session too: whoever started the session reads it later. Then keep working in the same turn, since step 7 runs after the report.
 
 7. Watch CI until it passes:
    - Wait 5 minutes so checks can start: `sleep 300` (give the command a timeout above 5 minutes).
@@ -88,7 +91,7 @@ Create or update the pull request for the current task with a concise descriptio
      - If the failure comes from this PR's changes, fix it, run the matching local check, commit, push, and go back to watching.
      - If the failure is flaky or unrelated to this PR, rerun it once with `gh run rerun {run-id} --failed`. If it fails again, stop and tell the user what failed and why.
      - Stop and ask the user after 3 fix attempts on the same check.
-   - When all checks pass, send a short final message that says so, with the PR URL.
+   - When all checks pass, send a short final message that says so, with the PR URL and the departures from the outline once more.
 
 Always read and follow [`pr-description-template.md`](pr-description-template.md). Do not expand the PR body beyond that template.
 

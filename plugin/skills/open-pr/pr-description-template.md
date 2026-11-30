@@ -1,6 +1,6 @@
-[{TICKET_ID}]({TICKET_URL})
+[{TICKET_ID}]({TICKET_URL}) | [{RELEVANT LINK}]({URL}) | ...
 
-{Omit the ticket line above when there is no ticket.}
+{The line above holds only links a reviewer can open. Omit it when there are none.}
 
 ## Why the change
 

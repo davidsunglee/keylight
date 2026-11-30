@@ -99,7 +99,7 @@ steps:
       "$(ls -d "$KEYLIGHT_TASK_FOLDER"/reviews/implementation/round-* | sort | tail -1)/findings.json"
   pr:
     title: the pull request
-    skill: kl:describe-pr
+    skill: kl:open-pr
     mode: headless
     in: worktree
     produces: pr-description

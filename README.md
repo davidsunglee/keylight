@@ -19,7 +19,7 @@ keylight/
         ├── show-me/    # visual conventions, used by other skills and on its own
         ├── create-*/   # one per document kind, each with its template and final answer
         ├── iterate-*/  # revise a document in place
-        └── setup-worktree/  implement-outline/  implement-decisions/  describe-pr/
+        └── setup-worktree/  implement-outline/  implement-decisions/  open-pr/
 ```
 
 Everything shares one contract: the task folder below. Skills write into it,
@@ -210,7 +210,7 @@ against the same file, so design and review share one source.
 | Implementation | `implement-outline` (runs `review-loop` on the phases the outline marks for review) |
 | Implementation, direct | `implement-decisions` (from a decisions document) |
 | Review | `review-loop` (Codex reviews, a sub-agent fixes, until clean) |
-| Pull request | `describe-pr` |
+| Pull request | `open-pr` |
 
 The skills are one plugin, so every name carries its prefix: `/kl:create-tdd`
 in Claude Code, `kl:create-tdd` in Codex. Each document has an `iterate-`

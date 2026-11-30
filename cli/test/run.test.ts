@@ -245,7 +245,7 @@ describe.serial("keylight run", () => {
         "",
         "▸ pr  claude · headless",
         "  in <task worktree>",
-        `  claude -p '/kl:describe-pr\n\n${UNATTENDED}' --session-id ${[...result.stdout.matchAll(/--session-id ([\w-]+)/g)][1]?.[1]} --output-format stream-json --verbose --permission-mode auto --name 'demo · pr' --add-dir ${folder}`,
+        `  claude -p '/kl:open-pr\n\n${UNATTENDED}' --session-id ${[...result.stdout.matchAll(/--session-id ([\w-]+)/g)][1]?.[1]} --output-format stream-json --verbose --permission-mode auto --name 'demo · pr' --add-dir ${folder}`,
         "",
       ].join("\n"),
     );
