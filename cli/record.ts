@@ -180,8 +180,13 @@ export class TaskRecord {
     });
   }
 
+  /** Opens a step in a session, which takes the step's note: a note reaches one session. */
   openStep(name: string, session: StepSession) {
-    this.changeStep(name, "open", (step) => ({ ...step, session }));
+    this.change((stored) => {
+      stored.steps[name] = { status: "open", changedAt: now(), session };
+      const { [name]: _taken, ...notes } = stored.notes ?? {};
+      stored.notes = Object.keys(notes).length ? notes : undefined;
+    });
   }
 
   /** The id of the session `openStep` started, once its harness reports it. */
@@ -202,7 +207,7 @@ export class TaskRecord {
     });
   }
 
-  /** Keeps a note for the next new session of `step`. */
+  /** Keeps a note for the next session of `step`. */
   keepNote(step: string, note: string) {
     this.change((stored) => {
       stored.notes = { ...stored.notes, [step]: note };
