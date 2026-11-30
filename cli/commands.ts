@@ -3,11 +3,8 @@
 // `keylight: <message>` on stderr and exit status 1. Handlers return their exit
 // status; only the entry ends the process, apart from `serve` on SIGTERM.
 
-import { closeSync, existsSync, mkdirSync, openSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
-import type { Subprocess } from "bun";
-import { startViewer, viewPath } from "../viewer/server";
+import { existsSync, mkdirSync } from "node:fs";
+import { startViewer } from "../viewer/server";
 import { type Config, flag, loadConfig, localUrl } from "./config";
 import { checkTarget, TaskRecord } from "./record";
 import { gatePrompt, printStatus, type RunOptions, runWorkflow } from "./run";
@@ -16,6 +13,7 @@ import { addEntry, ensurePage, scratchHome } from "./scratch";
 import { ConfigError, loadSettings, type Settings } from "./settings";
 import { seed, taskDescription } from "./start";
 import { currentRepo, currentTask, ensureTask, TASK_USAGE, TaskError, taskCommand, taskFolder } from "./task";
+import { ensureViewer, stopViewer, viewerLink } from "./viewer-process";
 import { setupWorktree } from "./worktree";
 
 const VALUE_FLAGS = new Set([
@@ -166,9 +164,9 @@ function run(invocation: Invocation): Promise<number> {
 
 async function continueWorkflow(config: Config, settings: Settings, options: RunOptions): Promise<number> {
   // Sessions print viewer links; an agent's sandbox may not be able to start the viewer itself.
-  if (!options.dryRun && !(await ensureServer(config))) {
+  if (!options.dryRun && !(await ensureViewer(config))) {
     const repo = currentRepo();
-    console.log(`Documents: ${linkFor(config, taskFolder(repo, config, currentTask(repo, options.named)))}`);
+    console.log(`Documents: ${viewerLink(config, taskFolder(repo, config, currentTask(repo, options.named)))}`);
   }
   return runWorkflow(config, settings, options);
 }
@@ -207,8 +205,8 @@ async function scratch({ config, argv, named }: Invocation): Promise<number> {
   }
   const entry = process.stdin.isTTY ? "" : (await Bun.stdin.text()).trim();
   const path = entry ? addEntry(home, entry) : ensurePage(home);
-  await ensureServer(config);
-  console.log(linkFor(config, path));
+  await ensureViewer(config);
+  console.log(viewerLink(config, path));
   return 0;
 }
 
@@ -225,13 +223,8 @@ function serve({ config }: Invocation): number {
 }
 
 async function stop({ config }: Invocation): Promise<number> {
-  const running = await ping(config);
-  if (!running) {
-    console.log("No viewer is running.");
-    return 0;
-  }
-  process.kill(running.pid, "SIGTERM");
-  console.log(`Stopped the viewer for ${running.root}.`);
+  const root = await stopViewer(config);
+  console.log(root ? `Stopped the viewer for ${root}.` : "No viewer is running.");
   return 0;
 }
 
@@ -239,8 +232,8 @@ async function stop({ config }: Invocation): Promise<number> {
 async function showLink(invocation: Invocation, open: boolean): Promise<number> {
   const { config, argv } = invocation;
   ensureRoot(config, argv);
-  const link = linkFor(config, invocation.positional[0]);
-  const problem = await ensureServer(config);
+  const link = viewerLink(config, invocation.positional[0]);
+  const problem = await ensureViewer(config);
   if (problem && open) throw new TaskError(problem.fix ? `${problem.why}\n${nextLine(problem.fix)}` : problem.why);
   // `url` always prints the link: an agent's sandbox may block local network
   // while the viewer is running fine outside it.
@@ -268,100 +261,4 @@ function ensureRoot(config: Config, argv: string[]) {
   const named = argv.some((a) => a === "--root" || a.startsWith("--root=")) || process.env.KEYLIGHT_ROOT;
   if (named) throw new TaskError(`artifact root does not exist: ${config.root}`);
   mkdirSync(config.root, { recursive: true });
-}
-
-interface Ping {
-  app: string;
-  root: string;
-  pid: number;
-}
-
-async function ping(config: Config): Promise<Ping | null> {
-  try {
-    const res = await fetch(`http://127.0.0.1:${config.port}/__ping`, { signal: AbortSignal.timeout(500) });
-    const body = (await res.json()) as Ping;
-    return body.app === "keylight-viewer" ? body : null;
-  } catch {
-    return null;
-  }
-}
-
-interface ViewerProblem {
-  why: string;
-  /** The command that clears the problem, when there is one. */
-  fix?: string;
-}
-
-const INTERRUPTS = ["SIGINT", "SIGTERM"] as const;
-
-/** Returns null when the viewer is running. */
-async function ensureServer(config: Config): Promise<ViewerProblem | null> {
-  const running = await ping(config);
-  if (running) {
-    if (running.root !== config.root) {
-      return {
-        why: `port ${config.port} already serves ${running.root}. Pass --port to use another port, or stop that viewer.`,
-        fix: "keylight stop",
-      };
-    }
-    return null;
-  }
-  const log = join(tmpdir(), `keylight-viewer-${config.port}.log`);
-  const args = [
-    join(import.meta.dir, "keylight.ts"),
-    "serve",
-    "--root",
-    config.root,
-    "--port",
-    String(config.port),
-    "--config",
-    config.configDir,
-    // Passed even when empty, so the viewer cannot fall back to a KEYLIGHT_PUBLIC_URL this invocation overrode.
-    "--public-url",
-    config.publicUrl ?? "",
-  ];
-  const out = openSync(log, "a");
-  let child: Subprocess;
-  try {
-    child = Bun.spawn([process.execPath, ...args], { stdio: ["ignore", out, out], detached: true });
-    child.unref();
-  } finally {
-    closeSync(out);
-  }
-  // Until the viewer answers, no `keylight stop` can find it, so an interrupt
-  // ends it here before this process dies by the same signal.
-  const interrupted = (signal: NodeJS.Signals) => {
-    child.kill();
-    release();
-    process.kill(process.pid, signal);
-  };
-  const release = () => {
-    for (const signal of INTERRUPTS) process.off(signal, interrupted);
-  };
-  for (const signal of INTERRUPTS) process.on(signal, interrupted);
-  try {
-    for (let i = 0; i < 40; i++) {
-      await Bun.sleep(100);
-      if (await ping(config)) return null;
-    }
-  } finally {
-    release();
-  }
-  // Left running: an agent's sandbox can block the ping while the viewer serves.
-  return { why: `the viewer could not be reached or started from here. Its log is ${log}.` };
-}
-
-/** A path through a worktree symlink resolves to the same link as the stored file. */
-function linkFor(config: Config, target: string | undefined): string {
-  const base = config.publicUrl ?? localUrl(config);
-  if (!target) return `${base}/`;
-  const abs = resolve(target);
-  if (!existsSync(abs)) throw new TaskError(`no such file: ${target}`);
-  const rel = relative(config.root, realpathSync(abs));
-  if (rel.startsWith("..") || rel.startsWith(sep)) {
-    throw new TaskError(
-      `${target} is not under the artifact root ${config.root}. Pass --root to view another directory.`,
-    );
-  }
-  return rel ? `${base}${viewPath(rel)}` : `${base}/`;
 }
