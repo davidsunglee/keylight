@@ -95,7 +95,7 @@ interface Stored {
   runner?: Runner;
   supervisor?: Supervisor;
   retained?: Retained;
-  /** The pane each step's session was last reopened in by `keylight step reopen`, outside the run. */
+  /** The pane each step's session was last reopened in by `keylight step reopen`, outside the run, until another session replaces it. */
   reopened?: Record<string, string>;
   /** Why a supervised run could not start the next step. */
   stopped?: { problem: string; at: string };
@@ -144,6 +144,11 @@ function dropTaken(stored: Stored, step: string, taken: string[]) {
   const { [step]: _replaced, ...others } = stored.notes ?? {};
   const notes = waiting.length ? { ...others, [step]: waiting } : others;
   stored.notes = Object.keys(notes).length ? notes : undefined;
+}
+
+function forgetReopened(stored: Stored, step: string) {
+  const { [step]: _forgotten, ...others } = stored.reopened ?? {};
+  stored.reopened = Object.keys(others).length ? others : undefined;
 }
 
 /** Runs `action` holding the folder's lock, which every change to the record takes for its read and write. */
@@ -307,14 +312,17 @@ export class TaskRecord {
 
   /**
    * The task's current step, the first of `workflow` not done, with its
-   * runner's pane while the step is open. A later step may be open from a run
-   * the person started, and a runner that keeps a done step's session drives
-   * no step.
+   * runner's pane while the runner drives it: a code step runs without a
+   * session, a session step while it is open. A later step may be open from a
+   * run the person started, and a runner that keeps a done step's session
+   * drives no step.
    */
-  runningStep(workflow: ResolvedWorkflow): { name: string; pane: string } | undefined {
-    const name = this.nextStep(workflow)?.name;
-    const pane = this.stored.runner?.pane;
-    return name && pane && this.step(name)?.status === "open" ? { name, pane } : undefined;
+  runningStep(workflow: ResolvedWorkflow): { name: string; pane: string; since: string } | undefined {
+    const next = this.nextStep(workflow);
+    const runner = this.stored.runner;
+    if (!next || !runner?.pane || runner.pane === this.stored.retained?.pane) return undefined;
+    const driven = next.step.code !== undefined || this.step(next.name)?.status === "open";
+    return driven ? { name: next.name, pane: runner.pane, since: runner.since } : undefined;
   }
 
   /** The pane `step`'s session was last reopened in, which may have closed since. */
@@ -360,10 +368,12 @@ export class TaskRecord {
    * waits for the step's next one. A runner resuming the session keeps what
    * the person said about it: the answer that sent it back, which tells its
    * deliveries since from the ones the person has seen, and the last release,
-   * which tells a hold since from one already handed back.
+   * which tells a hold since from one already handed back. A new session
+   * forgets the pane the step's old one was reopened in.
    */
   openStep(name: string, session: StepSession, kept: PersonsWord = {}, taken: string[] = []) {
     this.change((stored) => {
+      if (stored.steps[name]?.session?.id !== session.id) forgetReopened(stored, name);
       stored.steps[name] = { status: "open", changedAt: now(), session, ...kept };
       dropTaken(stored, name, taken);
       stored.stopped = undefined;

@@ -83,7 +83,10 @@ export function reopenStep(
   if (!record || !session?.id || !step) throw new TaskError(`${task} has no recorded session of "${name}" to reopen.`);
 
   const alive = paneLivenessOnce();
-  const current = record.runningStep(record.resolved(settings));
+  // A workflow taken out of the settings once the task finished runs no step, and its steps' sessions still reopen.
+  const current = Object.hasOwn(settings.workflows, record.workflow)
+    ? record.runningStep(record.resolved(settings))
+    : undefined;
   const open = openSessionPane(record, name, current?.name === name ? current.pane : undefined, alive);
   if (open) {
     console.log(`${name}'s session is already open, in pane ${open}.`);
