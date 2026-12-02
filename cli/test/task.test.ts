@@ -1,14 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, keylight, scopedEnv, tempRepo } from "./support";
 
@@ -95,26 +86,6 @@ describe.serial("keylight task", () => {
         "keylight: .artifacts/tasks/demo exists but points nowhere. Remove it, then run the command again.\n" +
         "Next:  rm .artifacts/tasks/demo\n",
     });
-  });
-
-  test("list shows stored tasks newest first and marks the linked ones", async () => {
-    using repo = tempRepo({ tasks: ["linked"] });
-    expect((await keylight("task", "list")).stdout).toBe(`${today()}  linked  (linked here)\n`);
-
-    mkdirSync(repo.folder("older"));
-    mkdirSync(repo.folder(".hidden"));
-    writeFileSync(join(repo.root, repo.name, "a-file"), "");
-    utimesSync(repo.folder("older"), new Date("2024-03-01T12:00:00Z"), new Date("2024-03-01T12:00:00Z"));
-    expect(await keylight("task", "list")).toEqual({
-      code: 0,
-      stdout: `${today()}  linked  (linked here)\n2024-03-01  older\n`,
-      stderr: "",
-    });
-  });
-
-  test("list says when nothing is stored for the repository", async () => {
-    using repo = tempRepo();
-    expect((await keylight("task", "list")).stdout).toBe(`No tasks stored for demo-repo under ${repo.root}.\n`);
   });
 
   test("next gives the path after the highest numbered document, relative to the caller", async () => {

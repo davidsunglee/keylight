@@ -327,7 +327,10 @@ describe.serial("a supervised run", () => {
 
   test("an interactive step's delivery waits for the person's answer, its session still open", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, "default: one\nworkflows:\n  one: [tdd, structure-outline]\n");
+    using fixture = supervised(
+      repo,
+      "default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd, structure-outline] }\n",
+    );
     const { harness, rex } = fixture;
     harness.plan({ tdd: [{ session: delivers("03-tdd-demo.md") }] });
 
@@ -362,7 +365,7 @@ describe.serial("a supervised run", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(
       repo,
-      "default: build\nworkflows:\n  build: [research-questions, worktree, research]\nsteps:\n  research: { in: worktree }\n",
+      "default: build\nworkflows:\n  build: { description: A test workflow., steps: [research-questions, worktree, research] }\nsteps:\n  research: { in: worktree }\n",
     );
     const { harness, rex } = fixture;
     harness.plan({
@@ -421,7 +424,10 @@ describe.serial("keylight task run --supervised", () => {
 
   test("hands the next pane the rest of its range, and opens none on a dry run", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = inPane(repo, "default: three\nworkflows:\n  three: [research-questions, research, tdd]\n");
+    using fixture = inPane(
+      repo,
+      "default: three\nworkflows:\n  three: { description: A test workflow., steps: [research-questions, research, tdd] }\n",
+    );
     fixture.rex.plan([{ idle: true }]);
     fixture.harness.plan({ "research-questions": [{ session: delivers("01-research-questions-demo.md") }] });
 

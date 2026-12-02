@@ -118,7 +118,10 @@ describe.serial("steering an autonomous step", () => {
 
   test("a release is refused for an interactive step, and for a task with no open step", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, "default: one\nworkflows:\n  one: [tdd]\n");
+    using fixture = supervised(
+      repo,
+      "default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\n",
+    );
     expect(await keylight("step", "release")).toMatchObject({
       code: 1,
       stderr: "keylight: demo has no open step to release.\n",
@@ -135,7 +138,10 @@ describe.serial("steering an autonomous step", () => {
 
   test("a release of an interactive step that concludes on its delivery points at no answer", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, "default: one\nworkflows:\n  one: [tdd]\nsteps:\n  tdd: { confirm: false }\n");
+    using fixture = supervised(
+      repo,
+      "default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\nsteps:\n  tdd: { confirm: false }\n",
+    );
     fixture.harness.plan({ tdd: [{ session: [{ hook: "prompt" }, STAYS] }] });
     await keylight("step", "open");
     await eventually(() => state(repo, "tdd")?.is === "working", "tdd to start");
@@ -213,7 +219,10 @@ describe.serial("interruptions", () => {
 
   test("parallel permission requests stand until each tool call finishes or a turn ends with nothing running", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, "default: one\nworkflows:\n  one: [tdd]\n");
+    using fixture = supervised(
+      repo,
+      "default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\n",
+    );
     const { harness, rex } = fixture;
     harness.plan({
       tdd: [
@@ -261,7 +270,7 @@ describe.serial("interruptions", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(
       repo,
-      'default: one\nworkflows:\n  one: [tdd]\nprofiles:\n  default:\n    "*": { harness: codex }\n',
+      'default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\nprofiles:\n  default:\n    "*": { harness: codex }\n',
     );
     const { harness } = fixture;
     harness.plan({

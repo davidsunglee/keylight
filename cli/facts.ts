@@ -1,17 +1,18 @@
-// `keylight task status`: the task's facts as YAML, one form for the
-// supervisor and for a person. Every fact has a name, and no field holds two.
+// The facts `keylight task status`, `task list` and `workflow list` state, as
+// YAML: one form for the supervisor and for a person. Every fact has a name,
+// and no field holds two.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { phaseProgress } from "../core/documents";
 import type { Config } from "./config";
 import { findDocument } from "./documents";
-import { TaskError } from "./errors";
+import { ConfigError, TaskError } from "./errors";
 import { HARNESSES } from "./harness";
-import { TaskRecord } from "./record";
+import { documentedSteps, TaskRecord } from "./record";
 import { paneLivenessOnce } from "./rex";
-import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "./settings";
-import { currentRepo, currentTask, taskFolder } from "./task";
+import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings, type Step } from "./settings";
+import { currentRepo, currentTask, type StoredTask, storedTasks, taskFolder } from "./task";
 import { taskCondition } from "./wait";
 
 interface PaneFacts {
@@ -164,5 +165,87 @@ export function printStatus(config: Config, settings: Settings, named: string | 
   const record = TaskRecord.open(taskFolder(repo, config, task));
   if (!record) printFacts({ task, started: false, next: ["keylight task run [--workflow NAME]"] });
   else printFacts(taskFacts(task, record, settings));
+  return 0;
+}
+
+/** What a task description's front matter and heading say: its ticket and title. */
+function described(folder: string): { title?: string; ticket?: string } {
+  const file = join(folder, "task.md");
+  if (!existsSync(file)) return {};
+  const text = readFileSync(file, "utf8");
+  const front = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  const ticket = front && /^ticket:[ \t]*(\S.*)$/m.exec(front[1]!)?.[1]?.trim();
+  const title = /^# (.+)$/m.exec(front ? text.slice(front[0].length) : text)?.[1]?.trim();
+  return { ...(title && { title }), ...(ticket && { ticket }) };
+}
+
+/** Where a stored task stands: the step it is at, or that it has not started or has finished. */
+function progress(folder: string, settings: Settings) {
+  const record = TaskRecord.open(folder);
+  if (!record) return { started: false as const };
+  try {
+    const step = record.nextStep(record.resolved(settings))?.name;
+    return { workflow: record.workflow, ...(step ? { step } : { finished: true as const }) };
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    return { workflow: record.workflow, problem: err.message };
+  }
+}
+
+function listedTask({ task, folder, changed, linked }: StoredTask, settings: Settings) {
+  return {
+    task,
+    ...described(folder),
+    ...(linked && { linked: true }),
+    ...progress(folder, settings),
+    changed: changed.toISOString().slice(0, 10),
+  };
+}
+
+/** `keylight task list`: the tasks stored for this repository, with what a person or the supervisor picks one by. */
+export function printTaskList(config: Config, settings: Settings): number {
+  const repo = currentRepo();
+  printFacts({ repo: repo.name, tasks: storedTasks(repo, config).map((task) => listedTask(task, settings)) });
+  return 0;
+}
+
+interface ListedFor {
+  task: string;
+  folder: string;
+  record: TaskRecord | null;
+}
+
+/** The steps of `workflow` the task still has to run. */
+function remainingSteps(workflow: string, { folder, record }: ListedFor, settings: Settings): string[] {
+  const resolved = resolveWorkflow(settings, workflow, record?.profile ?? settings.profile);
+  const documented = record ? [] : documentedSteps(folder, resolved, settings);
+  const done = (name: string) => (record ? record.isDone(name) : documented.includes(name));
+  return resolved.steps.map(({ name }) => name).filter((name) => !done(name));
+}
+
+function listedFor(config: Config, named: string): ListedFor {
+  const repo = currentRepo();
+  const task = currentTask(repo, named);
+  const folder = taskFolder(repo, config, task);
+  return { task, folder, record: TaskRecord.open(folder) };
+}
+
+/**
+ * `keylight workflow list`: each workflow in the settings with its description
+ * and steps, and for a named task, the steps each would still run.
+ */
+export function printWorkflows(config: Config, settings: Settings, named: string | undefined): number {
+  const forTask = named === undefined ? undefined : listedFor(config, named);
+  const workflows = Object.entries(settings.workflows).map(([workflow, { description, steps }]) => ({
+    workflow,
+    description,
+    steps,
+    ...(forTask && { remaining: remainingSteps(workflow, forTask, settings) }),
+  }));
+  printFacts({
+    default: settings.default,
+    ...(forTask && { task: forTask.task, ...(forTask.record && { workflow: forTask.record.workflow }) }),
+    workflows,
+  });
   return 0;
 }

@@ -435,7 +435,7 @@ function stepRange(ctx: RunContext, options: RunOptions): StepRange | null {
 function reloadSettings(ctx: RunContext, name: string): ResolvedStep {
   try {
     const latest = loadSettings(ctx.config.configDir);
-    if (latest.workflows[ctx.record.workflow]?.includes(name)) {
+    if (latest.workflows[ctx.record.workflow]?.steps.includes(name)) {
       ctx.settings = latest;
       ctx.workflow = resolveWorkflow(latest, ctx.record.workflow, ctx.record.profile);
     }
@@ -539,7 +539,7 @@ async function runRange(ctx: RunContext, mode: RunMode, options: RunOptions): Pr
   }
   if (!options.dryRun)
     console.log(
-      `\n${range.endsWorkflow ? `${ctx.task}: the ${ctx.record.workflow} workflow is complete.` : `Stopped after ${range.last}.`}`,
+      `\n${range.endsWorkflow ? `${ctx.task}: the ${ctx.workflow.workflow} workflow is complete.` : `Stopped after ${range.last}.`}`,
     );
   return 0;
 }

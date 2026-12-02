@@ -1,9 +1,10 @@
 // A task folder's documents, read from disk.
 
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { BUILT_IN_KINDS, builtInKind, newestDocument } from "../core/documents";
-import type { Settings } from "./settings";
+import { TaskError } from "./errors";
+import type { ResolvedStep, Settings } from "./settings";
 
 /** The built-in document kinds, and any other kind a step of the settings produces or tracks. */
 function documentKinds(settings: Settings): string[] {
@@ -22,4 +23,54 @@ export function findDocument(folder: string, kind: string, settings: Settings): 
   if (!existsSync(dir)) return null;
   const name = newestDocument(readdirSync(dir), kind, documentKinds(settings));
   return name && (inner ? join(inner, name) : name);
+}
+
+/**
+ * Where documents are carried from: a task's folder, and its steps in the
+ * order they write their documents: those it did under an earlier workflow,
+ * then its workflow's.
+ */
+export interface CarrySource {
+  task: string;
+  folder: string;
+  steps: Pick<ResolvedStep, "name" | "step">[];
+}
+
+/**
+ * The documents a new task carries over from `source`: the newest document of
+ * each kind its steps produce, in their order, through the step that produces
+ * `through`. Only steps before the worktree step count. Throws a TaskError
+ * for a kind no such step produces, or a document `source` lacks.
+ */
+export function carriedDocuments(source: CarrySource, through: string, settings: Settings): string[] {
+  const { steps, task } = source;
+  const worktree = steps.findIndex(({ step }) => step.code === "worktree");
+  const before = worktree === -1 ? steps : steps.slice(0, worktree);
+  const last = before.findIndex(({ step }) => step.produces === through);
+  if (last === -1) {
+    const carriable = before.flatMap(({ step }) => step.produces ?? []);
+    const after = steps.some(({ step }) => step.produces === through);
+    throw new TaskError(
+      `${after ? `${through} is written after ${task}'s worktree step, and only documents from before it can be carried` : `no step of ${task} writes a ${through} document`}. ` +
+        `It can carry: ${carriable.join(", ") || "nothing"}.`,
+    );
+  }
+  return before.slice(0, last + 1).flatMap(({ name, step }) => {
+    if (!step.produces) return [];
+    const document = findDocument(source.folder, step.produces, settings);
+    if (!document) throw new TaskError(`${task} has no ${step.produces} document, which its ${name} step writes.`);
+    return [document];
+  });
+}
+
+/** Copies `documents`, paths inside the task folder `from`, to the same paths in `to`. */
+export function copyDocuments(from: string, to: string, documents: string[]) {
+  for (const document of documents) {
+    try {
+      mkdirSync(dirname(join(to, document)), { recursive: true });
+      copyFileSync(join(from, document), join(to, document));
+    } catch (err) {
+      throw new TaskError(`${document} could not be carried over: ${(err as Error).message}`);
+    }
+  }
 }

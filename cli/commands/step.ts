@@ -11,10 +11,15 @@ export const step: Entity = {
       options: {
         ...TASK,
         "take-over": { about: "supervise the task even while another live pane supervises it" },
+        workflow: {
+          value: "NAME",
+          about: "continue the task on this workflow from the settings, keeping its done steps",
+        },
       },
       details: [
         "Each step's runner opens the next step's pane below its own, and the last step's session stays open.",
         "While a runner is already driving the task, this pane supervises it and nothing else opens.",
+        "When a finished run keeps its last session open, the pane opens below it, and that session closes once the new step starts.",
       ],
       run: async (invocation) => {
         const [{ loadSettings }, { openFirstStep }] = await Promise.all([
@@ -22,7 +27,10 @@ export const step: Entity = {
           import("../supervised"),
         ]);
         const { config, task } = invocation;
-        return openFirstStep(config, loadSettings(config.configDir), task, invocation.has("take-over"));
+        return openFirstStep(config, loadSettings(config.configDir), task, {
+          takeOver: invocation.has("take-over"),
+          workflow: invocation.value("workflow"),
+        });
       },
     },
     deliver: {

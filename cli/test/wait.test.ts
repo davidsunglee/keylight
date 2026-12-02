@@ -11,7 +11,7 @@ import { done, readRecord, writeRecord, writeWorkflows } from "./run-support";
 import { stillPending } from "./supervised-support";
 import { fakeHarness, fakeRex, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
 
-const TWO = "default: two\nworkflows:\n  two: [research, tdd]\n";
+const TWO = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [research, tdd] }\n";
 const SUPERVISOR = "block:me";
 
 function conditionOf(repo: TempRepo, alive: (pane: string) => boolean) {
@@ -25,7 +25,7 @@ describe("what a task needs", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeWorkflows(repo, TWO);
     writeRecord(repo, done("research", "tdd"), { workflow: "two" });
-    expect(conditionOf(repo, () => true)).toEqual({ key: "finished", line: "demo: the two workflow is finished." });
+    expect(conditionOf(repo, () => true)).toEqual({ key: "finished:two", line: "demo: the two workflow is finished." });
 
     writeRecord(repo, {}, { workflow: "two" });
     const record = readRecord(repo);

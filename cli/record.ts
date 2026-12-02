@@ -73,6 +73,12 @@ export interface Supervisor {
   told?: string;
 }
 
+/** The pane whose runner keeps the session of `step`, the run's last and done, open for follow-up work. */
+export interface Retained {
+  pane: string;
+  step: string;
+}
+
 export interface TaskWorktree {
   path: string;
   baseCommit: string;
@@ -87,6 +93,7 @@ interface Stored {
   notes?: Record<string, string>;
   runner?: Runner;
   supervisor?: Supervisor;
+  retained?: Retained;
   /** Why a supervised run could not start the next step. */
   stopped?: { problem: string; at: string };
 }
@@ -155,6 +162,16 @@ export function checkTarget(settings: Settings, { workflow, profile }: Target): 
   return resolved;
 }
 
+/** The leading steps of the workflow whose documents are already in the task folder, which a new record counts as done. */
+export function documentedSteps(folder: string, workflow: ResolvedWorkflow, settings: Settings): string[] {
+  const documented: string[] = [];
+  for (const { name, step } of workflow.steps) {
+    if (!step.produces || !findDocument(folder, step.produces, settings)) break;
+    documented.push(name);
+  }
+  return documented;
+}
+
 export class TaskRecord {
   private constructor(
     readonly folder: string,
@@ -179,10 +196,8 @@ export class TaskRecord {
   ): TaskRecord | null {
     const resolved = checkTarget(settings, target);
     const stored: Stored = { workflow: target.workflow, profile: target.profile, checkout: target.checkout, steps: {} };
-    for (const { name, step } of resolved.steps) {
-      if (!step.produces || !findDocument(folder, step.produces, settings)) break;
+    for (const name of documentedSteps(folder, resolved, settings))
       stored.steps[name] = { status: "done", changedAt: now() };
-    }
     if (dryRun) return readStored(folder) ? null : new TaskRecord(folder, stored, dryRun);
     const created = withRecordLock(folder, () => {
       if (readStored(folder)) return false;
@@ -248,8 +263,17 @@ export class TaskRecord {
     return this.stored.supervisor;
   }
 
+  get retained(): Retained | undefined {
+    return this.stored.retained;
+  }
+
   get stopped(): string | undefined {
     return this.stored.stopped?.problem;
+  }
+
+  /** The steps done, in the order they were first recorded, whichever workflow they belong to. */
+  doneSteps(): string[] {
+    return Object.keys(this.stored.steps).filter((name) => this.isDone(name));
   }
 
   isDone(name: string): boolean {
@@ -342,19 +366,39 @@ export class TaskRecord {
   /**
    * Makes `pane` the task's runner, or with none claims the runner's place for
    * a pane about to be opened, and returns the runner recorded. `blocked` sees
-   * the runner as it is under the lock and returns why the place is taken,
-   * which is thrown as a TaskError. A runner taking its pane clears the last
-   * stop: the run it could not start is starting.
+   * the runner and any retained session as they are under the lock and returns
+   * why the place is taken, which is thrown as a TaskError. A runner taking its
+   * pane clears the last stop, since the run it could not start is starting,
+   * and takes over from a retained session, which then closes.
    */
-  takeRunner(pane: string | undefined, blocked: (runner: Runner | undefined) => string | null): Runner {
+  takeRunner(
+    pane: string | undefined,
+    blocked: (runner: Runner | undefined, retained: Retained | undefined) => string | null,
+  ): Runner {
     const runner: Runner = { ...(pane && { pane }), since: now() };
     this.change((stored) => {
-      const why = blocked(stored.runner);
+      const why = blocked(stored.runner, stored.retained);
       if (why) throw new TaskError(why);
       stored.runner = runner;
-      if (pane) stored.stopped = undefined;
+      if (!pane) return;
+      stored.stopped = undefined;
+      stored.retained = undefined;
     });
     return runner;
+  }
+
+  /** Records that the runner in `pane` keeps the session of `step`, the run's last, open now that it is done. */
+  recordRetained(pane: string, step: string) {
+    this.change((stored) => {
+      stored.retained = { pane, step };
+    });
+  }
+
+  /** Records that the session retained in `pane` has closed, unless a runner has taken over from it since. */
+  releaseRetained(pane: string) {
+    this.change((stored) => {
+      if (stored.retained?.pane === pane) stored.retained = undefined;
+    });
   }
 
   /**

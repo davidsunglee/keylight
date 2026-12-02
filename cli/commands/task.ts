@@ -37,12 +37,32 @@ function runOptions(invocation: Invocation, named = invocation.task): RunOptions
   };
 }
 
+/** The task `--carry` names and the documents `--through` asks for from it, checked before anything is created. */
+async function carryOver(invocation: Invocation, settings: Settings, workflow: string) {
+  const [from, through] = [invocation.value("carry"), invocation.value("through")];
+  if (from === undefined && through === undefined) return undefined;
+  if (from === undefined || through === undefined) {
+    throw new TaskError(
+      `--carry TASK and --through KIND go together: the task to carry documents from, and the last kind to carry.\n${nextLine("keylight task start --help")}`,
+    );
+  }
+  const [{ carriedDocuments }, { TaskRecord }, { resolveWorkflow }, { currentRepo, storedTaskFolder }] =
+    await Promise.all([import("../documents"), import("../record"), import("../settings"), import("../task")]);
+  const folder = storedTaskFolder(currentRepo(), invocation.config, from);
+  const record = TaskRecord.open(folder);
+  // A task with no record was never run: its documents were written for the workflow being started.
+  const { steps } = resolveWorkflow(settings, record?.workflow ?? workflow, record?.profile ?? settings.profile);
+  // A task that has moved to another workflow keeps the documents its earlier one wrote.
+  const earlier = (record?.doneSteps() ?? [])
+    .filter((name) => !steps.some((resolved) => resolved.name === name) && settings.steps[name])
+    .map((name) => ({ name, step: settings.steps[name]! }));
+  const source = { task: from, folder, steps: [...earlier, ...steps] };
+  return { source, documents: carriedDocuments(source, through, settings) };
+}
+
 async function start(invocation: Invocation): Promise<number> {
-  const [{ checkTarget, TaskRecord }, { seed, taskDescription }, { currentRepo, ensureTask }] = await Promise.all([
-    import("../record"),
-    import("../start"),
-    import("../task"),
-  ]);
+  const [{ checkTarget, TaskRecord }, { seed, taskDescription }, { currentRepo, ensureTask }, { copyDocuments }] =
+    await Promise.all([import("../record"), import("../start"), import("../task"), import("../documents")]);
   const { config } = invocation;
   const settings = await settingsIn(config);
   const repo = currentRepo();
@@ -50,12 +70,26 @@ async function start(invocation: Invocation): Promise<number> {
   const target = { workflow, profile: invocation.value("profile") ?? settings.profile };
   // Checked before seeding, which may ask Linear or a model.
   checkTarget(settings, target);
+  const carry = await carryOver(invocation, settings, workflow);
   const seeded = await seed(invocation.positionals.join(" "), invocation.value("name"));
+  const exists = new TaskError(
+    `task ${seeded.task} already exists.\n${nextLine(`keylight task run --task ${seeded.task}`)}`,
+  );
+  if (carry?.source.task === seeded.task) throw exists;
   const { folder } = ensureTask(repo, config, seeded.task, taskDescription(seeded, repo.name));
-  if (!TaskRecord.create(folder, { ...target, checkout: repo.checkout }, settings)) {
-    throw new TaskError(`task ${seeded.task} already exists.\n${nextLine(`keylight task run --task ${seeded.task}`)}`);
+  if (carry) {
+    if (TaskRecord.open(folder)) throw exists;
+    // Copied before the record is created, which counts the leading steps they are evidence for as done.
+    copyDocuments(carry.source.folder, folder, carry.documents);
   }
+  const record = TaskRecord.create(folder, { ...target, checkout: repo.checkout }, settings);
+  if (!record) throw exists;
   console.log(`Created task ${seeded.task} (${target.workflow} workflow).`);
+  if (carry) {
+    const opens = record.nextStep(record.resolved(settings))?.name;
+    console.log(`Carried over from ${carry.source.task}: ${carry.documents.join(", ")}.`);
+    console.log(opens ? `It opens at ${opens}.` : `Every step of ${target.workflow} is done.`);
+  }
   if (invocation.has("no-run")) return 0;
   return continueWorkflow(config, settings, runOptions(invocation, seeded.task));
 }
@@ -138,11 +172,10 @@ const commands: Record<string, Command> = {
     },
   },
   list: {
-    summary: "tasks stored for this repository",
+    summary: "tasks stored for this repository, with each one's ticket, workflow and step, as YAML",
     run: async ({ config }) => {
-      const { currentRepo, listTasks } = await import("../task");
-      listTasks(currentRepo(), config);
-      return 0;
+      const { printTaskList } = await import("../facts");
+      return printTaskList(config, await settingsIn(config));
     },
   },
   link: {
@@ -171,6 +204,11 @@ const commands: Record<string, Command> = {
       ...TARGET_OPTIONS,
       name: { value: "TASK", about: "the task's name, instead of one proposed from the description" },
       "no-run": { about: "create the task without running its workflow" },
+      carry: { value: "TASK", about: "copy an earlier task's documents into this one, through --through" },
+      through: {
+        value: "KIND",
+        about: "the last document kind to carry, such as research; only kinds written before the worktree step",
+      },
       from: { value: "STEP", about: "begin the workflow at this step instead of its first unfinished one" },
       ...RUN_OPTIONS,
     },

@@ -5,6 +5,7 @@ import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { step } from "./commands/step";
 import { task } from "./commands/task";
 import { viewer } from "./commands/viewer";
+import { workflow } from "./commands/workflow";
 import { type Config, type ConfigFlags, loadConfig } from "./config";
 import { ConfigError, TaskError } from "./errors";
 import { nextLine, shellQuote } from "./say";
@@ -53,7 +54,7 @@ const SHARED_OPTIONS: Record<keyof ConfigFlags, Option> = {
   },
 };
 
-const ENTITIES: Record<string, Entity> = { task, step, viewer };
+const ENTITIES: Record<string, Entity> = { task, step, workflow, viewer };
 
 const RENAMED: Record<string, string> = {
   start: "task start",
