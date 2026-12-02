@@ -16,10 +16,11 @@ describe.serial("help", () => {
     const help = await keylight();
     expect(help.code).toBe(0);
     expect(help.stderr).toBe("");
-    expect(help.stdout.split("\n").slice(0, 3)).toEqual([
-      "keylight task     show · list · link · next · start · run · status · wait · worktree · scratch",
-      "keylight step     open · deliver · answer · release · event · gate",
-      "keylight viewer   serve · stop · open · url",
+    expect(help.stdout.split("\n").slice(0, 4)).toEqual([
+      "keylight task       show · list · link · next · start · run · status · wait · worktree · scratch",
+      "keylight step       open · deliver · answer · release · event · gate",
+      "keylight workflow   list",
+      "keylight viewer     serve · stop · open · url",
     ]);
     expect(help.stdout).toContain("\nkeylight <entity> --help   that entity's commands and their options\n");
     expect(help.stdout).toEndWith(
@@ -55,7 +56,7 @@ describe.serial("help", () => {
 
     const step = (await keylight("step")).stdout;
     expect(step).toStartWith("keylight step open    ");
-    expect(step).toContain("\n       [--task TASK] [--take-over]\nkeylight step deliver ");
+    expect(step).toContain("\n       [--task TASK] [--take-over] [--workflow NAME]\nkeylight step deliver ");
     expect(step).toContain("\nkeylight step answer <done | done-stop | open>   ");
     expect(step).toContain("\nkeylight step release   ");
     expect(step).toContain("\nkeylight step event <prompt | turn-end | permission | tool-end>   ");
@@ -195,7 +196,7 @@ describe.serial("dispatch", () => {
   test("a broken settings file is reported as one line and exit 1", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const file = join(repo.configDir, "workflows.yaml");
-    writeFileSync(file, "workflows:\n  mine: [nope]\n");
+    writeFileSync(file, "workflows:\n  mine: { description: A test workflow., steps: [nope] }\n");
     expect(await keylight("task", "status")).toEqual({
       code: 1,
       stdout: "",

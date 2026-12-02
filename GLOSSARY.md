@@ -35,7 +35,7 @@ The workflows, steps and profiles keylight runs: the built-in definitions with t
 _Avoid_: config, workflows (for the whole)
 
 **Workflow**:
-A named, ordered list of steps.
+A named, ordered list of steps, with a description of when it fits. A task follows one at a time and can continue on another, its done steps kept.
 
 **Step**:
 One entry in a workflow: either a session step or a code step.
@@ -82,8 +82,12 @@ _Avoid_: summary, the ask, seed text
 **Seed**:
 To create a task's description from a ticket or from a person's words.
 
+**Carry-over**:
+Copying an earlier task's documents, up to a named document kind from before the worktree step, into a new task, whose steps they finish count as done.
+_Avoid_: import, fork
+
 **Task record**:
-What keylight keeps about a task's progress that its documents cannot show: its workflow, profile, checkouts, base commit, step progress, the person's answers, notes, the pane whose runner drives it, and its supervisor's pane with what that supervisor was last told.
+What keylight keeps about a task's progress that its documents cannot show: its workflow, profile, checkouts, base commit, step progress, the person's answers, notes, the pane whose runner drives it, the pane of its retained session, and its supervisor's pane with what that supervisor was last told.
 _Avoid_: state
 
 **Run**:
@@ -103,6 +107,9 @@ The person's word, given through the supervisor with `keylight step answer`, on 
 
 **Hand-off**:
 A supervised run's runner opening the next step's pane as it exits.
+
+**Retained session**:
+The last step's session, which a supervised run keeps open in its pane once the step is done, for follow-up work, until the person quits it or the task continues on another workflow.
 
 **Hold**:
 The state of an autonomous step the person typed into, which is not concluded until they hand it back with `keylight step release`, quit its session, or answer done.

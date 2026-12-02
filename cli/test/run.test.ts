@@ -174,7 +174,7 @@ describe.serial("keylight task run", () => {
     using harness = fakeHarness();
     writeWorkflows(
       repo,
-      "default: pair\nworkflows:\n  pair: [one, two]\nsteps:\n  one: { skill: kl:one, mode: headless }\n  two: { skill: kl:two, mode: headless }\n",
+      "default: pair\nworkflows:\n  pair: { description: A test workflow., steps: [one, two] }\nsteps:\n  one: { skill: kl:one, mode: headless }\n  two: { skill: kl:two, mode: headless }\n",
     );
     harness.plan({
       one: [{ replay: HEADLESS, write: { [join(repo.configDir, "workflows.yaml")]: "default: design\n" } }],
@@ -218,7 +218,7 @@ describe.serial("keylight task run", () => {
     expect(await keylight("task", "run", "--workflow", "nope")).toEqual({
       code: 1,
       stdout: documents(repo),
-      stderr: 'keylight: no workflow named "nope". Known: direct, design, product\n',
+      stderr: 'keylight: no workflow named "nope". Known: direct, design, product, research\n',
     });
     expect(readRecord(repo).workflow).toBe("design");
   });
@@ -306,7 +306,7 @@ describe.serial("keylight task run", () => {
       [
         "default: one",
         "workflows:",
-        "  one: [note]",
+        "  one: { description: A test workflow., steps: [note] }",
         "steps:",
         "  note:",
         "    skill: kl:note",
@@ -337,7 +337,7 @@ describe.serial("finishing a step", () => {
   const CHECKS = [
     "default: checks",
     "workflows:",
-    "  checks: [produce, phased, checked]",
+    "  checks: { description: A test workflow., steps: [produce, phased, checked] }",
     "steps:",
     "  produce: { skill: kl:p, mode: headless, produces: notes }",
     "  phased: { skill: kl:q, mode: headless, phases: plan }",
@@ -399,7 +399,7 @@ describe.serial("finishing a step", () => {
     using harness = fakeHarness();
     writeWorkflows(
       repo,
-      "default: one\nworkflows:\n  one: [only]\nsteps:\n  only: { skill: kl:o, mode: headless, check: 'exit 1' }\n",
+      "default: one\nworkflows:\n  one: { description: A test workflow., steps: [only] }\nsteps:\n  only: { skill: kl:o, mode: headless, check: 'exit 1' }\n",
     );
     harness.plan({ only: [{ replay: HEADLESS }] });
     expect((await keylight("task", "run")).stderr).toBe(notFinished("only", "its check did not pass."));

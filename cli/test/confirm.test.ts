@@ -12,7 +12,7 @@ import { done, readRecord, statusFacts, stepRecords, valueAfter, writeRecord } f
 import { delivers, stillPending, supervised } from "./supervised-support";
 import { eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";
 
-const TWO = "default: two\nworkflows:\n  two: [tdd, structure-outline]\n";
+const TWO = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [tdd, structure-outline] }\n";
 const AWAITS = "tdd is delivered and awaits the person's confirmation: 03-tdd-demo.md.\n";
 const ANSWER = "Next:  keylight step answer <done | done-stop | open>\n";
 const STAYS: Move = { awaitCue: "never" };

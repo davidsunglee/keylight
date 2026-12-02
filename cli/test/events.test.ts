@@ -209,7 +209,7 @@ describe("keylight step deliver", () => {
 
   test("is refused outside a supervised session, and for a step the workflow does not have", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    writeWorkflows(repo, "workflows:\n  short: [research]\n");
+    writeWorkflows(repo, "workflows:\n  short: { description: A test workflow., steps: [research] }\n");
     writeRecord(repo, {}, { workflow: "short" });
     {
       using _outside = inSession(repo.folder("demo"), "research", {});

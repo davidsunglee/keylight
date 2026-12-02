@@ -3,7 +3,8 @@
 // The session delivers its step with `keylight step deliver`; the runner reads
 // that and the hooks from the step's event log, concludes the step, opens the
 // next step's pane below its own and exits, so its pane closes. The last step
-// has no hand-off: its session stays open until the person quits it.
+// has no hand-off: its session stays open until the person quits it, or until
+// the task continues on another workflow from a pane opened below it.
 //
 // The task record's runner is the pane whose runner drives the task. Taking
 // it is how `keylight step open`, a hand-off and a runner starting up keep a
@@ -18,13 +19,13 @@ import { TaskError } from "./errors";
 import { appendEvent, readEvents, resetEvents } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import { HARNESS_HOME_VARS, type PreparedSession, type StartedSession, startSession, stepHarness } from "./harness";
-import { type AnswerOutcome, type Runner, type StepRecord, type StepState, TaskRecord } from "./record";
+import { type AnswerOutcome, type Retained, type Runner, type StepRecord, type StepState, TaskRecord } from "./record";
 import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
 import { nextLine } from "./say";
-import { asksPerson, type ResolvedStep, type Settings } from "./settings";
+import { asksPerson, type ResolvedStep, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
-import { type Derived, deriveStepState, scaled, trackStep } from "./track";
+import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, trackStep } from "./track";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
 
@@ -49,12 +50,18 @@ function paneLiveness(seen: string | undefined): (pane: string) => boolean {
   return (pane) => pane !== seen || seenAlive;
 }
 
-/** Why the task's runner is taken for `own` (a runner's pane, or undefined for one about to be opened). */
+/**
+ * Why the task's runner is taken for `own` (a runner's pane, or undefined for
+ * one about to be opened). A runner that only keeps a done step's session
+ * open does not hold it.
+ */
 export function runnerTaken(own: string | undefined, alive: (pane: string) => boolean) {
-  return (runner: Runner | undefined): string | null => {
+  return (runner: Runner | undefined, retained: Retained | undefined): string | null => {
     if (!runner) return null;
     if (runner.pane)
-      return runner.pane !== own && alive(runner.pane) ? `its runner is live in pane ${runner.pane}` : null;
+      return runner.pane !== own && runner.pane !== retained?.pane && alive(runner.pane)
+        ? `its runner is live in pane ${runner.pane}`
+        : null;
     const fresh = Date.now() - Date.parse(runner.since) < scaled(CLAIM_ABANDONED_MS);
     return fresh && !own ? "a pane is being opened for its next step" : null;
   };
@@ -97,14 +104,22 @@ interface PaneTarget {
   record: TaskRecord;
 }
 
+interface PanePlace {
+  side: "right" | "below";
+  focus: boolean;
+  /** The pane to split; without one, this process's own. */
+  anchor?: string;
+  range?: HandedRange;
+}
+
 /** Splits a pane running the runner for `step`, and gives `claim` that pane. */
 function openStepPane(
   { task, config, record }: PaneTarget,
   claim: Runner,
   step: string,
-  { side, focus, range }: { side: "right" | "below"; focus: boolean; range?: HandedRange },
+  { side, focus, anchor = currentPane()!, range }: PanePlace,
 ) {
-  const pane = splitPane(currentPane()!, {
+  const pane = splitPane(anchor, {
     side,
     cwd: record.checkout,
     label: `${task} · ${step}`,
@@ -129,37 +144,36 @@ function supervise(record: TaskRecord, task: string, pane: string, takeOver: boo
 }
 
 /**
- * `keylight step open`: makes this pane the task's supervisor and opens the
- * pane for the first step not done to its right, or attaches to the runner
- * already driving the task.
+ * Claims the runner's place for a pane about to be opened, or returns
+ * undefined while a live runner drives the task, which this pane then only
+ * supervises. A move to another workflow is refused then.
  */
-export function openFirstStep(config: Config, settings: Settings, named: string | undefined, takeOver = false): number {
-  const pane = currentPane();
-  if (!pane) {
-    throw new TaskError(`keylight step open opens a pane beside this one, and this is not a Rex pane.
-${nextLine("keylight task run")}`);
-  }
-  const repo = currentRepo();
-  const task = currentTask(repo, named);
-  const record = TaskRecord.openOrCreate(taskFolder(repo, config, task), { checkout: repo.checkout }, settings);
-  supervise(record, task, pane, takeOver);
-  const next = record.nextStep(record.resolved(settings));
-  if (!next) {
-    console.log(`Every step of ${record.workflow} is done for ${task}.`);
-    return 0;
-  }
+function claimRunner(record: TaskRecord, task: string, workflow: string): Runner | undefined {
   const taken = runnerTaken(undefined, paneLiveness(record.runner?.pane));
-  let claim: Runner;
   try {
-    claim = record.takeRunner(undefined, taken);
+    return record.takeRunner(undefined, taken);
   } catch (err) {
     if (!(err instanceof TaskError)) throw err;
-    console.log(`${task} is already running: ${err.message}. This pane supervises it.`);
-    return 0;
+    const running = `${task} is already running: ${err.message}`;
+    if (workflow !== record.workflow)
+      throw new TaskError(`${running}, so it stays on the ${record.workflow} workflow. This pane supervises it.`);
+    console.log(`${running}. This pane supervises it.`);
+    return undefined;
   }
+}
+
+/**
+ * Opens the pane for `next` to the right of the supervisor's, or below the
+ * pane of a retained session while it is live, which closes once the new
+ * step's runner takes over.
+ */
+function openFromSupervisor(target: PaneTarget, claim: Runner, next: ResolvedStep, supervisor: string) {
+  const { record } = target;
+  const retained = record.retained && isPaneAlive(record.retained.pane) ? record.retained : undefined;
   try {
-    openStepPane({ task, config, record }, claim, next.name, {
-      side: "right",
+    openStepPane(target, claim, next.name, {
+      side: retained ? "below" : "right",
+      anchor: retained?.pane ?? supervisor,
       focus: next.step.mode === "interactive",
     });
   } catch (err) {
@@ -167,7 +181,55 @@ ${nextLine("keylight task run")}`);
     record.recordStop(`${next.name} could not start: no pane could be opened: ${err.message}`);
     throw new TaskError(`no pane could be opened for ${next.name}: ${err.message}\n${nextLine("keylight step open")}`);
   }
-  console.log(`Opened ${next.name} in a pane on the right.`);
+  console.log(
+    retained
+      ? `Opened ${next.name} below ${retained.step}, whose session closes once ${next.name} starts.`
+      : `Opened ${next.name} in a pane on the right.`,
+  );
+}
+
+export interface OpenRequest {
+  /** Supervise the task even while another live pane supervises it. */
+  takeOver?: boolean;
+  /** Continue the task on this workflow, its done steps kept. */
+  workflow?: string;
+}
+
+/**
+ * `keylight step open`: makes this pane the task's supervisor and opens the
+ * pane for the first step not done, or attaches to the runner already driving
+ * the task.
+ */
+export function openFirstStep(
+  config: Config,
+  settings: Settings,
+  named: string | undefined,
+  { takeOver = false, workflow }: OpenRequest = {},
+): number {
+  const pane = currentPane();
+  if (!pane) {
+    throw new TaskError(`keylight step open opens a pane beside this one, and this is not a Rex pane.
+${nextLine("keylight task run")}`);
+  }
+  const repo = currentRepo();
+  const task = currentTask(repo, named);
+  const folder = taskFolder(repo, config, task);
+  const record =
+    TaskRecord.open(folder) ?? TaskRecord.openOrCreate(folder, { checkout: repo.checkout, workflow }, settings);
+  const target = resolveWorkflow(settings, workflow ?? record.workflow, record.profile);
+  supervise(record, task, pane, takeOver);
+  const next = record.nextStep(target);
+  if (!next) {
+    console.log(`Every step of ${target.workflow} is done for ${task}.`);
+    return 0;
+  }
+  const claim = claimRunner(record, task, target.workflow);
+  if (!claim) return 0;
+  if (target.workflow !== record.workflow) {
+    record.retarget({ workflow: target.workflow }, settings);
+    console.log(`${task} continues on the ${target.workflow} workflow, its done steps kept.`);
+  }
+  openFromSupervisor({ task, config, record }, claim, next, pane);
   return 0;
 }
 
@@ -277,8 +339,27 @@ async function finish(run: SessionRun, live: LiveSession | undefined, answer: "d
   }
   const kept = live?.running ? ", and its session stays open" : "";
   reportStatus({ state: "done", message: `${run.name} is done${kept}` }, title(run));
-  await live?.child.exited;
+  if (live?.running) await keepSession(run, live);
   return outcome;
+}
+
+/**
+ * Keeps the last step's session open until the person quits it, or until a
+ * runner continuing the task on another workflow takes over, which ends it so
+ * that its pane closes.
+ */
+async function keepSession({ ctx, name }: SessionRun, live: LiveSession) {
+  const pane = currentPane()!;
+  ctx.record.recordRetained(pane, name);
+  while (live.running) {
+    await Promise.race([live.child.exited, Bun.sleep(scaled(PASS_INTERVAL_MS))]);
+    ctx.record.reload();
+    if (live.running && ctx.record.retained?.pane !== pane) {
+      await live.child.end();
+      break;
+    }
+  }
+  ctx.record.releaseRetained(pane);
 }
 
 /**
@@ -431,8 +512,8 @@ export const supervisedRun: RunMode = {
       throw new TaskError(`--supervised runs in a Rex pane with a terminal.\n${nextLine("keylight step open")}`);
     }
     const taken = runnerTaken(pane, paneLiveness(ctx.record.runner?.pane));
-    ctx.record.takeRunner(pane, (runner) => {
-      const why = taken(runner);
+    ctx.record.takeRunner(pane, (runner, retained) => {
+      const why = taken(runner, retained);
       return why && `${ctx.task} is already running: ${why}.`;
     });
   },

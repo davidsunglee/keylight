@@ -33,10 +33,16 @@ export interface Launch {
   subagents?: { model?: string; effort?: string };
 }
 
+/** A named workflow: when it fits, and its steps in order. */
+export interface Workflow {
+  description: string;
+  steps: string[];
+}
+
 export interface Settings {
   default: string;
   profile: string;
-  workflows: Record<string, string[]>;
+  workflows: Record<string, Workflow>;
   steps: Record<string, Step>;
   profiles: Record<string, Record<string, Partial<Launch>>>;
 }
@@ -109,13 +115,29 @@ function stepProblem(name: string, step: unknown): string | null {
   return null;
 }
 
+/** How a workflow is written, for a message about one written otherwise. */
+function workflowForm(name: string, steps: unknown): string {
+  const listed = Array.isArray(steps) && steps.length ? steps.join(", ") : "<step>, <step>";
+  return `Write it as:\n  ${name}:\n    description: <when this workflow fits>\n    steps: [${listed}]`;
+}
+
+function workflowProblem(name: string, workflow: unknown, settings: Settings): string | null {
+  if (Array.isArray(workflow))
+    return `workflow "${name}" is a list of steps, and needs a description beside them. ${workflowForm(name, workflow)}`;
+  if (!isDict(workflow)) return `workflow "${name}" must hold a description and its steps. ${workflowForm(name, [])}`;
+  const { description, steps } = workflow;
+  if (typeof description !== "string" || !description.trim())
+    return `workflow "${name}" needs a description of when it fits. ${workflowForm(name, steps)}`;
+  if (!Array.isArray(steps) || !steps.length) return `workflow "${name}" must list its steps`;
+  const unknown = steps.find((step) => !settings.steps[step]);
+  return unknown === undefined ? null : `workflow "${name}" names an unknown step "${unknown}"`;
+}
+
 /** Throws a ConfigError naming `where` for the first workflow, then step, that is wrong, then checks the defaults. */
 function assertSettingsValid(settings: Settings, where: string) {
-  for (const [name, steps] of Object.entries(settings.workflows)) {
-    if (!Array.isArray(steps) || !steps.length)
-      throw new ConfigError(`${where}: workflow "${name}" must list its steps`);
-    const unknown = steps.find((step) => !settings.steps[step]);
-    if (unknown !== undefined) throw new ConfigError(`${where}: workflow "${name}" names an unknown step "${unknown}"`);
+  for (const [name, workflow] of Object.entries(settings.workflows)) {
+    const problem = workflowProblem(name, workflow, settings);
+    if (problem) throw new ConfigError(`${where}: ${problem}`);
   }
   for (const [name, step] of Object.entries(settings.steps)) {
     const problem = stepProblem(name, step);
@@ -139,10 +161,10 @@ export function loadSettings(configDir: string): Settings {
 }
 
 function workflowNamed(settings: Settings, name: string): string[] {
-  const steps = settings.workflows[name];
-  if (!steps)
+  const workflow = Object.hasOwn(settings.workflows, name) ? settings.workflows[name] : undefined;
+  if (!workflow)
     throw new ConfigError(`no workflow named "${name}". Known: ${Object.keys(settings.workflows).join(", ")}`);
-  return steps;
+  return workflow.steps;
 }
 
 /** Why `name` cannot be used as a profile, or null when the settings define it. */

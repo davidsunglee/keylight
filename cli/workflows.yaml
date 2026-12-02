@@ -6,11 +6,21 @@
 default: design      # workflow for `keylight task start` when none is named
 profile: default
 
-# A workflow is an ordered list of steps. Each session step runs in a new session.
+# A workflow says when it fits and lists its steps in order. Each session step
+# runs in a new session. Both fields are required, in your file too.
 workflows:
-  direct: [grill, worktree, implement-decisions, review, pr]
-  design: [research-questions, research, tdd, structure-outline, worktree, implement-outline, pr]
-  product: [research-questions, research, prd, tdd, structure-outline, worktree, implement-outline, pr]
+  direct:
+    description: A change with a few clear options, settled in one discussion. Skips research and design.
+    steps: [grill, worktree, implement-decisions, review, pr]
+  design:
+    description: A change whose behaviour is settled and whose approach is open. Research, then a technical design.
+    steps: [research-questions, research, tdd, structure-outline, worktree, implement-outline, pr]
+  product:
+    description: A change whose behaviour is still to settle. Product requirements before the technical design.
+    steps: [research-questions, research, prd, tdd, structure-outline, worktree, implement-outline, pr]
+  research:
+    description: A question about the current system, or research to read before choosing a shape. Ends at the research document.
+    steps: [research-questions, research]
 
 # Step fields:
 #   title     how a question to you names the step; without one, the step's name
@@ -61,7 +71,7 @@ steps:
     mode: interactive
     produces: decisions
     prompt: |
-      Grill me about the task described in {{ link }}/task.md.
+      Grill me about the task described in {{ link }}/task.md. When {{ link }} holds a research document (`NN-research-<slug>.md`), read it first and start from what it found.
 
       This session runs in a terminal, which draws text only: when a question needs a Mermaid diagram or an HTML page, show it as {{ skills }}/keylight/SCRATCH.md describes.
 

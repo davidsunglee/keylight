@@ -53,7 +53,7 @@ The task link is ignored through `.git/info/exclude`, never `.gitignore`.
 ```sh
 keylight task show               # the task linked here, and its files
 keylight task link <task>        # create it (or reuse it) and link it here
-keylight task list               # tasks stored for this repository
+keylight task list               # tasks stored for this repository, with ticket, workflow and step
 keylight task next tdd <slug>    # path for the next numbered document
 keylight task scratch            # the task's scratch page (see Workflows)
 ```
@@ -75,16 +75,25 @@ order.
 | `design` (default) | research-questions → research → tdd → structure-outline → worktree → implement-outline → pr |
 | `product` | the same, with `prd` before `tdd` |
 | `direct` | grill → worktree → implement-decisions → review → pr |
+| `research` | research-questions → research, and no branch or pull request |
 
 ```sh
 keylight task start COR-310                     # seed from a Linear ticket (needs LINEAR_API_KEY), then run
 keylight task start "what to build" --workflow direct
+keylight task start COR-310 --name cor-310-cursor --carry cor-310 --through research
+                                                # a separate task that starts with cor-310's research
 keylight task run                               # go on from the first open step
 keylight task run --from tdd                    # go back to a step: resumes its session (--fresh starts it over)
 keylight task run --from tdd --until tdd        # one step; --dry-run prints the commands instead
 keylight task run --note "start with the CLI"   # a note for the first session the run starts
 keylight task status                            # the steps, how far they are and what the task needs, as YAML
+keylight workflow list [--task TASK]            # each workflow, when it fits and its steps (and what a task has left)
 ```
+
+`--carry` copies the earlier task's newest document of each kind, in workflow
+order, through the kind `--through` names, and the steps those documents
+finish count as done. Only documents from before the worktree step can be
+carried, and the earlier task is left as it was.
 
 - **Headless steps** run unattended and the next step starts when they end:
   research questions, research, implementation from decisions, review, pull
@@ -166,6 +175,12 @@ which you can watch and type into.
   the task, `keylight step open` only makes its pane the supervisor. Autonomous
   steps go on whether or not a supervisor is there.
 - **The last step's session stays open** for follow-up work until you quit it.
+- **A finished task continues on another workflow** with
+  `keylight step open --workflow NAME`, its done steps kept: a `research`
+  task goes on to `design`, say, at `tdd`. The first step left opens below the
+  retained session's pane, which closes once that step starts, or to the right
+  of the supervisor when the session has been quit. The `grill` step reads a
+  research document the task folder already has.
 - **The runner records each step's pane and progress in the task record**, and
   each session's hooks report to an event log in the task folder, so a runner
   that dies is replaced by running `keylight step open` again: it resumes the
@@ -199,6 +214,16 @@ profiles:
     research: { subagents: { model: sonnet, effort: high } }
   frugal:
     claude: { model: sonnet, effort: medium }
+```
+
+A workflow you define names its steps and says when it fits, which is what the
+supervisor goes by when it recommends one:
+
+```yaml
+workflows:
+  quick:
+    description: A small fix whose shape is already clear.
+    steps: [grill, worktree, implement-decisions, pr]
 ```
 
 Entries combine field by field: a step's own entry wins over its harness's

@@ -6,11 +6,12 @@ disable-model-invocation: true
 
 Keylight takes a piece of work from question to pull request through a series of documents, each one written in its own session and read by the next. Every skill reads and writes the task folder described in [`TASKS.md`](TASKS.md).
 
-Three workflows string the steps together, and `keylight task run` takes a task through one of them, each session step in a new session:
+Four workflows string the steps together, and `keylight task run` takes a task through one of them, each session step in a new session. `keylight workflow list` prints them with the ones the user defined:
 
 - **design** (the default): research questions → research → technical design → structure outline → worktree → implementation → pull request
 - **product**: the same, with product requirements before the technical design
 - **direct**: grilling → worktree → implementation from the decisions → review → pull request
+- **research**: research questions → research, ending at the research document
 
 | Step | Skill | Produces |
 | --- | --- | --- |

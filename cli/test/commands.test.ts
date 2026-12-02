@@ -71,7 +71,7 @@ describe.serial("start", () => {
     expect(await keylight("task", "start", "Fix it", "--name", "fix", "--workflow", "nope")).toEqual({
       code: 1,
       stdout: "",
-      stderr: 'keylight: no workflow named "nope". Known: direct, design, product\n',
+      stderr: 'keylight: no workflow named "nope". Known: direct, design, product, research\n',
     });
     expect(await keylight("task", "start", "Fix it", "--name", "fix", "--profile", "nope")).toEqual({
       code: 1,

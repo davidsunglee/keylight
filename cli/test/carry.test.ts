@@ -1,0 +1,149 @@
+// `keylight task start --carry TASK --through KIND`: a separate task that
+// starts with an earlier task's documents, checked before anything is created.
+
+import { describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { loadSettings } from "../settings";
+import { readRecord } from "./run-support";
+import { keylight, type TempRepo, tempRepo } from "./support";
+
+const QUESTIONS = "01-research-questions-paging.md";
+const RESEARCH = "02-research-paging.md";
+
+/** The task `first`, on `workflow`, with research questions and research written. */
+async function firstTask(repo: TempRepo, workflow = "research") {
+  expect(
+    (await keylight("task", "start", "Page by offset", "--name", "first", "--workflow", workflow, "--no-run")).code,
+  ).toBe(0);
+  writeFileSync(join(repo.folder("first"), QUESTIONS), "# Questions\n");
+  writeFileSync(join(repo.folder("first"), RESEARCH), "# Research\n");
+  writeFileSync(join(repo.folder("first"), "03-research-paging.md"), "# Newer research\n");
+}
+
+const start = (...more: string[]) =>
+  keylight("task", "start", "Page by cursor", "--name", "second", "--no-run", "--carry", "first", ...more);
+
+const files = (repo: TempRepo, task: string) =>
+  readdirSync(repo.folder(task))
+    .filter((name) => !name.startsWith("."))
+    .sort();
+
+describe.serial("keylight task start --carry", () => {
+  test("copies the newest document of each kind through the one named, and counts the steps they finish as done", async () => {
+    using repo = tempRepo();
+    await firstTask(repo);
+
+    expect(await start("--through", "research", "--workflow", "design")).toEqual({
+      code: 0,
+      stdout:
+        "Created task second (design workflow).\n" +
+        `Carried over from first: ${QUESTIONS}, 03-research-paging.md.\n` +
+        "It opens at tdd.\n",
+      stderr: "",
+    });
+    expect(files(repo, "second")).toEqual([QUESTIONS, "03-research-paging.md", "task.md"]);
+    expect(readFileSync(join(repo.folder("second"), "task.md"), "utf8")).toContain("\n# Page by cursor\n");
+    const second = readRecord(repo, "second");
+    expect(second.isDone("research-questions") && second.isDone("research")).toBe(true);
+    expect(second.isDone("tdd")).toBe(false);
+    expect(files(repo, "first")).toEqual([QUESTIONS, RESEARCH, "03-research-paging.md", "task.md"]);
+    expect(readRecord(repo, "first").workflow).toBe("research");
+  });
+
+  test("carries research into a workflow that starts elsewhere, which then opens at its first step", async () => {
+    using repo = tempRepo();
+    await firstTask(repo);
+    expect((await start("--through", "research-questions", "--workflow", "direct")).stdout).toBe(
+      `Created task second (direct workflow).\nCarried over from first: ${QUESTIONS}.\nIt opens at grill.\n`,
+    );
+  });
+
+  test("carries what a task wrote under the workflow it has since moved on from", async () => {
+    using repo = tempRepo();
+    await firstTask(repo);
+    const first = readRecord(repo, "first");
+    first.finishStep("research-questions");
+    first.finishStep("research");
+    first.retarget({ workflow: "direct" }, loadSettings(repo.configDir));
+
+    expect((await start("--through", "research", "--workflow", "design")).stdout).toBe(
+      `Created task second (design workflow).\nCarried over from first: ${QUESTIONS}, 03-research-paging.md.\nIt opens at tdd.\n`,
+    );
+    expect((await start("--through", "decisions")).stderr).toBe(
+      "keylight: first has no decisions document, which its grill step writes.\n",
+    );
+  });
+
+  test("refuses a missing source, an unpaired option, a kind past the worktree step or one it lacks, before creating anything", async () => {
+    using repo = tempRepo();
+    const next = "Next:  keylight task start --help\n";
+    expect(await start("--through", "research")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: 'keylight: no task named "first" is stored for demo-repo.\nNext:  keylight task list\n',
+    });
+    expect(
+      (await keylight("task", "start", "x", "--name", "second", "--carry", "../first", "--through", "research")).stderr,
+    ).toStartWith('keylight: no task named "../first" is stored');
+    expect((await keylight("task", "start", "x", "--name", "second", "--through", "research")).stderr).toBe(
+      `keylight: --carry TASK and --through KIND go together: the task to carry documents from, and the last kind to carry.\n${next}`,
+    );
+
+    await firstTask(repo, "design");
+    expect((await start("--through", "pr-description")).stderr).toBe(
+      "keylight: pr-description is written after first's worktree step, and only documents from before it can be carried. " +
+        "It can carry: research-questions, research, tdd, structure-outline.\n",
+    );
+    expect((await start("--through", "prd")).stderr).toBe(
+      "keylight: no step of first writes a prd document. " +
+        "It can carry: research-questions, research, tdd, structure-outline.\n",
+    );
+    expect((await start("--through", "tdd")).stderr).toBe(
+      "keylight: first has no tdd document, which its tdd step writes.\n",
+    );
+    expect(existsSync(repo.folder("second"))).toBe(false);
+  });
+
+  test("refuses a task that already exists, or carrying a task into itself, and copies nothing", async () => {
+    using repo = tempRepo();
+    await firstTask(repo);
+    expect((await keylight("task", "start", "Again", "--name", "second", "--no-run")).code).toBe(0);
+    const exists = (task: string) => ({
+      code: 1,
+      stdout: "",
+      stderr: `keylight: task ${task} already exists.\nNext:  keylight task run --task ${task}\n`,
+    });
+    expect(await start("--through", "research")).toEqual(exists("second"));
+    expect(files(repo, "second")).toEqual(["task.md"]);
+    expect(
+      await keylight(
+        "task",
+        "start",
+        "Again",
+        "--name",
+        "first",
+        "--no-run",
+        "--carry",
+        "first",
+        "--through",
+        "research",
+      ),
+    ).toEqual(exists("first"));
+  });
+
+  test("a copy that fails records nothing as done, and the same command then completes the task", async () => {
+    using repo = tempRepo();
+    await firstTask(repo);
+    const unreadable = join(repo.folder("first"), "03-research-paging.md");
+    chmodSync(unreadable, 0o000);
+    const failed = await start("--through", "research");
+    chmodSync(unreadable, 0o644);
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toStartWith("keylight: 03-research-paging.md could not be carried over: ");
+    expect(existsSync(join(repo.folder("second"), ".keylight.json"))).toBe(false);
+
+    expect((await start("--through", "research")).code).toBe(0);
+    expect(readRecord(repo, "second").isDone("research")).toBe(true);
+  });
+});

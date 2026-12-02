@@ -115,6 +115,15 @@ function slugProblem(task: string): string | null {
   return SLUG.test(task) ? null : `"${task}" is not a valid task name: use lowercase letters, digits and dashes`;
 }
 
+/** The folder of a task stored for the repository; refused when there is none. */
+export function storedTaskFolder(repo: Repo, config: Config, task: string): string {
+  const folder = taskFolder(repo, config, task);
+  if (slugProblem(task) || !existsSync(folder)) {
+    throw new TaskError(`no task named "${task}" is stored for ${repo.name}.\n${nextLine("keylight task list")}`);
+  }
+  return folder;
+}
+
 /** `description` is the text for a new task.md; an existing one is kept. */
 export function ensureTask(
   repo: Repo,
@@ -159,20 +168,26 @@ export function linkTask(repo: Repo, config: Config, task: string | undefined) {
   printTask(repo, config, task);
 }
 
-export function listTasks(repo: Repo, config: Config) {
+export interface StoredTask {
+  task: string;
+  folder: string;
+  /** When its task folder last changed. */
+  changed: Date;
+  linked: boolean;
+}
+
+/** The tasks stored for the repository, the most recently changed first. */
+export function storedTasks(repo: Repo, config: Config): StoredTask[] {
   const dir = join(config.root, repo.name);
-  const linked = new Set(linkedTasks(repo));
-  const tasks = existsSync(dir)
-    ? readdirSync(dir, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-        .map((entry) => ({ name: entry.name, mtime: statSync(join(dir, entry.name)).mtimeMs }))
-        .sort((a, b) => b.mtime - a.mtime)
-    : [];
-  if (!tasks.length) return console.log(`No tasks stored for ${repo.name} under ${config.root}.`);
-  for (const task of tasks) {
-    const day = new Date(task.mtime).toISOString().slice(0, 10);
-    console.log(`${day}  ${task.name}${linked.has(task.name) ? "  (linked here)" : ""}`);
-  }
+  if (!existsSync(dir)) return [];
+  const linked = linkedTasks(repo);
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .map((entry) => {
+      const folder = join(dir, entry.name);
+      return { task: entry.name, folder, changed: statSync(folder).mtime, linked: linked.includes(entry.name) };
+    })
+    .sort((a, b) => b.changed.getTime() - a.changed.getTime());
 }
 
 export function nextDocument(

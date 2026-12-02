@@ -30,7 +30,7 @@ describe("loadSettings", () => {
     const settings = load();
     expect(settings.default).toBe("design");
     expect(settings.profile).toBe("default");
-    expect(settings.workflows.design).toEqual([
+    expect(settings.workflows.design?.steps).toEqual([
       "research-questions",
       "research",
       "tdd",
@@ -39,7 +39,13 @@ describe("loadSettings", () => {
       "implement-outline",
       "pr",
     ]);
-    expect(Object.keys(settings.workflows)).toEqual(["direct", "design", "product"]);
+    expect(settings.workflows.research).toEqual({
+      description:
+        "A question about the current system, or research to read before choosing a shape. Ends at the research document.",
+      steps: ["research-questions", "research"],
+    });
+    expect(Object.keys(settings.workflows)).toEqual(["direct", "design", "product", "research"]);
+    for (const workflow of Object.values(settings.workflows)) expect(workflow.description).not.toBe("");
     expect(settings.steps.tdd).toEqual({
       title: "the technical design",
       skill: "kl:create-tdd",
@@ -57,8 +63,10 @@ describe("loadSettings", () => {
         "default: mine",
         "profile: fast",
         "workflows:",
-        "  mine: [tdd, review]",
-        "  direct: [grill]",
+        "  mine: { description: Mine., steps: [tdd, review] }",
+        "  direct:",
+        "    description: Only the grilling.",
+        "    steps: [grill]",
         "steps:",
         "  tdd: { mode: headless }",
         "  extra: { skill: kl:extra, mode: headless }",
@@ -72,9 +80,9 @@ describe("loadSettings", () => {
     );
     expect(settings.default).toBe("mine");
     expect(settings.profile).toBe("fast");
-    expect(settings.workflows.mine).toEqual(["tdd", "review"]);
-    expect(settings.workflows.direct).toEqual(["grill"]);
-    expect(settings.workflows.design).toHaveLength(7);
+    expect(settings.workflows.mine).toEqual({ description: "Mine.", steps: ["tdd", "review"] });
+    expect(settings.workflows.direct).toEqual({ description: "Only the grilling.", steps: ["grill"] });
+    expect(settings.workflows.design?.steps).toHaveLength(7);
     expect(settings.steps.tdd).toEqual({
       title: "the technical design",
       skill: "kl:create-tdd",
@@ -92,9 +100,13 @@ describe("loadSettings", () => {
     expect(problem("profiles:\n  fast: [a]\n")).toBe(
       '<config>/workflows.yaml: profile "fast" must map steps to settings',
     );
-    expect(problem("workflows:\n  mine: []\n")).toBe('<config>/workflows.yaml: workflow "mine" must list its steps');
-    expect(problem("workflows:\n  mine: tdd\n")).toBe('<config>/workflows.yaml: workflow "mine" must list its steps');
-    expect(problem("workflows:\n  mine: [tdd, nope]\n")).toBe(
+    expect(problem("workflows:\n  mine: { description: Mine., steps: [] }\n")).toBe(
+      '<config>/workflows.yaml: workflow "mine" must list its steps',
+    );
+    expect(problem("workflows:\n  mine: { description: Mine., steps: tdd }\n")).toBe(
+      '<config>/workflows.yaml: workflow "mine" must list its steps',
+    );
+    expect(problem("workflows:\n  mine: { description: Mine., steps: [tdd, nope] }\n")).toBe(
       '<config>/workflows.yaml: workflow "mine" names an unknown step "nope"',
     );
     expect(problem("steps:\n  odd: 3\n")).toBe('<config>/workflows.yaml: step "odd" must hold settings');
@@ -110,14 +122,32 @@ describe("loadSettings", () => {
     expect(problem("steps:\n  odd: { skill: kl:odd }\n")).toBe(
       '<config>/workflows.yaml: step "odd" needs "mode: headless" or "mode: interactive"',
     );
-    expect(problem("default: nope\n")).toBe('no workflow named "nope". Known: direct, design, product');
+    expect(problem("default: nope\n")).toBe('no workflow named "nope". Known: direct, design, product, research');
     expect(problem("profile: nope\n")).toBe('no profile named "nope". Known: default');
   });
 
-  test("checks the settings before the steps, and the steps before the defaults", () => {
-    expect(problem("default: nope\nworkflows:\n  mine: [nope]\nsteps:\n  odd: 3\n")).toBe(
-      '<config>/workflows.yaml: workflow "mine" names an unknown step "nope"',
+  test("a workflow written as a list of steps, or without a description, shows the form to write it in", () => {
+    expect(problem("workflows:\n  mine: [tdd, review]\n")).toBe(
+      '<config>/workflows.yaml: workflow "mine" is a list of steps, and needs a description beside them. Write it as:\n' +
+        "  mine:\n    description: <when this workflow fits>\n    steps: [tdd, review]",
     );
+    expect(problem("workflows:\n  mine: { steps: [tdd] }\n")).toBe(
+      '<config>/workflows.yaml: workflow "mine" needs a description of when it fits. Write it as:\n' +
+        "  mine:\n    description: <when this workflow fits>\n    steps: [tdd]",
+    );
+    expect(problem('workflows:\n  mine: { description: " ", steps: [tdd] }\n')).toStartWith(
+      '<config>/workflows.yaml: workflow "mine" needs a description of when it fits.',
+    );
+    expect(problem("workflows:\n  mine: tdd\n")).toBe(
+      '<config>/workflows.yaml: workflow "mine" must hold a description and its steps. Write it as:\n' +
+        "  mine:\n    description: <when this workflow fits>\n    steps: [<step>, <step>]",
+    );
+  });
+
+  test("checks the settings before the steps, and the steps before the defaults", () => {
+    expect(
+      problem("default: nope\nworkflows:\n  mine: { description: Mine., steps: [nope] }\nsteps:\n  odd: 3\n"),
+    ).toBe('<config>/workflows.yaml: workflow "mine" names an unknown step "nope"');
     expect(problem("default: nope\nsteps:\n  odd: 3\n")).toBe('<config>/workflows.yaml: step "odd" must hold settings');
   });
 
@@ -139,7 +169,7 @@ describe("resolveWorkflow", () => {
       "pr",
     ]);
     expect(() => resolveWorkflow(settings, "nope", "default")).toThrow(
-      new ConfigError('no workflow named "nope". Known: direct, design, product'),
+      new ConfigError('no workflow named "nope". Known: direct, design, product, research'),
     );
   });
 

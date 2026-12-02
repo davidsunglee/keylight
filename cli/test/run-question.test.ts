@@ -101,7 +101,7 @@ describe.serial("an interactive step at a terminal", () => {
     using harness = fakeHarness();
     writeWorkflows(
       repo,
-      "workflows:\n  design: [first, second]\nsteps:\n" +
+      "workflows:\n  design: { description: A test workflow., steps: [first, second] }\nsteps:\n" +
         '  first: { skill: "kl:keylight", mode: interactive }\n' +
         '  second: { skill: "kl:keylight", mode: interactive }\n',
     );
