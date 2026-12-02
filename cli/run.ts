@@ -173,6 +173,8 @@ export interface RunMode {
   afterStep(ctx: RunContext, ended: string, next: string, until: string): Promise<"continue" | "handed-off" | Problem>;
   /** The run stops at `step` with a problem, or with none named before a step began. */
   stopped(ctx: RunContext, step: string | undefined, problem: string): void;
+  /** The run ends in this process, however it ends, after `begin` let it start. */
+  end(ctx: RunContext): void;
 }
 
 interface StepRun {
@@ -356,6 +358,7 @@ const manualRun: RunMode = {
   },
   afterStep: async () => "continue",
   stopped() {},
+  end() {},
 };
 
 async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mode: RunMode): Promise<Outcome> {
@@ -526,6 +529,8 @@ export async function runWorkflow(config: Config, settings: Settings, options: R
   } catch (err) {
     if (err instanceof TaskError || err instanceof ConfigError) mode.stopped(ctx, undefined, err.message);
     throw err;
+  } finally {
+    mode.end(ctx);
   }
 }
 

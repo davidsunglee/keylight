@@ -8,10 +8,11 @@
 //
 // The task record's runner is the pane whose runner drives the task. Taking
 // it is how `keylight step open`, a hand-off and a runner starting up keep a
-// second runner from starting while one is live or about to be. Its
-// supervisor is the pane of the session the person talks to about the task:
-// `keylight step open` makes the pane it runs in the supervisor, and the
-// person's answers reach the runner through the record.
+// second runner from starting while one is live or about to be; a runner
+// gives it up as it exits, unless it handed the task on. Its supervisor is
+// the pane of the session the person talks to about the task: `keylight step
+// open` makes the pane it runs in the supervisor, and the person's answers
+// reach the runner through the record.
 
 import { join } from "node:path";
 import type { Config } from "./config";
@@ -639,5 +640,8 @@ export const supervisedRun: RunMode = {
     if (step && ctx.record.step(step)?.status === "open") ctx.record.recordState(step, { is: "problem", problem });
     else ctx.record.recordStop(step ? `${step} could not start: ${problem}` : problem);
     reportStopped(ctx, step, problem);
+  },
+  end(ctx) {
+    ctx.record.releaseRunner(currentPane()!);
   },
 };

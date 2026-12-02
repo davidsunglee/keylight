@@ -62,7 +62,7 @@ describe.serial("confirming a step from the supervisor", () => {
     await eventually(() => !rex.alive("block:fake-1"), "the tdd pane to close");
   }, 30_000);
 
-  test("done-stop concludes the step and stops, and the stop is reported once its pane has closed", async () => {
+  test("done-stop concludes the step and stops, and the stop is reported once its runner has exited", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, TWO);
     const { harness, rex } = fixture;
@@ -77,9 +77,10 @@ describe.serial("confirming a step from the supervisor", () => {
       stdout: "Stopped before structure-outline.\nNext:  keylight step open\n",
       stderr: "",
     });
-    expect(rex.alive("block:fake-1")).toBe(false);
+    await eventually(() => !rex.alive("block:fake-1"), "the tdd pane to close");
     expect(rex.screen("block:fake-1")).toContain("Stopped before structure-outline.\nNext:  keylight step open");
     expect(stepRecords(repo).tdd?.status).toBe("done");
+    expect(readRecord(repo).runner).toBeUndefined();
     expect(rex.splits()).toHaveLength(1);
   }, 30_000);
 

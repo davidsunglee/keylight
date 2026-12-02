@@ -180,13 +180,15 @@ describe("TaskRecord", () => {
     expect(record.runningStep(workflow)).toBeUndefined();
   });
 
-  test("the runner of a step that stopped before a code step runs none", async () => {
+  test("a runner that exits gives up its place unless another took it, and then runs no step", () => {
     using folder = tempDir();
     const record = TaskRecord.create(folder.path, TARGET, settings)!;
-    for (const name of ["research-questions", "research", "tdd"]) record.finishStep(name);
-    record.takeRunner("block:1", () => null);
-    await Bun.sleep(2);
-    record.finishStep("structure-outline");
+    for (const name of ["research-questions", "research", "tdd", "structure-outline"]) record.finishStep(name);
+    record.takeRunner("block:2", () => null);
+    record.releaseRunner("block:1");
+    expect(record.runner?.pane).toBe("block:2");
+    record.releaseRunner("block:2");
+    expect(record.runner).toBeUndefined();
     expect(record.runningStep(record.resolved(settings))).toBeUndefined();
   });
 
