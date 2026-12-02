@@ -28,6 +28,7 @@ const PAGE_CSP =
 const PUBLIC_URL = "https://box.example.ts.net";
 const OPAQUE = "3f2a9c1e-1b2c-4d5e-8f90-123456789abc";
 const MINUTE = 60_000;
+const ARCHIVED_MTIME = new Date(2025, 2, 4, 12);
 const { version: mermaidVersion } = JSON.parse(
   readFileSync(join(import.meta.dir, "..", "..", "node_modules", "mermaid", "package.json"), "utf8"),
 );
@@ -55,7 +56,10 @@ Stream<T> stays text, and <b onclick="x()">bold</b> stays bold.
 
 /** Writes `files` under the root, each modified `age` ago. */
 function plant(age: number, files: Record<string, string>) {
-  const when = new Date(Date.now() - age);
+  plantAt(new Date(Date.now() - age), files);
+}
+
+function plantAt(when: Date, files: Record<string, string>) {
   for (const [rel, text] of Object.entries(files)) {
     const abs = join(root, rel);
     mkdirSync(dirname(abs), { recursive: true });
@@ -97,7 +101,7 @@ function buildFixture() {
     [`keylight/${OPAQUE}/02-review-prompt-cache-layer.md`]: "# Review\n",
   });
   plant(3 * 24 * 60 * MINUTE, { "keylight/older/01-prd-older.md": "# Older\n" });
-  plant(Date.now() - new Date(2025, 2, 4, 12).getTime(), { "archive/2025/pr-description.md": "# Old PR\n" });
+  plantAt(ARCHIVED_MTIME, { "archive/2025/pr-description.md": "# Old PR\n" });
   plant(0, { "node_modules/pkg/README.md": "# Dependency\n", "top.md": "# At the root\n" });
   symlinkSync(join(outside, "dir"), join(root, "keylight", "escape"));
   symlinkSync(join(outside, "dir", "secret.txt"), join(root, "keylight", "add-gates", "secret.txt"));
@@ -268,23 +272,50 @@ describe("the index", () => {
   test("shows each task's group and age, and a chip per main document kind with a count of other files", async () => {
     const body = await text("/");
     const cards = body.split('<li class="task"').slice(1);
-    expect(cards[0]).toBe(
+    const groupsAndAges = cards.map((card) =>
+      card.match(/<span class="when">([^<]+) &middot; <time [^>]+>([^<]+)<\/time><\/span>/)?.slice(1),
+    );
+    expect(groupsAndAges).toEqual([
+      ["keylight", "just now"],
+      ["a/b", "10m ago"],
+      ["keylight", "2h ago"],
+      ["keylight", "3d ago"],
+      ["archive", "Mar 4, 2025"],
+    ]);
+    expect(cards[0]).toStartWith(
       ' data-search="add-gates keylight keylight/add-gates"><div class="task-head">' +
         '<a class="task-name" href="/view/keylight/add-gates">add-gates</a>' +
-        '<span class="when">keylight &middot; just now</span></div><div class="chips">' +
+        '<span class="when">',
+    );
+    expect(cards[0]).toContain(
+      '</span></div><div class="chips">' +
         '<a class="chip" href="/view/keylight/add-gates/01-research-gates.md">Research</a>' +
         '<a class="chip" href="/view/keylight/add-gates/02-tdd-gates.md">TDD</a>' +
         '<a class="chip" href="/view/keylight/add-gates/pr-description.md">PR</a>' +
         '<a class="chip more" href="/view/keylight/add-gates">+4</a></div></li>',
     );
-    expect(cards[1]).toContain('<span class="when">a/b &middot; 10m ago</span>');
-    expect(cards[2]).toContain('<span class="when">keylight &middot; 2h ago</span>');
     expect(cards[2]).toContain(`href="/view/keylight/${OPAQUE}/01-decisions-cache-layer.md">Decisions</a>`);
     expect(cards[2]).not.toContain("review-prompt");
     expect(cards[2]).toContain(`<a class="chip more" href="/view/keylight/${OPAQUE}">+1</a>`);
-    expect(cards[3]).toContain('<span class="when">keylight &middot; 3d ago</span>');
-    expect(cards[4]).toContain('<span class="when">archive &middot; Mar 4, 2025</span>');
     expect(cards[4]).toContain('href="/view/archive/2025/pr-description.md">PR</a>');
+  });
+
+  test("shows the archived file's exact modification time on its task card and directory row", async () => {
+    const archivedTime = /<time datetime="([^"]+)" title="([^"]+)">Mar 4, 2025<\/time>/;
+    const index = await text("/");
+    const listing = await text("/view/archive/2025");
+    const taskCard = index.split('<li class="task"').find((card) => card.includes('href="/view/archive/2025">2025'));
+    const fileRow = listing.split("<li>").find((row) => row.includes('href="/view/archive/2025/pr-description.md"'));
+    const zone = new Intl.DateTimeFormat("en-US", { timeZoneName: "short" })
+      .formatToParts(ARCHIVED_MTIME)
+      .find((part) => part.type === "timeZoneName")?.value;
+
+    for (const html of [taskCard, fileRow]) {
+      const [, datetime, title] = html?.match(archivedTime) ?? [];
+      expect(datetime).toBe(ARCHIVED_MTIME.toISOString());
+      expect(title).toMatch(/^Mar 4, 2025(?:,| at) 12:00:00\sPM /);
+      expect(title?.split("PM ")[1]).toBe(zone);
+    }
   });
 
   test("offers the configured themes, grouped by kind, with Auto first", async () => {

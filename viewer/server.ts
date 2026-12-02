@@ -206,13 +206,30 @@ function readableName(dir: string, entries: Entry[]): string | undefined {
   return entries.map((e) => docKind(e.name)?.slug).find(Boolean);
 }
 
-function ago(ms: number): string {
-  const s = Math.max(0, (Date.now() - ms) / 1000);
+const modificationTimeTitleFormat = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  timeZoneName: "short",
+});
+
+function renderModificationTime(mtime: number): string {
+  const date = new Date(mtime);
+  const datetime = escapeHtml(date.toISOString());
+  const title = escapeHtml(modificationTimeTitleFormat.format(date));
+  return `<time datetime="${datetime}" title="${title}">${escapeHtml(ago(mtime))}</time>`;
+}
+
+function ago(mtime: number): string {
+  const s = Math.max(0, (Date.now() - mtime) / 1000);
   if (s < 90) return "just now";
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
   if (s < 86400 * 45) return `${Math.round(s / 86400)}d ago`;
-  return new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return new Date(mtime).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 function entryHref(e: Entry): string {
@@ -389,7 +406,7 @@ function dirPage(site: Site, dir: Entry): string {
   const rows = entries.map(
     (e) =>
       `<li><a href="${entryHref(e)}"><span class="label">${escapeHtml(e.name)}${e.kind === "dir" ? "/" : ""}</span>` +
-      `<span class="when">${ago(e.mtime)}</span></a></li>`,
+      `<span class="when">${renderModificationTime(e.mtime)}</span></a></li>`,
   );
   return shell(site, {
     title: dir.name,
@@ -415,7 +432,7 @@ function indexPage(site: Site): string {
     return (
       `<li class="task" data-search="${search}"><div class="task-head">` +
       `<a class="task-name" href="${viewPath(t.rel)}">${escapeHtml(t.name)}</a>` +
-      `<span class="when">${t.group ? `${escapeHtml(t.group)} &middot; ` : ""}${ago(t.mtime)}</span></div>` +
+      `<span class="when">${t.group ? `${escapeHtml(t.group)} &middot; ` : ""}${renderModificationTime(t.mtime)}</span></div>` +
       `<div class="chips">${chips.join("")}${other > 0 ? `<a class="chip more" href="${viewPath(t.rel)}">+${other}</a>` : ""}</div></li>`
     );
   });
