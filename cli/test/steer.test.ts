@@ -106,10 +106,10 @@ describe.serial("steering an autonomous step", () => {
     });
     await eventually(() => state(repo)?.is === "working", "the step to go on");
 
-    const renewed = spawnKeylight(["task", "wait"]);
-    expect(await stillPending(renewed)).toBe(true);
+    // With no wait running in between, the second hold is news all the same.
     harness.cue("again");
-    expect((await renewed).stdout).toBe(held(""));
+    await eventually(() => state(repo)?.is === "held", "the step to be held again");
+    expect(await wait()).toBe(held(""));
 
     expect((await keylight("step", "release")).code).toBe(0);
     harness.cue("finish");
