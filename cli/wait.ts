@@ -16,9 +16,6 @@ import { runnerTaken } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { PASS_INTERVAL_MS, scaled } from "./track";
 
-/** How soon after a release the runner has passed over the step again, with room for a slow pass. */
-const RELEASE_SEEN_WITHIN_MS = 4 * PASS_INTERVAL_MS;
-
 export interface Condition {
   /** Names the condition: what the record keeps once it is reported. */
   key: string;
@@ -134,18 +131,6 @@ function resumesTold(key: string, told: string | undefined): boolean {
   return (state === "working" || state === "waiting") && told?.split(":")[0] === step;
 }
 
-/**
- * A hold or stall the runner recorded before the person's release stands in
- * the record until the runner's next pass lifts it. Reporting it then would
- * tell the supervisor the step waits for the person who just handed it back.
- */
-function releaseUnseen(record: TaskRecord, key: string): boolean {
-  const [name = "", state] = key.split(":");
-  if (state !== "held" && state !== "stalled") return false;
-  const releasedAt = Date.parse(record.step(name)?.releasedAt ?? "");
-  return Date.now() - releasedAt < scaled(RELEASE_SEEN_WITHIN_MS);
-}
-
 function notSupervising(task: string, supervisor: string | undefined): TaskError {
   return supervisor
     ? new TaskError(`${task} is supervised from pane ${supervisor}.`)
@@ -175,7 +160,6 @@ function lookOnce(folder: string, task: string, pane: string, settings: Settings
   const condition = taskCondition(task, record, record.resolved(settings), settings, paneLivenessOnce());
   // A runner that concludes its step and exits while Rex is asked would otherwise look like one that died.
   if (!condition || condition.key === supervisor.told || record.changedSince()) return null;
-  if (releaseUnseen(record, condition.key)) return null;
   if (!resumesTold(condition.key, supervisor.told)) return report(record, task, pane, condition);
   record.recordTold(pane, condition.key);
   return null;

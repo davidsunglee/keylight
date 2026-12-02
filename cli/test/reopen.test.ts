@@ -78,6 +78,12 @@ describe.serial("keylight step reopen", () => {
     expect((await keylight("step", "reopen", "research")).stdout).toBe(
       "research's session is already open, in pane block:fake-1.\n",
     );
+    expect(await keylight("step", "reopen", "research", "--note", "Main moved again")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr:
+        "keylight: research's session is already open, in pane block:fake-1, so the request was not passed on: say it there.\n",
+    });
     expect(rex.splits()).toHaveLength(1);
   }, 30_000);
 

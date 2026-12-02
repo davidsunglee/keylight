@@ -403,8 +403,12 @@ export class TaskRecord {
     this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, answer: { outcome, at: now() } }));
   }
 
-  recordRelease(name: string) {
-    this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, releasedAt: now() }));
+  /** Records the person's release with the step's state once released, so no reader sees the hold it lifted. */
+  recordRelease(name: string, released: (word: PersonsWord) => StepState) {
+    this.changeStep(name, (step) => {
+      const releasedAt = now();
+      return { status: "open", changedAt: now(), ...step, releasedAt, state: released({ ...step, releasedAt }) };
+    });
   }
 
   finishStep(name: string) {

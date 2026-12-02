@@ -104,7 +104,7 @@ describe.serial("steering an autonomous step", () => {
     expect(await keylight("step", "release")).toMatchObject({
       stdout: `Released ${STEP}. Its runner in pane ${PANE} concludes it once it has delivered and its turn has ended.\n`,
     });
-    await eventually(() => state(repo)?.is === "working", "the step to go on");
+    expect(state(repo)).toEqual({ is: "working" });
 
     // With no wait running in between, the second hold is news all the same.
     harness.cue("again");

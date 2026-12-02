@@ -343,7 +343,7 @@ export function releaseStep(config: Config, settings: Settings, named: string | 
       asksPerson(step.step) ? `${refusal}\n${nextLine("keylight step answer <done | done-stop | open>")}` : refusal,
     );
   }
-  record.recordRelease(step.name);
+  record.recordRelease(step.name, (word) => deriveStepState(readEvents(open.folder, step.name), step.step, word).state);
   acknowledge(open, `Released ${step.name}`, "concludes it once it has delivered and its turn has ended");
   return 0;
 }

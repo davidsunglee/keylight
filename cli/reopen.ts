@@ -88,6 +88,10 @@ export function reopenStep(
     ? record.runningStep(record.resolved(settings))
     : undefined;
   const open = openSessionPane(record, name, current?.name === name ? current.pane : undefined, alive);
+  if (open && message)
+    throw new TaskError(
+      `${name}'s session is already open, in pane ${open}, so the request was not passed on: say it there.`,
+    );
   if (open) {
     console.log(`${name}'s session is already open, in pane ${open}.`);
     return 0;
