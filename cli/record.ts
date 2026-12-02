@@ -277,10 +277,14 @@ export class TaskRecord {
     });
   }
 
-  /** Opens a step in a session, which takes the step's note: a note reaches one session. */
-  openStep(name: string, session: StepSession) {
+  /**
+   * Opens a step in a session, which takes the step's note: a note reaches one
+   * session. A runner resuming the session keeps the answer that sent it back,
+   * which tells its deliveries since from the ones the person has seen.
+   */
+  openStep(name: string, session: StepSession, answer?: StepAnswer) {
     this.change((stored) => {
-      stored.steps[name] = { status: "open", changedAt: now(), session };
+      stored.steps[name] = { status: "open", changedAt: now(), session, ...(answer && { answer }) };
       const { [name]: _taken, ...notes } = stored.notes ?? {};
       stored.notes = Object.keys(notes).length ? notes : undefined;
       stored.stopped = undefined;
