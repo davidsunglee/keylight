@@ -40,6 +40,10 @@ describe.serial("a supervised run", () => {
     await eventually(() => !rex.alive("block:fake-1"), "the first pane to close");
     expect(rex.alive("block:fake-2")).toBe(true);
     expect(readRecord(repo).runner?.pane).toBe("block:fake-2");
+    await eventually(
+      () => rex.statuses("block:fake-2").at(-1)?.msg === "research is done, and its session stays open",
+      "Rex to show the workflow done",
+    );
 
     harness.cue("quit");
     await eventually(() => !rex.alive("block:fake-2"), "the last pane to close once its session is quit");
@@ -152,6 +156,10 @@ describe.serial("a supervised run", () => {
     expect(rex.screen("block:fake-1")).toContain(
       "keylight: research is not finished: no pane could be opened: rex: the window is gone.\nNext:  keylight step open",
     );
+    expect(rex.statuses("block:fake-1").at(-1)).toMatchObject({
+      state: "error",
+      msg: "research stopped: no pane could be opened: rex: the window is gone",
+    });
 
     expect((await keylight("step", "open")).code).toBe(0);
     await eventually(() => stepRecords(repo).research?.state?.is === "working", "research to start");
@@ -170,6 +178,7 @@ describe.serial("a supervised run", () => {
     );
     expect(stepRecords(repo)["research-questions"]).toBeUndefined();
     await eventually(() => !rex.alive("block:fake-1"), "the runner to exit");
+    expect(rex.statuses("block:fake-1").at(-1)).toMatchObject({ state: "error" });
     expect((await keylight("step", "open")).code).toBe(0);
   }, 30_000);
 

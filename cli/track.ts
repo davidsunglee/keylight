@@ -8,16 +8,10 @@ import { asksPerson, type Step } from "./settings";
 
 /** How often the runner and `keylight task wait` look again. */
 export const PASS_INTERVAL_MS = 250;
-/**
- * How long after its launch a session that has sent no hook counts as not started.
- * @public
- */
-export const NOT_STARTED_AFTER_MS = 15_000;
-/**
- * How long a permission request stands before it counts as asking the person; an automatic review clears sooner.
- * @public
- */
-export const PERMISSION_REPORTED_AFTER_MS = 5_000;
+/** How long after its launch a session that has sent no hook counts as not started. */
+const NOT_STARTED_AFTER_MS = 15_000;
+/** How long a permission request stands before it counts as asking the person; an automatic review clears sooner. */
+const PERMISSION_REPORTED_AFTER_MS = 5_000;
 
 /** A wait in milliseconds, scaled by KEYLIGHT_WAIT_SCALE so tests can shorten every wait together. */
 export function scaled(ms: number): number {
@@ -122,8 +116,11 @@ function readLaunches(events: StepEvent[], sentBack: string | undefined) {
     latest.session ??= event.session;
     if (latest.session && event.session && event.session !== latest.session) continue;
     const standing = sentBack === undefined || event.at > sentBack;
-    if (event.event === "exit") latest.exit = { code: event.code, at: event.at, standing };
-    else typedAt = applyHook(latest, event, standing) ?? typedAt;
+    if (event.event === "exit") {
+      latest.exit = { code: event.code, at: event.at, standing };
+      // A session that has exited asks nothing, even one whose prompt the person dismissed without a hook.
+      latest.pending.clear();
+    } else typedAt = applyHook(latest, event, standing) ?? typedAt;
   }
   return { latest, typedAt };
 }
@@ -145,11 +142,11 @@ function restingState(
   endedAt: string | undefined,
   now: number,
 ): StepState {
+  const { launch } = session;
+  const unheard = launch?.prompted && !session.heard && !session.exit;
+  if (unheard && now - Date.parse(launch.at) >= scaled(NOT_STARTED_AFTER_MS)) return { is: "not-started" };
   if (held) return { is: "held", delivered: endedAt !== undefined };
   if (endedAt !== undefined) return asksPerson(step) ? { is: "delivered", at: endedAt } : { is: "working" };
-  const { launch } = session;
-  if (launch?.prompted && !session.heard && now - Date.parse(launch.at) >= scaled(NOT_STARTED_AFTER_MS))
-    return { is: "not-started" };
   if (!session.idle || session.background) return { is: "working" };
   return step.mode === "headless" ? { is: "stalled" } : { is: "waiting" };
 }
@@ -160,8 +157,8 @@ function restingState(
  * Otherwise a session that quit on its own has delivered, and one that failed
  * has a problem. A step that asks for the person's answer waits for it once
  * delivered. An autonomous step the person typed into since they last handed
- * it back is held, and concludes only once they hand it back again; one that
- * is not concludes once its delivered session is idle.
+ * it back is held: it concludes once they hand it back again or quit its
+ * session. One that is not held concludes once its delivered session is idle.
  */
 export function deriveStepState(events: StepEvent[], step: Step, word: PersonsWord = {}, now = Date.now()): Derived {
   const { answer, releasedAt = "" } = word;

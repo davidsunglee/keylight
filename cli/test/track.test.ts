@@ -5,8 +5,12 @@ import { describe, expect, test } from "bun:test";
 import type { Observation, StepEvent } from "../events";
 import type { PersonsWord } from "../record";
 import type { Step } from "../settings";
-import { deriveStepState, NOT_STARTED_AFTER_MS, PERMISSION_REPORTED_AFTER_MS } from "../track";
+import { deriveStepState } from "../track";
 import { scopedEnv } from "./support";
+
+// The runner's waits, unscaled, stated apart from its own so a change to either fails here.
+const NOT_STARTED_AFTER_MS = 15_000;
+const PERMISSION_REPORTED_AFTER_MS = 5_000;
 
 const autonomous: Step = { mode: "headless" };
 const interactive: Step = { mode: "interactive" };
@@ -175,6 +179,18 @@ describe("a session that stops or never starts", () => {
     });
   });
 
+  test("a resumed launch that never starts is not-started, even over a hold, and a quit one is not", () => {
+    const steered = [...started(), prompt(), turnEnd()];
+    const resumed = launch("s");
+    const later = Date.parse(resumed.at) + NOT_STARTED_AFTER_MS;
+    expect(deriveStepState([...steered, resumed], autonomous, {}, later).state).toEqual({ is: "not-started" });
+    const quit = [launch("s"), at({ event: "exit", session: "s", code: 0 })];
+    expect(deriveStepState(quit, interactive, {}, Date.parse(quit[0]!.at) + NOT_STARTED_AFTER_MS).state).toEqual({
+      is: "delivered",
+      at: quit[1]!.at,
+    });
+  });
+
   test("KEYLIGHT_WAIT_SCALE shortens every wait together", () => {
     using _scale = scopedEnv({ KEYLIGHT_WAIT_SCALE: "0.1" });
     const launched = launch("s");
@@ -228,6 +244,15 @@ describe("permission requests", () => {
     });
     const returned = [...interrupted, prompt("harness")];
     expect(standing(returned, interactive, PERMISSION_REPORTED_AFTER_MS).state).toMatchObject({ is: "permission" });
+  });
+
+  test("a request the session exits with clears, so a quit delivery stands", () => {
+    const dismissed = [...started(), delivery(), turnEnd(), permission("Bash·1")];
+    const quit = [...dismissed, at({ event: "exit", session: "s", code: 0 })];
+    expect(standing(quit, interactive, PERMISSION_REPORTED_AFTER_MS).state).toEqual({
+      is: "delivered",
+      at: dismissed[3]!.at,
+    });
   });
 
   test("a request does not keep a step from concluding", () => {

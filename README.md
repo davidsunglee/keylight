@@ -136,10 +136,10 @@ which you can watch and type into.
   delivered it ends. Its runner opens the next step's pane below its own and
   exits, and its pane closes.
 - **Typing in an autonomous step's pane holds it**: it is not concluded, even
-  once delivered, until you hand it back with `keylight step release`. A
-  release while the session still works lets it go on as if untouched; after
-  it has delivered and ended its turn, the step concludes at once. Typing
-  again holds it again.
+  once delivered, until you hand it back with `keylight step release`, quit
+  its session, or answer `done`. A release lets it go on as if untouched: it
+  concludes once it has delivered and its turn has ended, at once when that
+  has already happened. Typing again holds it again.
 - **An interactive step is confirmed from the supervisor.** Once its session
   delivers it, or you quit the session, it waits for your answer, given with
   `keylight step answer`: `done` concludes it and opens the next step,
