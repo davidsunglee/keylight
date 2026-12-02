@@ -142,11 +142,17 @@ a:hover {
   border-top: 1px solid var(--border);
 }
 
+/* Emptied rather than hidden, so the live region stays in the accessibility
+   tree and screen readers announce the text when it fills in. */
 .no-match {
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
+  margin: 0;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+.no-match:not(:empty) {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
 }
 
 .task-head {

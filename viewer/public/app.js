@@ -510,8 +510,8 @@ filter?.addEventListener("input", () => {
     task.hidden = !words.every((w) => task.dataset.search.includes(w));
   }
   if (!noMatch) return;
-  noMatch.hidden = tasks.some((task) => !task.hidden);
-  if (!noMatch.hidden) noMatch.textContent = `No tasks match "${filter.value.trim()}"`;
+  const anyShown = tasks.some((task) => !task.hidden);
+  noMatch.textContent = anyShown ? "" : `No tasks match "${filter.value.trim()}"`;
 });
 
 decorate();

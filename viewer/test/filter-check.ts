@@ -9,7 +9,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BrowserContext, devices, type Page, webkit } from "playwright";
+import { type Browser, type BrowserContext, devices, type Page, webkit } from "playwright";
 import { startViewer } from "../server";
 import { freePort } from "./support";
 
@@ -45,6 +45,16 @@ async function unmatchedFilterShowsNoMatch(page: Page): Promise<string | null> {
   return line === 'No tasks match "zzz"' ? null : `the line reads '${line}'`;
 }
 
+async function noMatchTakesTheFirstCardsPlace(page: Page): Promise<string | null> {
+  await typed(page);
+  const card = await page.locator("#tasks .task").first().boundingBox();
+  await page.locator("#filter").fill("zzz");
+  const line = await page.locator("#no-match").boundingBox();
+  if (!card || !line) return "the first card or the line has no box";
+  const offset = Math.round(line.y - card.y);
+  return offset === 0 ? null : `the line sits ${offset}px below the first card's place`;
+}
+
 async function longUnmatchedFilterFits(page: Page): Promise<string | null> {
   await typed(page, "z".repeat(80));
   if ((await noMatchLine(page)) === null) return "the line is hidden";
@@ -70,6 +80,7 @@ async function clearedFilterHidesNoMatch(page: Page): Promise<string | null> {
 
 const cases: [string, (page: Page) => Promise<string | null>][] = [
   ["a filter that matches nothing says so", unmatchedFilterShowsNoMatch],
+  ["the line takes the first card's place", noMatchTakesTheFirstCardsPlace],
   ["a long unmatched filter stays on the page", longUnmatchedFilterFits],
   ["a matching filter hides the line", matchingFilterHidesNoMatch],
   ["clearing the filter hides the line", clearedFilterHidesNoMatch],
@@ -88,13 +99,14 @@ async function failures(context: BrowserContext): Promise<number> {
 }
 
 let failed = 1;
-const browser = await webkit.launch();
+let browser: Browser | undefined;
 try {
+  browser = await webkit.launch();
   failed = await failures(
     await browser.newContext(mobile ? { ...devices["iPhone 15"] } : { viewport: { width: 1360, height: 900 } }),
   );
 } finally {
-  await browser.close();
+  await browser?.close();
   await viewer.stop();
   rmSync(base, { recursive: true, force: true });
 }
