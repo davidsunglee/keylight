@@ -163,7 +163,7 @@ const commands: Record<string, Command> = {
       ...TARGET_OPTIONS,
       name: { value: "TASK", about: "the task's name, instead of one proposed from the description" },
       "no-run": { about: "create the task without running its workflow" },
-      from: { value: "STEP", about: "begin the workflow at this step instead of its first" },
+      from: { value: "STEP", about: "begin the workflow at this step instead of its first unfinished one" },
       ...RUN_OPTIONS,
     },
     run: start,
