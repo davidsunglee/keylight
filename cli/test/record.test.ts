@@ -180,6 +180,16 @@ describe("TaskRecord", () => {
     expect(record.runningStep(workflow)).toBeUndefined();
   });
 
+  test("the runner of a step that stopped before a code step runs none", async () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    for (const name of ["research-questions", "research", "tdd"]) record.finishStep(name);
+    record.takeRunner("block:1", () => null);
+    await Bun.sleep(2);
+    record.finishStep("structure-outline");
+    expect(record.runningStep(record.resolved(settings))).toBeUndefined();
+  });
+
   test("a step's new session forgets the pane its old one was reopened in, and its resumption keeps it", () => {
     using folder = tempDir();
     const record = TaskRecord.create(folder.path, TARGET, settings)!;

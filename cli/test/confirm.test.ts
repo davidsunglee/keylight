@@ -263,6 +263,25 @@ describe.serial("a runner that stops while a step waits for the person", () => {
     ]);
   }, 30_000);
 
+  test("an answer for a step a kept session's runner does not run names no runner to act on it", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo);
+    writeRecord(repo, {
+      "research-questions": {},
+      research: { harness: "claude", session: "r1" },
+      tdd: { status: "open", session: "t1" },
+    });
+    const kept = fixture.rex.standIn();
+    readRecord(repo).takeRunner(kept, () => null);
+    readRecord(repo).recordRetained(kept, "research");
+
+    expect(await keylight("step", "answer", "open")).toEqual({
+      code: 0,
+      stdout: "Answered open for tdd, whose pane has closed.\nNext:  keylight step open\n",
+      stderr: "",
+    });
+  }, 30_000);
+
   test("a session sent back while no runner runs is resumed by the next one, told that it was sent back", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, TWO);
