@@ -2,7 +2,8 @@
 // The browser gate: starts a viewer over the committed fixtures on a spare
 // port, runs render-check.ts at desktop and iPhone 15 widths against it, and
 // stops the viewer whatever the outcome. At each width it also runs
-// live-check.ts, which brings its own viewer. Takes no arguments.
+// live-check.ts and filter-check.ts, which bring their own viewers. Takes no
+// arguments.
 //
 //   bun run check:browser
 
@@ -63,6 +64,9 @@ try {
       if (interrupted) break;
       const live = await run([join(import.meta.dir, "live-check.ts"), ...pass.args]);
       if (live !== 0) failed.push(`${pass.name} live updates`);
+      if (interrupted) break;
+      const filter = await run([join(import.meta.dir, "filter-check.ts"), ...pass.args]);
+      if (filter !== 0) failed.push(`${pass.name} filter`);
     }
   }
 } finally {

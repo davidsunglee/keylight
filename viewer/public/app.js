@@ -502,11 +502,16 @@ if (watching) {
 }
 
 const filter = document.getElementById("filter");
+const noMatch = document.getElementById("no-match");
 filter?.addEventListener("input", () => {
   const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
-  for (const task of document.querySelectorAll("#tasks .task")) {
+  const tasks = [...document.querySelectorAll("#tasks .task")];
+  for (const task of tasks) {
     task.hidden = !words.every((w) => task.dataset.search.includes(w));
   }
+  if (!noMatch) return;
+  noMatch.hidden = tasks.some((task) => !task.hidden);
+  if (!noMatch.hidden) noMatch.textContent = `No tasks match "${filter.value.trim()}"`;
 });
 
 decorate();

@@ -383,7 +383,7 @@ hold one document per thing the viewer renders; a new rendering feature adds one
 
 ```sh
 # Start a viewer over the committed fixtures and render-check them at desktop and phone width,
-# then check live updates at each width.
+# then check live updates and the Tasks filter at each width.
 bun run check:browser
 
 # Render every document that has a diagram (every document with --all) in a running viewer;
@@ -393,6 +393,9 @@ bun viewer/test/render-check.ts --root <dir> [--port N] [--mobile] [--all] [--ma
 
 # Check that an open document shows a change its stream never reported. Starts its own viewer.
 bun viewer/test/live-check.ts [--mobile]
+
+# Check that a Tasks filter matching nothing says so, and that the line fits the page. Starts its own viewer.
+bun viewer/test/filter-check.ts [--mobile]
 
 # Screenshot one page.
 bun viewer/test/shot.ts /view/<path> out.png [--mobile] [--dark] [--at CSS] [--theme NAME]

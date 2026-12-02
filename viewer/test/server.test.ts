@@ -263,6 +263,7 @@ describe("the index", () => {
       ["/view/archive/2025", "2025"],
     ]);
     expect(body).toContain('placeholder="Filter 5 tasks"');
+    expect(body).toContain('</ul><p class="no-match" id="no-match" hidden aria-live="polite"></p></div>');
   });
 
   test("shows each task's group and age, and a chip per main document kind with a count of other files", async () => {
@@ -608,6 +609,7 @@ describe("startViewer", () => {
     try {
       const body = await (await fetch(`http://127.0.0.1:${at}/`)).text();
       expect(body).toContain(`<li>No documents under <code>${escapeHtml(empty)}</code>.</li>`);
+      expect(body).not.toContain('id="no-match"');
       expect(body).not.toContain("theme-button");
       expect((await fetch(`http://127.0.0.1:${at}/`, { headers: { host: "box.example.ts.net" } })).status).toBe(421);
     } finally {

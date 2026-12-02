@@ -10,6 +10,7 @@
     "viewer/test/check-browser.ts",
     "viewer/test/render-check.ts",
     "viewer/test/live-check.ts",
+    "viewer/test/filter-check.ts",
     "viewer/test/shot.ts",
     "**/*.test.ts"
   ],
