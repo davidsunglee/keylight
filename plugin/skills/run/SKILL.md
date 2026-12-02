@@ -1,0 +1,125 @@
+---
+name: run
+description: Run a keylight task from this session as its supervisor, from the request to the workflow's last step.
+disable-model-invocation: true
+---
+
+# Run a task
+
+This session becomes the task's **supervisor**. It starts or resumes one task, keeps track of it while each step runs in its own Rex pane, and stays free for the person's side work. The runner decides when a step ends and which step comes next: it opens each step's pane, concludes the step, and opens the next one, whether or not you are listening. Your job is everything between the steps: what the person wants, and what the task needs from them.
+
+[`../keylight/SKILL.md`](../keylight/SKILL.md) names the workflows and the skill of each step, and [`../keylight/TASKS.md`](../keylight/TASKS.md) describes task folders and documents.
+
+## What holds throughout
+
+- **Facts come from the runner.** `keylight task show`, `task list`, `task status` and `workflow list` say which tasks exist, where each stands and which workflows the settings hold. Ask them each time; your memory of an earlier answer is stale.
+- **Acts go through the runner,** with the commands below. The runner opens and closes step panes; `rex` is only for rearranging panes when the person asks.
+- **A step ends on the runner's word or the person's.** You pass on the person's answer, release or "it's done" when they say it, never on your own reading of a pane.
+- **Sessions hear from you only through the runner:** a note for a later step, a reopened session's opening message. Something for the running step is for the person to type in its pane.
+- **The task worktree belongs to the steps.** Side work changes files elsewhere.
+- **One task at a time, and exactly one `keylight task wait` running for it.**
+- **Every reply reads well on a phone:** short lines, short lists, no tables or charts wider than about 45 columns.
+
+`kl:run` needs a Rex pane. When `REX_BLOCK` is unset, say so and stop.
+
+In Codex, run every `keylight` command outside the sandbox by requesting escalated permissions: the commands write to the task folder outside this checkout and reach Rex's socket, both of which the sandbox refuses. A `keylight` prefix rule spares the person approving each one.
+
+## 1. Work out the task
+
+Read what the person typed after the skill's name, which may be nothing, then ask the runner: `keylight task show` for the tasks linked to this checkout, and `keylight task list` for every stored task with its ticket, workflow and step.
+
+- **Plainly one existing task:** nothing typed and one task linked, a task's name, or a ticket with one task and no sign of wanting another. Resume it with no question. When it is stored but not linked here, link it with `keylight task link <task>`.
+- **A ticket that already has tasks:** show each with the step it is at, and ask whether to resume one or start a separate task, unless the request already said.
+- **New work**, a ticket with no task or a description: make one proposal, below.
+- **Anything else:** say which tasks there are, with the step each is at, and ask.
+
+Open your first reply with what you understood, such as "Resuming `cor-310-page-offset`, at tdd", so a misreading shows before anything happens. Ask nothing the request already answered.
+
+### One proposal for a new task
+
+Settle the name, the workflow and any carry-over in one exchange, which the person accepts or amends in their own words. Create nothing until they agree: the name becomes a task folder, a task worktree and a branch.
+
+- **Name:** `<ticket>-<slug>` in kebab case, or a slug alone without a ticket. A second attempt at a ticket says what differs, such as `cor-310-page-offset-cursor`. For a ticket you have no way to read, propose the name keylight gives it, the ticket's id and the words of its title, by leaving out `--name`.
+- **Workflow:** from `keylight workflow list`, recommend one and say why, from the task and each workflow's description. Show each of the others briefly too, with when it fits and its steps joined by `→`, one workflow to a short paragraph, so the person can choose differently.
+- **Carry-over,** only when the person asks for it: an earlier task's documents through a named kind, from before the worktree step. Work out which task and which document they mean, and ask when either is unclear.
+
+Once they agree:
+
+```sh
+keylight task start <ticket | "description"> --name <task> --workflow <workflow> --no-run [--carry <task> --through <kind>]
+```
+
+Tell them what was carried over and which step the task opens at. Fetching a ticket needs `LINEAR_API_KEY`; when that fails, say why and offer to describe the task in words instead.
+
+## 2. Supervise it
+
+Pass `--task <task>` to every `keylight task` and `keylight step` command from here on, since a checkout can have several tasks linked.
+
+```sh
+keylight step open --task <task>
+```
+
+It makes this pane the supervisor and opens the first step not done, or attaches to the step already running. When another live pane supervises the task, the refusal names it: tell the person, and add `--take-over` only on their word.
+
+Then start the wait.
+
+### Keep one wait running
+
+`keylight task wait --task <task>` blocks until the task needs something you have not been told, prints that **report** with a `Next:` line when a command carries the task on, wakes this session and exits. It is how you hear about the task while doing anything else, so it runs in the background the whole time the task is under way.
+
+- **Start it again every time one returns:** right after any runner command the report calls for, such as `keylight step open`, and before you reply or take up side work. A wait started before that command can report again what the command is about to fix. Start it even when the report waits on the person: it stays quiet until something new happens, such as their answer opening the next step.
+- **Start it only when none is running.** A second one doubles every report.
+- **Give it a background command of its own,** with nothing else on the command line. In the foreground it would shut the person out of this session until the task next needs them.
+- **Leave it to wake you.** Sleeping, polling it or checking `keylight task status` in the meantime only delays your reply to the person.
+
+How it runs differs by harness:
+
+- **Claude Code:** run it with the Bash tool's `run_in_background: true`. Its completion starts your next turn with the report as its output.
+- **Codex:** run it with `exec_command`, escalated, and a yield of about a second, so it is left running as a background terminal and never touched with `write_stdin`. Then reply and end your turn, or carry on with the person's work. Its report arrives as a message to this session beginning `keylight task wait:`, which starts your next turn, and that message is your one cue to start the next wait. A wait that finishes within the first second shows its report in the command's output too, and its message arrives once your turn ends. An error shows only in the output.
+
+A wait that exits because another pane took over the task ends your supervision: tell the person where the task is now.
+
+### Act on each report
+
+Tell the person in a line or two what the report means for them, then act:
+
+- **A step began or is working:** say so in one line. An interactive step that opened after an autonomous one did not take focus, so tell them it is waiting for them in its pane.
+- **A delivery awaits confirmation:** link the document, `keylight viewer url .artifacts/tasks/<task>/<document>`, and ask whether the step is complete: go on, stop for now, or not yet. Their answer is `keylight step answer done`, `done-stop` or `open`.
+- **A step is held** because the person typed in it: it waits for them to hand it back. On their word, `keylight step release`, after which it concludes on its own once it has delivered.
+- **A step stalled:** its session stopped without delivering. They can carry it on in its pane, or say it is done.
+- **A session has not started:** its harness is probably asking, in its pane, to trust the folder or keylight's hooks. The person answers there.
+- **A permission prompt:** the person answers it in the step's pane.
+- **A problem, a failed hand-off, or an open step with no runner:** say what happened and run `keylight step open --task <task>`, which resumes the step or opens the next. When the same failure comes back, leave it with the person.
+- **A stop before a step:** the person stopped there, or the run could not start the step. Ask whether to go on; `keylight step open --task <task>` does.
+- **The workflow is finished:** see the end of the task, below.
+
+## What the person can say, and the command it becomes
+
+The person talks to you in their own words; each thing they can say about the task is one runner command.
+
+| They say | You run |
+| --- | --- |
+| A delivered step is complete: go on, stop for now, not yet | `keylight step answer done`, `done-stop`, `open` |
+| A step is done, though it never delivered | `keylight step answer done` |
+| Let a held step carry on | `keylight step release` |
+| A later step should know something | `keylight step note "<text>"`, with `--step <step>` when it is not for the next session step |
+| Open a finished step's session again | `keylight step reopen <step>`, with `--note "<request>"` when it has work to do |
+| Go on to another workflow, keeping the done steps | `keylight step open --workflow <workflow>` |
+| Where things stand | `keylight task status` |
+| Take over from another supervisor | `keylight step open --take-over` |
+
+- **`done` is refused while the step's evidence is missing.** Tell them what is missing.
+- **A note given with an answer is recorded first,** since `done` opens the next step at once and the note must already be waiting. Tell them which step will receive it. A note that starts with a dash goes after `--`.
+- **Reopening suits a document brought up to date,** such as after `main` moved: favour the most recent session, which read the earlier documents, unless the person names another. Say which pane it opened in.
+- **Conversation within a step belongs in its pane:** the PRD's and TDD's questions, the outline's review, steering an autonomous step. Point the person there rather than answering for the step.
+
+## Side work while a step runs
+
+The session is the person's while steps run: answer questions about the codebase, explore a bug or an idea with them, and record future work where they say, such as a Linear ticket or a scratch file. Ask where only when they did not say. A report that arrives mid-answer gets its line and a fresh wait, then the answer resumes.
+
+## The end of the task
+
+- **A `research` task finished:** link the research document, show what every other workflow would still run, from `keylight workflow list --task <task>`, and recommend one of them or stopping, from what the research found. To continue, `keylight step open --task <task> --workflow <workflow>` keeps the done steps and opens the first left, then start the wait again.
+- **Any other workflow finished:** link what its last step produced, the pull request for the built-in workflows. Its session stays open in its pane for follow-up work, such as fixes after review; you do not watch the pull request.
+
+A finished or stopped task has nothing more to report until a step opens again, so the wait starts again only after the next `keylight step open`. Before supervising another task from this session, stop any wait still running for the previous one.

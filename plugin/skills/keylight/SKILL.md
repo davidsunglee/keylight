@@ -28,4 +28,6 @@ Four workflows string the steps together, and `keylight task run` takes a task t
 
 Each document has an `iterate-` skill (`kl:iterate-tdd`, `kl:iterate-research`, …) that revises it in place. `kl:show-me` explains anything visually along the way.
 
-Start by running `keylight task status` to see where the current task stands in its workflow, then tell the user which step comes next: `keylight task run` starts it, or they can run the step's skill by hand.
+`kl:run`, invoked from a Rex pane, runs a task's whole workflow from that one session: it starts or resumes the task and opens each step in a pane beside it. It is the way to run a workflow.
+
+Start by running `keylight task status` to see where the current task stands in its workflow, then tell the user which step comes next: `kl:run` carries the task on from there, `keylight task run` runs it in a terminal, or they can run the step's skill by hand.

@@ -19,6 +19,7 @@ keylight/
         ├── show-me/    # visual conventions, used by other skills and on its own
         ├── create-*/   # one per document kind, each with its template and final answer
         ├── iterate-*/  # revise a document in place
+        ├── run/        # kl:run: runs a task's workflow from one supervisor session
         └── setup-worktree/  implement-outline/  implement-decisions/  open-pr/
 ```
 
@@ -64,6 +65,15 @@ or `KEYLIGHT_TASK`. Every command names what it acts on, `keylight <entity>
 `keylight task run --help` goes one level deeper.
 
 ## Workflows
+
+**Run a workflow with `kl:run`**: `/kl:run` in Claude Code, `kl:run` in Codex,
+from a session in a Rex pane. Say what to work on after it, a ticket, a task's
+name or a description, or nothing to resume the task linked to the checkout.
+That session becomes the task's supervisor: it proposes a name and workflow
+for new work, opens each step in a pane beside it, asks you to confirm
+interactive steps, and passes on what you say for later steps, while staying
+free for side work. It does all of this with the commands in
+[A supervised run in Rex panes](#a-supervised-run-in-rex-panes).
 
 `keylight task run` takes a task through a workflow, a new session for each
 session step. It is a plain loop: start the step's session, wait for it to end, check
@@ -134,7 +144,8 @@ Run it in a Rex tab per task: `rex run -- keylight task run`.
 
 ### A supervised run in Rex panes
 
-`keylight step open`, from a Rex pane, makes that pane the task's
+These are the commands `kl:run` drives; you can also run them yourself from a
+shell pane. `keylight step open`, from a Rex pane, makes that pane the task's
 **supervisor** and opens the first unfinished step in a pane to its right,
 running the workflow from there with `keylight task run --supervised`. Every
 session step, headless ones included, is an ordinary session in its pane,
@@ -309,6 +320,7 @@ against the same file, so design and review share one source.
 | Implementation, direct | `implement-decisions` (from a decisions document) |
 | Review | `review-loop` (Codex reviews, a sub-agent fixes, until clean) |
 | Pull request | `open-pr` |
+| The whole workflow, from one session | `run` |
 
 The skills are one plugin, so every name carries its prefix: `/kl:create-tdd`
 in Claude Code, `kl:create-tdd` in Codex. Each document has an `iterate-`

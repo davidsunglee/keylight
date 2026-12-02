@@ -100,7 +100,7 @@ A run a person starts by typing `keylight task run` at a terminal, which starts 
 A run started by `keylight step open` in a Rex pane, in which every session step is an ordinary session in its own pane and each step's runner opens the next step's pane.
 
 **Supervisor**:
-The session a person runs a task from, in the Rex pane that ran `keylight step open` for it; a task has one at a time, and `keylight task wait` tells it what the task needs.
+The session a person runs a task from, usually through `kl:run`, in the Rex pane that ran `keylight step open` for it; a task has one at a time, and `keylight task wait` tells it what the task needs.
 
 **Answer**:
 The person's word, given through the supervisor with `keylight step answer`, on whether a step is complete: done, done and stop, or not yet.
