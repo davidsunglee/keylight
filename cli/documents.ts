@@ -1,6 +1,6 @@
 // A task folder's documents: found on disk, and carried over from one task's folder to another's.
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BUILT_IN_KINDS, builtInKind, newestDocument } from "../core/documents";
 import { TaskError } from "./errors";
@@ -27,8 +27,8 @@ export function findDocument(folder: string, kind: string, settings: Settings): 
 
 /**
  * Where documents are carried from: a task's folder, and its steps in the
- * order they write their documents: those it did under an earlier workflow,
- * then its workflow's.
+ * order they write their documents: those it has done, in the order it did
+ * them, then the rest of its workflow's.
  */
 export interface CarrySource {
   task: string;
@@ -67,15 +67,15 @@ export function carriedDocuments(source: CarrySource, through: string, settings:
 
 /**
  * Copies `documents`, paths inside the task folder `from`, to the same paths
- * in `to`. A failed copy removes those already made, since a document in the
- * folder counts its step done.
+ * in `to`, refusing one `to` already has. A failed copy removes those already
+ * made, since a document in the folder counts its step done.
  */
 export function copyDocuments(from: string, to: string, documents: string[]) {
   const copied: string[] = [];
   for (const document of documents) {
     try {
       mkdirSync(dirname(join(to, document)), { recursive: true });
-      copyFileSync(join(from, document), join(to, document));
+      copyFileSync(join(from, document), join(to, document), constants.COPYFILE_EXCL);
       copied.push(document);
     } catch (err) {
       for (const made of copied) rmSync(join(to, made), { force: true });

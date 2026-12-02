@@ -52,11 +52,12 @@ async function carryOver(invocation: Invocation, settings: Settings, workflow: s
   const record = TaskRecord.open(folder);
   // A task with no record was never run: its documents were written for the workflow being started.
   const { steps } = resolveWorkflow(settings, record?.workflow ?? workflow, record?.profile ?? settings.profile);
-  // A task that has moved to another workflow keeps the documents its earlier one wrote.
-  const earlier = (record?.doneSteps() ?? [])
-    .filter((name) => !steps.some((resolved) => resolved.name === name) && settings.steps[name])
-    .map((name) => ({ name, step: settings.steps[name]! }));
-  const source = { task: from, folder, steps: [...earlier, ...steps] };
+  // In the order the task did them, which a move to another workflow cannot reorder, whichever workflow they belonged to.
+  const done = (record?.doneSteps() ?? []).flatMap((name) => {
+    const step = settings.steps[name];
+    return step ? [{ name, step }] : [];
+  });
+  const source = { task: from, folder, steps: [...done, ...steps.filter(({ name }) => !record?.isDone(name))] };
   return { source, documents: carriedDocuments(source, through, settings) };
 }
 
@@ -64,7 +65,7 @@ async function start(invocation: Invocation): Promise<number> {
   const [
     { checkTarget, TaskRecord },
     { seed, taskDescription },
-    { currentRepo, ensureTask, taskFolder },
+    { checkTaskName, currentRepo, ensureTask, taskFolder },
     { copyDocuments },
   ] = await Promise.all([import("../record"), import("../start"), import("../task"), import("../documents")]);
   const { config } = invocation;
@@ -77,14 +78,15 @@ async function start(invocation: Invocation): Promise<number> {
   // Checked before seeding, which may ask Linear or a model.
   checkTarget(settings, target);
   const carry = await carryOver(invocation, settings, workflow);
-  /** A carry goes only into a new task, other than its source. */
-  const refuseCarryInto = (task: string) => {
+  /** A valid name, which for a carry names a new task other than its source. */
+  const checkDestination = (task: string) => {
+    checkTaskName(task);
     if (carry && (task === carry.source.task || TaskRecord.open(taskFolder(repo, config, task)))) throw exists(task);
   };
   const named = invocation.value("name");
-  if (named) refuseCarryInto(named);
+  if (named) checkDestination(named);
   const seeded = await seed(invocation.positionals.join(" "), named);
-  refuseCarryInto(seeded.task);
+  checkDestination(seeded.task);
   const { folder } = ensureTask(repo, config, seeded.task, taskDescription(seeded, repo.name));
   // Copied before the record is created, which counts the leading steps they are evidence for as done.
   if (carry) copyDocuments(carry.source.folder, folder, carry.documents);
