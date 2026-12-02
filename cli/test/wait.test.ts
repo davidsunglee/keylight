@@ -102,13 +102,13 @@ describe("what a task needs", () => {
     const held = key({ is: "held", delivered: false });
     key({ is: "permission", request: "Bash·1" });
     expect(key({ is: "held", delivered: false })).toBe(held);
-    record.recordRelease("research");
+    record.recordRelease("research", () => ({ is: "working" }));
     expect(key({ is: "held", delivered: false })).not.toBe(held);
 
     const stalled = key({ is: "stalled" });
     expect(key({ is: "stalled" })).toBe(stalled);
     await Bun.sleep(2);
-    record.recordRelease("research");
+    record.recordRelease("research", () => ({ is: "working" }));
     expect(key({ is: "stalled" })).not.toBe(stalled);
 
     const asking = key({ is: "permission", request: "Bash·1" });
@@ -237,7 +237,7 @@ describe.serial("keylight task wait", () => {
     expect((await idle).stdout).toBe(`tdd waits at a permission prompt in pane ${runner}.\n`);
   });
 
-  test("passes over a hold its runner has yet to lift after a release, and reports a later one", async () => {
+  test("hears nothing of a hold the person has released, and reports a later one", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using rex = fakeRex(repo.home);
     using _pane = inSupervisor();
@@ -247,9 +247,7 @@ describe.serial("keylight task wait", () => {
     expect((await keylight("task", "wait")).stdout).toBe(held);
 
     const waiting = keylight("task", "wait");
-    record.recordRelease("research");
-    expect(await stillPending(waiting, 100)).toBe(true);
-    record.recordState("research", { is: "working" });
+    expect((await keylight("step", "release")).code).toBe(0);
     expect(await stillPending(waiting)).toBe(true);
     expect(readRecord(repo).supervisor?.told).toBe("research:working");
     record.recordState("research", { is: "held", delivered: false });

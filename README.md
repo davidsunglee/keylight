@@ -70,10 +70,10 @@ or `KEYLIGHT_TASK`. Every command names what it acts on, `keylight <entity>
 from a session in a Rex pane. Say what to work on after it, a ticket, a task's
 name or a description, or nothing to resume the task linked to the checkout.
 That session becomes the task's supervisor: it proposes a name and workflow
-for new work, opens each step in a pane beside it, asks you to confirm
-interactive steps, and passes on what you say for later steps, while staying
-free for side work. It does all of this with the commands in
-[A supervised run in Rex panes](#a-supervised-run-in-rex-panes).
+for new work, starts the run, whose runner opens each step in a pane beside
+it, asks you to confirm interactive steps, and passes on what you say for
+later steps, while staying free for side work. It does all of this with the
+commands in [A supervised run in Rex panes](#a-supervised-run-in-rex-panes).
 
 `keylight task run` takes a task through a workflow, a new session for each
 session step. It is a plain loop: start the step's session, wait for it to end, check
@@ -194,7 +194,8 @@ which you can watch and type into.
   supervisor when no step runs, with `--note "…"` as its first message. It is
   outside the run: the task's progress does not change, nothing is delivered,
   and the pane closes when you quit the session. When that session is already
-  open, the command names its pane instead.
+  open, the command names its pane instead, and refuses a `--note`, which is
+  said in that pane.
 - **A finished task continues on another workflow** with
   `keylight step open --workflow NAME`, its done steps kept: a `research`
   task goes on to `design`, say, at `tdd`. The first step left opens below the
