@@ -2,7 +2,17 @@
 // directory, environment, terminal, output) and undoes it when disposed, so a
 // test holds one with `using` and the next test starts clean.
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { format } from "node:util";
@@ -254,6 +264,8 @@ export interface FakeRex extends Disposable {
   screen(pane: string): string;
   /** Ends the pane and everything running in it, as closing it in Rex would. */
   close(pane: string): void;
+  /** A live pane running nothing keylight started, such as a supervisor's; `close` ends it. */
+  standIn(): string;
   /** Makes every rex command fail as with the server unreachable, or reachable again. */
   down(unreachable: boolean): void;
 }
@@ -272,6 +284,7 @@ export function fakeRex(home: string): FakeRex {
     HOME: home,
   });
   const paneFile = (pane: string, ext: string) => join(dir, "panes", `${pane.replace("block:fake-", "")}.${ext}`);
+  let standIns = 0;
   const isRunning = (pid: number) => {
     try {
       process.kill(pid, 0);
@@ -290,6 +303,14 @@ export function fakeRex(home: string): FakeRex {
         ? Bun.stripANSI(readFileSync(paneFile(pane, "log"), "utf8")).replaceAll("\r\n", "\n")
         : "",
     close: (pane) => process.kill(Number(readFileSync(paneFile(pane, "pid"), "utf8")), "SIGTERM"),
+    standIn: () => {
+      const pane = `block:fake-standin-${++standIns}`;
+      const sleeper = Bun.spawn(["sleep", "600"], { stdio: ["ignore", "ignore", "ignore"] });
+      mkdirSync(join(dir, "panes"), { recursive: true });
+      writeFileSync(paneFile(pane, "pid"), String(sleeper.pid));
+      appendFileSync(join(dir, "hosts"), `${sleeper.pid}\n`);
+      return pane;
+    },
     down: (unreachable) =>
       unreachable ? writeFileSync(join(dir, "down"), "") : rmSync(join(dir, "down"), { force: true }),
     [Symbol.dispose]: () => {

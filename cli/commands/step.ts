@@ -7,15 +7,22 @@ const TASK = { task: { value: "TASK", about: "the task, when several are linked 
 export const step: Entity = {
   commands: {
     open: {
-      summary: "open a pane for the first step not done, to the right of this one",
-      options: TASK,
-      details: ["Each step's runner opens the next step's pane below its own, and the last step's session stays open."],
-      run: async ({ config, task }) => {
+      summary: "open a pane for the first step not done, and supervise the task from this one",
+      options: {
+        ...TASK,
+        "take-over": { about: "supervise the task even while another live pane supervises it" },
+      },
+      details: [
+        "Each step's runner opens the next step's pane below its own, and the last step's session stays open.",
+        "While a runner is already driving the task, this pane supervises it and nothing else opens.",
+      ],
+      run: async (invocation) => {
         const [{ loadSettings }, { openFirstStep }] = await Promise.all([
           import("../settings"),
           import("../supervised"),
         ]);
-        return openFirstStep(config, loadSettings(config.configDir), task);
+        const { config, task } = invocation;
+        return openFirstStep(config, loadSettings(config.configDir), task, invocation.has("take-over"));
       },
     },
     deliver: {
@@ -24,6 +31,19 @@ export const step: Entity = {
       run: async ({ config }) => {
         const [{ loadSettings }, { deliverStep }] = await Promise.all([import("../settings"), import("../supervised")]);
         return deliverStep(loadSettings(config.configDir), process.env);
+      },
+    },
+    answer: {
+      summary: "give the person's answer to whether the open step is complete",
+      args: "<done | done-stop | open>",
+      options: TASK,
+      details: [
+        "done concludes the step and goes on, done-stop concludes it and stops, open sends its delivery back.",
+        "done is refused while the step's evidence is missing, and concludes even a step that never delivered.",
+      ],
+      run: async ({ config, task, positionals }) => {
+        const [{ loadSettings }, { answerStep }] = await Promise.all([import("../settings"), import("../supervised")]);
+        return answerStep(config, loadSettings(config.configDir), task, positionals[0] ?? "");
       },
     },
     event: {

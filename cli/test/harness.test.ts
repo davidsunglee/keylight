@@ -292,6 +292,7 @@ describe.serial("check:harness", () => {
     for (const command of ["codex", "codex exec", "codex resume"]) {
       harness.help(command, helpListing(command, CODEX_OPTIONS));
     }
+    harness.help("codex queue", helpListing("codex queue", ["    --thread <THREAD>", "    --message <TEXT>"]));
 
     const result = await checkHarness();
     expect(result.stderr).toBe("");
@@ -300,7 +301,8 @@ describe.serial("check:harness", () => {
       "ok    claude headless: -p --session-id --output-format --verbose --permission-mode",
     );
     expect(result.stdout).toContain("ok    codex headless: -m -c -s --add-dir  (`codex exec --help`)");
-    expect(result.stdout.trim().split("\n")).toHaveLength(17);
+    expect(result.stdout).toContain("ok    codex waking a supervisor: --thread --message  (`codex queue --help`)");
+    expect(result.stdout.trim().split("\n")).toHaveLength(18);
     expect(harness.launches()).toEqual([]);
   });
 

@@ -73,3 +73,15 @@ export function isPaneAlive(pane: string): boolean {
   if (exit === undefined) throw new TaskError(`rex could not say whether pane ${pane} is running: ${lastLine(result)}`);
   return exit === null;
 }
+
+/** `isPaneAlive`, asking Rex once per pane: for reading a task's facts at one moment. */
+export function paneLivenessOnce(): (pane: string) => boolean {
+  const seen = new Map<string, boolean>();
+  return (pane) => {
+    const known = seen.get(pane);
+    if (known !== undefined) return known;
+    const alive = isPaneAlive(pane);
+    seen.set(pane, alive);
+    return alive;
+  };
+}

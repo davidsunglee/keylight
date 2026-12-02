@@ -9,6 +9,7 @@ import {
   notesOf,
   plain,
   readRecord,
+  statusFacts,
   stepOf,
   valueAfter,
   writeRecord,
@@ -204,13 +205,16 @@ describe.serial("a note for the next step", () => {
     expect(terminal.menus[0]?.[0]).toBe("Yes, proceed to the worktree");
     expect(terminal.questions[1]).toBe("Note for the implementation");
     expect(notesOf(repo)).toEqual({ "implement-outline": "Run the review on every phase" });
-    const pending = plain((await keylight("task", "status")).stdout);
-    expect(pending).toContain(
-      "\n  ▸ implement-outline   claude · interactive\n    note: Run the review on every phase\n",
-    );
+    const stepFacts = async () => (await statusFacts()).steps.at(-2);
+    expect(await stepFacts()).toEqual({
+      step: "implement-outline",
+      status: "not started",
+      launch: "claude · interactive",
+      note: "Run the review on every phase",
+    });
 
     readRecord(repo).openStep("implement-outline", { harness: "claude" });
-    expect(plain((await keylight("task", "status")).stdout)).not.toContain("note:");
+    expect(await stepFacts()).toEqual({ step: "implement-outline", status: "open" });
   });
 
   test("an empty note returns to the question, and input that ends there leaves the step open", async () => {

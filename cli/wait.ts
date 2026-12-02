@@ -1,0 +1,138 @@
+// What a task needs from its supervisor, and `keylight task wait`, which the
+// supervisor keeps running in the background. The wait reports a condition
+// once: the task record keeps the last one reported, so a wait that returns
+// and is started again reports only what is new, and a new supervisor hears
+// where the task stands.
+
+import type { Config } from "./config";
+import { findDocument } from "./documents";
+import { TaskError } from "./errors";
+import { currentSession } from "./harness";
+import { TaskRecord } from "./record";
+import { currentPane, paneLivenessOnce } from "./rex";
+import { nextLine } from "./say";
+import type { ResolvedStep, Settings } from "./settings";
+import { runnerTaken } from "./supervised";
+import { currentRepo, currentTask, taskFolder } from "./task";
+import { PASS_INTERVAL_MS, scaled } from "./track";
+
+export interface Condition {
+  /** Names the condition: what the record keeps once it is reported. */
+  key: string;
+  line: string;
+  /** The command that carries the task on, when it waits on the person. */
+  next?: string;
+}
+
+function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, settings: Settings, pane: string) {
+  const state = record.step(name)?.state ?? { is: "working" };
+  const key = `${name}:${state.is}`;
+  if (state.is === "problem")
+    return { key, line: `${name} stopped at a problem: ${state.problem}.`, next: "keylight step open" };
+  if (state.is === "delivered") {
+    const kind = step.produces ?? step.phases;
+    const document = kind ? findDocument(record.folder, kind, settings) : null;
+    return {
+      key,
+      line: `${name} is delivered and awaits the person's confirmation${document ? `: ${document}` : ""}.`,
+      next: "keylight step answer done | done-stop | open",
+    };
+  }
+  const line =
+    step.mode === "interactive"
+      ? `${name} is open in pane ${pane} for the person to work in.`
+      : `${name} is working in pane ${pane}.`;
+  return { key, line };
+}
+
+/**
+ * What the task needs now, worked out from its record and whether its
+ * runner's pane is alive. Null while a runner is opening the next step, so a
+ * hand-off is never reported as a stop.
+ */
+export function taskCondition(
+  task: string,
+  record: TaskRecord,
+  settings: Settings,
+  alive: (pane: string) => boolean,
+): Condition | null {
+  const current = record.resolved(settings).steps.find(({ name }) => !record.isDone(name));
+  if (!current) return { key: "finished", line: `${task}: the ${record.workflow} workflow is finished.` };
+  const { name } = current;
+  const open = record.step(name)?.status === "open" ? record.step(name) : undefined;
+  const pane = record.runner?.pane;
+  if (open && pane && alive(pane)) return openStepCondition(current, record, settings, pane);
+  if (open?.state?.is === "problem") return openStepCondition(current, record, settings, "");
+  if (open)
+    return {
+      key: `${name}:no-pane`,
+      line: `${name} is open, and no runner is running it.`,
+      next: "keylight step open",
+    };
+  if (runnerTaken(undefined, alive)(record.runner)) return null;
+  const why = record.stopped;
+  return {
+    key: `stopped-before:${name}`,
+    line: `Stopped before ${name}${why ? `: ${why}` : ""}.`,
+    next: "keylight step open",
+  };
+}
+
+/** A step that picks up again after a condition the supervisor heard about: no news for the supervisor. */
+function resumesTold(key: string, told: string | undefined): boolean {
+  const [step, state] = key.split(":");
+  return state === "working" && told?.split(":")[0] === step;
+}
+
+function notSupervising(task: string, supervisor: string | undefined): TaskError {
+  return supervisor
+    ? new TaskError(`${task} is supervised from pane ${supervisor}.`)
+    : new TaskError(`this pane does not supervise ${task}.\n${nextLine("keylight step open")}`);
+}
+
+/** Prints the condition and wakes the supervisor's session; it counts as reported once that worked. */
+function report(record: TaskRecord, task: string, pane: string, condition: Condition): number {
+  const text = [condition.line, ...(condition.next ? [nextLine(condition.next)] : [])].join("\n");
+  console.log(text);
+  const session = currentSession(process.env);
+  const failed = session?.harness.wake(session.id, `keylight task wait: ${text}`);
+  if (failed) {
+    console.error(`keylight: could not wake this session: ${failed}. The next keylight task wait reports it again.`);
+    return 1;
+  }
+  if (!record.recordTold(pane, condition.key))
+    throw notSupervising(task, TaskRecord.open(record.folder)?.supervisor?.pane);
+  return 0;
+}
+
+/** One look at the task: the exit status once something new was reported, or null to look again. */
+function lookOnce(folder: string, task: string, pane: string, settings: Settings): number | null {
+  const record = TaskRecord.open(folder);
+  const supervisor = record?.supervisor;
+  if (!record || supervisor?.pane !== pane) throw notSupervising(task, supervisor?.pane);
+  const condition = taskCondition(task, record, settings, paneLivenessOnce());
+  // A runner that concludes its step and exits while Rex is asked would otherwise look like one that died.
+  if (!condition || condition.key === supervisor.told || record.changedSince()) return null;
+  if (!resumesTold(condition.key, supervisor.told)) return report(record, task, pane, condition);
+  record.recordTold(pane, condition.key);
+  return null;
+}
+
+/**
+ * `keylight task wait`: blocks until the task needs something its supervisor
+ * has not been told, prints it and wakes the supervisor's session. Exits when
+ * this pane stops supervising the task.
+ */
+export async function waitForTask(config: Config, settings: Settings, named: string | undefined): Promise<number> {
+  const pane = currentPane();
+  if (!pane)
+    throw new TaskError(`keylight task wait reports to the supervisor's Rex pane, and this is not a Rex pane.`);
+  const repo = currentRepo();
+  const task = currentTask(repo, named);
+  const folder = taskFolder(repo, config, task);
+  for (;;) {
+    const reported = lookOnce(folder, task, pane, settings);
+    if (reported !== null) return reported;
+    await Bun.sleep(scaled(PASS_INTERVAL_MS));
+  }
+}

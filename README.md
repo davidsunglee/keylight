@@ -83,7 +83,7 @@ keylight task run                               # go on from the first open step
 keylight task run --from tdd                    # go back to a step: resumes its session (--fresh starts it over)
 keylight task run --from tdd --until tdd        # one step; --dry-run prints the commands instead
 keylight task run --note "start with the CLI"   # a note for the first session the run starts
-keylight task status                            # the steps and how far they are
+keylight task status                            # the steps, how far they are and what the task needs, as YAML
 ```
 
 - **Headless steps** run unattended and the next step starts when they end:
@@ -122,10 +122,11 @@ Run it in a Rex tab per task: `rex run -- keylight task run`.
 
 ### A supervised run in Rex panes
 
-`keylight step open`, from a Rex pane, opens the first unfinished step in a
-pane to its right and runs the workflow from there with
-`keylight task run --supervised`. Every session step, headless ones included,
-is an ordinary session in its pane, which you can watch and type into.
+`keylight step open`, from a Rex pane, makes that pane the task's
+**supervisor** and opens the first unfinished step in a pane to its right,
+running the workflow from there with `keylight task run --supervised`. Every
+session step, headless ones included, is an ordinary session in its pane,
+which you can watch and type into.
 
 - **A session delivers its step** by running `keylight step deliver` as its
   last act; the runner asks for that in the opening message. The command is
@@ -133,14 +134,37 @@ is an ordinary session in its pane, which you can watch and type into.
   session can put it right.
 - **An autonomous step** (`mode: headless`) is done once the turn that
   delivered it ends. Its runner opens the next step's pane below its own and
-  exits, and its pane closes. **An interactive step**'s delivery waits for the
-  person's answer. Quitting a session counts as delivering it.
+  exits, and its pane closes.
+- **An interactive step is confirmed from the supervisor.** Once its session
+  delivers it, or you quit the session, it waits for your answer, given with
+  `keylight step answer`: `done` concludes it and opens the next step,
+  `done-stop` concludes it and stops, and `open` sends it back to its session,
+  resuming the session if you had quit it. `done` is refused while the step's
+  evidence is missing, and concludes a step that never delivered. A step with
+  `confirm: false` concludes on its delivery.
+- **Focus moves only when you opened the step**: an interactive step's pane
+  takes it when `keylight step open` or your answer opened it, never after an
+  autonomous step.
+- **`keylight task wait`** is the supervisor's background command. It waits
+  until the task needs something the supervisor has not been told (a step
+  began, a delivery awaits an answer, the run stopped, the workflow finished),
+  prints it and wakes the supervisor's session: Claude Code by exiting, Codex
+  by queueing the line to its own session with `codex queue`. The task record
+  keeps what was last reported, so each condition is reported once and a new
+  supervisor hears where the task stands. `keylight task status` prints the
+  same line as `needs`.
+- **A task has one supervisor.** `keylight step open` from another pane is
+  refused while the supervisor's pane is alive, unless given `--take-over`,
+  and the old supervisor's wait then exits. While a runner is already driving
+  the task, `keylight step open` only makes its pane the supervisor. Autonomous
+  steps go on whether or not a supervisor is there.
 - **The last step's session stays open** for follow-up work until you quit it.
 - **The runner records each step's pane and progress in the task record**, and
   each session's hooks report to an event log in the task folder, so a runner
   that dies is replaced by running `keylight step open` again: it resumes the
-  step's session, or concludes the step if its session had finished. A split
-  or startup failure is kept for `keylight task status` to show.
+  step's session, concludes the step if its session had finished or you
+  answered `done`, or keeps a delivery waiting for your answer. A split or
+  startup failure is kept for `keylight task status` to show.
 - **Codex asks once to trust keylight's hooks** ("Hooks need review"), in the
   first supervised step's pane; Claude Code needs nothing.
 

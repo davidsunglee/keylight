@@ -17,8 +17,8 @@ describe.serial("help", () => {
     expect(help.code).toBe(0);
     expect(help.stderr).toBe("");
     expect(help.stdout.split("\n").slice(0, 3)).toEqual([
-      "keylight task     show · list · link · next · start · run · status · worktree · scratch",
-      "keylight step     open · deliver · event · gate",
+      "keylight task     show · list · link · next · start · run · status · wait · worktree · scratch",
+      "keylight step     open · deliver · answer · event · gate",
       "keylight viewer   serve · stop · open · url",
     ]);
     expect(help.stdout).toContain("\nkeylight <entity> --help   that entity's commands and their options\n");
@@ -55,7 +55,8 @@ describe.serial("help", () => {
 
     const step = (await keylight("step")).stdout;
     expect(step).toStartWith("keylight step open    ");
-    expect(step).toContain("\n       [--task TASK]\nkeylight step deliver ");
+    expect(step).toContain("\n       [--task TASK] [--take-over]\nkeylight step deliver ");
+    expect(step).toContain("\nkeylight step answer <done | done-stop | open>   ");
     expect(step).toContain("\nkeylight step event <prompt | turn-end>   ");
     expect(step).toContain("\nkeylight step gate [step] <gate>   ");
     const viewer = (await keylight("viewer", "--help")).stdout;

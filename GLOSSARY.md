@@ -55,7 +55,7 @@ A session step with `mode: headless`, which a manual run runs unattended to the 
 A headless step as a supervised run runs it: an ordinary session that advances without the person's confirmation once it delivers.
 
 **Interactive step**:
-A session step a person works in; it ends when they quit the session, or in a supervised run when its session delivers it and the person confirms.
+A session step a person works in, which ends on their answer: a manual run asks for it when they quit the session, and a supervised run once its session delivers the step or they quit it.
 
 **Evidence**:
 What a step must leave behind to count as finished: its document, all its phases marked done, or its check passing.
@@ -83,7 +83,7 @@ _Avoid_: summary, the ask, seed text
 To create a task's description from a ticket or from a person's words.
 
 **Task record**:
-What keylight keeps about a task's progress that its documents cannot show: its workflow, profile, checkouts, base commit, step progress, notes and the pane whose runner drives it.
+What keylight keeps about a task's progress that its documents cannot show: its workflow, profile, checkouts, base commit, step progress, the person's answers, notes, the pane whose runner drives it, and its supervisor's pane with what that supervisor was last told.
 _Avoid_: state
 
 **Run**:
@@ -94,6 +94,12 @@ A run a person starts by typing `keylight task run` at a terminal, which starts 
 
 **Supervised run**:
 A run started by `keylight step open` in a Rex pane, in which every session step is an ordinary session in its own pane and each step's runner opens the next step's pane.
+
+**Supervisor**:
+The session a person runs a task from, in the Rex pane that ran `keylight step open` for it; a task has one at a time, and `keylight task wait` tells it what the task needs.
+
+**Answer**:
+The person's word, given through the supervisor with `keylight step answer`, on whether a step is complete: done, done and stop, or not yet.
 
 **Hand-off**:
 A supervised run's runner opening the next step's pane as it exits.
