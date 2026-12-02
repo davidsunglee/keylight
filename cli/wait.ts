@@ -137,12 +137,17 @@ function notSupervising(task: string, supervisor: string | undefined): TaskError
     : new TaskError(`this pane does not supervise ${task}.\n${nextLine("keylight step open")}`);
 }
 
+/** Wakes the supervisor's session with the text, for a harness that a finished background command does not wake. */
+function wake(text: string): string | null | undefined {
+  const session = currentSession(process.env);
+  return session?.harness.wake(session.id, `keylight task wait: ${text}`);
+}
+
 /** Prints the condition and wakes the supervisor's session; it counts as reported once that worked. */
 function report(record: TaskRecord, task: string, pane: string, condition: Condition): number {
   const text = [condition.line, ...(condition.next ? [nextLine(condition.next)] : [])].join("\n");
   console.log(text);
-  const session = currentSession(process.env);
-  const failed = session?.harness.wake(session.id, `keylight task wait: ${text}`);
+  const failed = wake(text);
   if (failed) {
     console.error(`keylight: could not wake this session: ${failed}. The next keylight task wait reports it again.`);
     return 1;
@@ -168,7 +173,8 @@ function lookOnce(folder: string, task: string, pane: string, settings: Settings
 /**
  * `keylight task wait`: blocks until the task needs something its supervisor
  * has not been told, prints it and wakes the supervisor's session. Exits when
- * this pane stops supervising the task.
+ * this pane stops supervising the task. An error that ends the wait wakes the
+ * session too, so a supervisor that only hears through the wake learns its wait is gone.
  */
 export async function waitForTask(config: Config, settings: Settings, named: string | undefined): Promise<number> {
   const pane = currentPane();
@@ -177,9 +183,14 @@ export async function waitForTask(config: Config, settings: Settings, named: str
   const repo = currentRepo();
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
-  for (;;) {
-    const reported = lookOnce(folder, task, pane, settings);
-    if (reported !== null) return reported;
-    await Bun.sleep(scaled(PASS_INTERVAL_MS));
+  try {
+    for (;;) {
+      const reported = lookOnce(folder, task, pane, settings);
+      if (reported !== null) return reported;
+      await Bun.sleep(scaled(PASS_INTERVAL_MS));
+    }
+  } catch (error) {
+    wake((error as Error).message);
+    throw error;
   }
 }
