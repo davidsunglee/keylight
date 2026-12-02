@@ -313,21 +313,15 @@ export class TaskRecord {
   /**
    * The task's current step, the first of `workflow` not done, with its
    * runner's pane while the runner drives it: a code step runs without a
-   * session in the pane opened for it once the step before finished, a
-   * session step while it is open. A later step may be open from a run the
-   * person started, and a runner that keeps a done step's session drives no
-   * step. The runner that stopped before a code step stays recorded with
-   * its pane, and drives nothing.
+   * session, a session step while it is open. A later step may be open from
+   * a run the person started, and a runner that keeps a done step's session
+   * drives no step.
    */
   runningStep(workflow: ResolvedWorkflow): { name: string; pane: string; since: string } | undefined {
     const next = this.nextStep(workflow);
     const runner = this.stored.runner;
     if (!next || !runner?.pane || runner.pane === this.stored.retained?.pane) return undefined;
-    const before = workflow.steps[workflow.steps.indexOf(next) - 1];
-    const driven =
-      next.step.code !== undefined
-        ? !before || runner.since >= (this.step(before.name)?.changedAt ?? "")
-        : this.step(next.name)?.status === "open";
+    const driven = next.step.code !== undefined || this.step(next.name)?.status === "open";
     return driven ? { name: next.name, pane: runner.pane, since: runner.since } : undefined;
   }
 
@@ -486,6 +480,13 @@ export class TaskRecord {
       told = true;
     });
     return told;
+  }
+
+  /** Gives up the runner's place as the runner in `pane` exits, unless another runner has taken it since. */
+  releaseRunner(pane: string) {
+    this.change((stored) => {
+      if (stored.runner?.pane === pane) stored.runner = undefined;
+    });
   }
 
   /** Gives `claim` the pane opened for it, unless a runner has taken the place since. */
