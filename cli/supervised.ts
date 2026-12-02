@@ -184,9 +184,12 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
   const problem = missingEvidence(name, step, { task, folder, settings, record }, stepCwd(step, record));
   if (problem) throw new TaskError(`${name} is not finished: ${problem}. Put that right, then deliver it again.`);
   appendEvent(folder, name, { event: "delivery", session: harness.sessionId(env) });
+  const { state } = deriveStepState(readEvents(folder, name), step, record.step(name));
   const then = asksPerson(step)
     ? "Once this turn ends, it waits for the person to confirm it in the supervisor."
-    : "keylight concludes it once this turn ends, or, if the person typed into this session, once they hand it back.";
+    : state.is === "held"
+      ? "The person typed into this session, so keylight concludes it once they hand it back and this turn has ended."
+      : "keylight concludes it once this turn ends.";
   console.log(`${name} is delivered. ${then}`);
   return 0;
 }

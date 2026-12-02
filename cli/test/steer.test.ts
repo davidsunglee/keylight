@@ -251,6 +251,7 @@ describe.serial("interruptions", () => {
 
     harness.cue("approve");
     await eventually(() => requested(repo) && requested(repo) !== approved, "only the denied request to stand");
+    expect(await wait()).toBe(asking);
     harness.cue("ends");
     await eventually(() => state(repo, "tdd")?.is === "waiting", "the denied request to clear");
     expect(await shows(rex, "tdd waits for you in its pane")).toMatchObject({ kind: "question" });

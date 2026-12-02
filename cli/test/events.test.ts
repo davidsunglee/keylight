@@ -6,7 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendEvent, eventReader, readEvents, resetEvents, type StepEvent } from "../events";
 import { HARNESSES, type HookKind } from "../harness";
-import { writeRecord, writeWorkflows } from "./run-support";
+import { readRecord, writeRecord, writeWorkflows } from "./run-support";
 import { FIXTURES, keylight, pipedStdin, scopedEnv, tempDir, tempRepo } from "./support";
 
 const kinds = (events: StepEvent[]) => events.map(({ event }) => event);
@@ -172,13 +172,38 @@ describe("keylight step deliver", () => {
     appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
     expect(await keylight("step", "deliver")).toEqual({
       code: 0,
-      stdout:
-        "research-questions is delivered. keylight concludes it once this turn ends, or, if the person typed into this session, once they hand it back.\n",
+      stdout: "research-questions is delivered. keylight concludes it once this turn ends.\n",
       stderr: "",
     });
     expect(readEvents(folder, "research-questions")).toEqual([
       { at: expect.any(String), event: "delivery", session: "s1" },
     ]);
+  });
+
+  test("tells a held step's session it waits to be handed back, and a released or interactive one it does not", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    writeWorkflows(repo, "steps:\n  tdd: { confirm: false }\n");
+    writeRecord(repo, {});
+    const folder = repo.folder("demo");
+    appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
+    appendFileSync(join(folder, "03-tdd-demo.md"), "# TDD\n");
+    const deliver = async (step: string) => {
+      using _session = inSession(folder, step, { KEYLIGHT_HARNESS: "claude", CLAUDE_CODE_SESSION_ID: "s1" });
+      return (await keylight("step", "deliver")).stdout;
+    };
+
+    appendEvent(folder, "research-questions", { event: "prompt", session: "s1", by: "person" });
+    expect(await deliver("research-questions")).toBe(
+      "research-questions is delivered. The person typed into this session, so keylight concludes it once they hand it back and this turn has ended.\n",
+    );
+    await Bun.sleep(2);
+    readRecord(repo).recordRelease("research-questions");
+    expect(await deliver("research-questions")).toBe(
+      "research-questions is delivered. keylight concludes it once this turn ends.\n",
+    );
+
+    appendEvent(folder, "tdd", { event: "prompt", session: "s1", by: "person" });
+    expect(await deliver("tdd")).toBe("tdd is delivered. keylight concludes it once this turn ends.\n");
   });
 
   test("tells an interactive step's session it waits for the person, and takes a Codex session from its thread", async () => {

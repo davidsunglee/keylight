@@ -52,8 +52,6 @@ export interface StepRecord {
   changedAt: string;
   session?: StepSession;
   state?: StepState;
-  /** When the step's state last became the kind it is, which tells a state that came back from one that stood. */
-  stateSince?: string;
   /** Kept once the step is done, to say whether the person's answer ended it. */
   answer?: StepAnswer;
   /** When the person last handed a held step back, through `keylight step release`. */
@@ -321,10 +319,7 @@ export class TaskRecord {
   }
 
   recordState(name: string, state: StepState) {
-    this.changeStep(name, (step) => {
-      const since = step?.state?.is === state.is ? step.stateSince : undefined;
-      return { status: "open", changedAt: now(), ...step, state, stateSince: since ?? now() };
-    });
+    this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, state }));
   }
 
   recordAnswer(name: string, outcome: AnswerOutcome) {
