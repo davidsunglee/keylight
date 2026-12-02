@@ -46,9 +46,21 @@ export const step: Entity = {
         return answerStep(config, loadSettings(config.configDir), task, positionals[0] ?? "");
       },
     },
+    release: {
+      summary: "hand a held autonomous step back, so it concludes once it delivers",
+      options: TASK,
+      details: [
+        "Typing in an autonomous step's pane holds it: it is not concluded until the person hands it back.",
+        "A step that has already delivered and ended its turn concludes at once; typing again holds it again.",
+      ],
+      run: async ({ config, task }) => {
+        const [{ loadSettings }, { releaseStep }] = await Promise.all([import("../settings"), import("../supervised")]);
+        return releaseStep(config, loadSettings(config.configDir), task);
+      },
+    },
     event: {
       summary: "append to the step's event log (run by its session's hooks)",
-      args: "<prompt | turn-end>",
+      args: "<prompt | turn-end | permission | tool-end>",
       details: ["Reads the harness's hook payload on standard input."],
       run: async ({ positionals }) => {
         const { recordHook } = await import("../events");

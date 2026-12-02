@@ -8,10 +8,10 @@ import type { Config } from "./config";
 import { findDocument } from "./documents";
 import { TaskError } from "./errors";
 import { currentSession } from "./harness";
-import { TaskRecord } from "./record";
+import { type StepState, TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
 import { nextLine } from "./say";
-import type { ResolvedStep, ResolvedWorkflow, Settings } from "./settings";
+import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "./settings";
 import { runnerTaken } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { PASS_INTERVAL_MS, scaled } from "./track";
@@ -39,11 +39,36 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
       next: "keylight step answer <done | done-stop | open>",
     };
   }
+  // A held step that delivers is news: it is ready for the person to hand back.
+  const delivered = state.is === "held" && state.delivered ? ":delivered" : "";
+  return { key: key + delivered, ...sessionCondition(name, step, state, pane) };
+}
+
+/** What an open step's live session needs from the person, if anything, while it is neither delivered nor stopped. */
+function sessionCondition(name: string, step: Step, state: StepState, pane: string): Omit<Condition, "key"> {
+  switch (state.is) {
+    case "held":
+      return {
+        line: `${name} is held in pane ${pane}: the person typed into it, so it waits for them to hand it back${state.delivered ? ", and it has delivered" : ""}.`,
+        next: "keylight step release",
+      };
+    case "stalled":
+      return {
+        line: `${name} stalled in pane ${pane}: its session stopped without delivering. The person can carry it on there, or say it is done.`,
+        next: "keylight step answer done",
+      };
+    case "not-started":
+      return {
+        line: `${name} has not started in pane ${pane}: no hook has reported from its session. Its harness may be asking there to trust keylight's hooks.`,
+      };
+    case "permission":
+      return { line: `${name} waits at a permission prompt in pane ${pane}.` };
+  }
   const line =
     step.mode === "interactive"
       ? `${name} is open in pane ${pane} for the person to work in.`
       : `${name} is working in pane ${pane}.`;
-  return { key, line };
+  return { line };
 }
 
 /**
@@ -84,10 +109,14 @@ export function taskCondition(
   };
 }
 
-/** A step that picks up again after a condition the supervisor heard about: no news for the supervisor. */
+/**
+ * A step that picks up again after a condition the supervisor heard about, or
+ * an interactive session idle in its pane as it ordinarily is: no news for the
+ * supervisor.
+ */
 function resumesTold(key: string, told: string | undefined): boolean {
   const [step, state] = key.split(":");
-  return state === "working" && told?.split(":")[0] === step;
+  return (state === "working" || state === "waiting") && told?.split(":")[0] === step;
 }
 
 function notSupervising(task: string, supervisor: string | undefined): TaskError {

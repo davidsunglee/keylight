@@ -1,0 +1,10 @@
+{
+  "session_id": "066fec9c-0804-46e3-9cec-cac8396afcad",
+  "transcript_path": "/home/me/.claude/projects/-work-demo/066fec9c-0804-46e3-9cec-cac8396afcad.jsonl",
+  "cwd": "/work/demo",
+  "scratchpad_dir": "/tmp/claude/scratchpad",
+  "prompt_id": "b129c333-a9f2-47fd-9225-51df03e5b37b",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Use the Bash tool to run exactly: curl -sI https://example.com | head -1"
+}

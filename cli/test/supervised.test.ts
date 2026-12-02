@@ -185,7 +185,7 @@ describe.serial("a supervised run", () => {
             { run: "keylight step deliver" },
             { hook: "turn-end" },
             { awaitCue: "fixed" },
-            { hook: "prompt" },
+            { hook: "prompt", payload: "prompt-task-notification" },
             ...delivers("01-research-questions-demo.md").slice(1),
           ],
         },
@@ -204,6 +204,7 @@ describe.serial("a supervised run", () => {
     const events = () => readEvents(repo.folder("demo"), "research-questions").map(({ event }) => event);
     await eventually(() => events().includes("turn-end"), "the turn to end");
     expect(events()).toEqual(["launch", "prompt", "turn-end"]);
+    await eventually(() => stepRecords(repo)["research-questions"]?.state?.is === "stalled", "the step to stall");
     expect(stepRecords(repo)["research-questions"]?.status).toBe("open");
 
     harness.cue("fixed");
@@ -471,8 +472,8 @@ describe.serial("keylight task run --supervised", () => {
     writeRecord(repo, { "research-questions": { status: "open", session: "s1" } }, { workflow: "pair" });
     const folder = repo.folder("demo");
     appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
-    for (const event of ["delivery", "turn-end"] as const)
-      appendEvent(folder, "research-questions", { event, session: "s1" });
+    appendEvent(folder, "research-questions", { event: "delivery", session: "s1" });
+    appendEvent(folder, "research-questions", { event: "turn-end", session: "s1", background: 0 });
 
     expect((await keylight("task", "run", "--supervised")).code).toBe(0);
     expect(fixture.harness.launches()).toEqual([]);
@@ -486,8 +487,8 @@ describe.serial("keylight task run --supervised", () => {
     writeRecord(repo, { "research-questions": { harness: "claude", session: "s1" } }, { workflow: "pair" });
     const folder = repo.folder("demo");
     appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
-    for (const event of ["delivery", "turn-end"] as const)
-      appendEvent(folder, "research-questions", { event, session: "s1" });
+    appendEvent(folder, "research-questions", { event: "delivery", session: "s1" });
+    appendEvent(folder, "research-questions", { event: "turn-end", session: "s1", background: 0 });
     fixture.harness.plan({ "research-questions": [{ session: delivers("01-research-questions-demo.md") }] });
 
     expect((await keylight("task", "run", "--supervised", "--from", "research-questions")).code).toBe(0);

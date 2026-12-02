@@ -138,6 +138,8 @@ describe("preparing a supervised session", () => {
     hooks: {
       UserPromptSubmit: [{ hooks: [{ type: "command", command: "keylight step event prompt" }] }],
       Stop: [{ hooks: [{ type: "command", command: "keylight step event turn-end" }] }],
+      PermissionRequest: [{ hooks: [{ type: "command", command: "keylight step event permission" }] }],
+      PostToolUse: [{ hooks: [{ type: "command", command: "keylight step event tool-end" }] }],
     },
   });
   const CODEX_HOOKS = [
@@ -145,6 +147,10 @@ describe("preparing a supervised session", () => {
     'hooks.UserPromptSubmit=[{hooks=[{type="command",command="keylight step event prompt",timeout=30}]}]',
     "-c",
     'hooks.Stop=[{hooks=[{type="command",command="keylight step event turn-end",timeout=30}]}]',
+    "-c",
+    'hooks.PermissionRequest=[{hooks=[{type="command",command="keylight step event permission",timeout=30}]}]',
+    "-c",
+    'hooks.PostToolUse=[{hooks=[{type="command",command="keylight step event tool-end",timeout=30}]}]',
   ];
 
   test("Claude Code: an ordinary session with the hooks, autonomous ones permitted as headless ones are", () => {

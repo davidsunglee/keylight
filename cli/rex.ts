@@ -85,3 +85,37 @@ export function paneLivenessOnce(): (pane: string) => boolean {
     return alive;
   };
 }
+
+/** What a program tells Rex it is doing: Rex marks the pane's tab and session from it. */
+export interface ProgramStatus {
+  state: "working" | "blocked" | "done" | "error";
+  /** What a blocked program waits for. */
+  kind?: "question" | "permission";
+  /** One line naming what it does or waits for. */
+  message: string;
+}
+
+/** The status record keylight reports under, apart from the one the harness in the same pane may report itself. */
+const STATUS_ID = "keylight";
+
+/** Rex's free-text values are base64 of one line with no control characters. */
+const encoded = (text: string, limit: number) =>
+  Buffer.from(text.replace(/\p{Cc}/gu, " ").slice(0, limit)).toString("base64");
+
+/**
+ * Reports the program status of the pane this process runs in, as Rex's
+ * program status escape sequence (OSC 7501) written to its terminal. Each
+ * report replaces the last.
+ */
+export function reportStatus({ state, kind, message }: ProgramStatus, title: string) {
+  if (!process.stdout.isTTY) return;
+  const pairs = [
+    `state=${state}`,
+    `id=${STATUS_ID}`,
+    `app=${STATUS_ID}`,
+    ...(kind ? [`kind=${kind}`] : []),
+    `title=${encoded(title, 48)}`,
+    `msg=${encoded(message, 400)}`,
+  ];
+  process.stdout.write(`\x1b]7501;${pairs.join(":")}\x1b\\`);
+}

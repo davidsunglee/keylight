@@ -3,14 +3,14 @@
 // observed. Many writers append, each line in one write, and only the step's
 // runner reads it. A line holds no prompt text and no tool input.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type HookKind, stepHarness } from "./harness";
+import { type HookObservation, isHookKind, stepHarness } from "./harness";
 
 export type Observation =
   /** The runner started or resumed the session; `prompted` when it gave it a message to act on. */
   | { event: "launch"; session?: string; prompted: boolean }
-  | { event: HookKind; session?: string }
+  | HookObservation
   /** The session ran `keylight step deliver` with its evidence present. */
   | { event: "delivery"; session?: string }
   /** The session's harness exited. */
@@ -46,12 +46,25 @@ export function readEvents(folder: string, step: string): StepEvent[] {
     .filter((event) => event !== null);
 }
 
+/**
+ * The step's events as `readEvents` gives them, read again only when the log's
+ * size has changed: a long step logs thousands of lines, and most passes find
+ * nothing new.
+ */
+export function eventReader(folder: string, step: string): () => StepEvent[] {
+  let size = -1;
+  let events: StepEvent[] = [];
+  return () => {
+    const now = existsSync(logFile(folder, step)) ? statSync(logFile(folder, step)).size : 0;
+    if (now !== size) [size, events] = [now, readEvents(folder, step)];
+    return events;
+  };
+}
+
 /** Starts the step's log over, so an earlier session's events are never read as the next one's. */
 export function resetEvents(folder: string, step: string) {
   rmSync(logFile(folder, step), { force: true });
 }
-
-const isHookKind = (kind: string): kind is HookKind => kind === "prompt" || kind === "turn-end";
 
 /**
  * `keylight step event <kind>`, run by a supervised session's hook with the
@@ -59,7 +72,7 @@ const isHookKind = (kind: string): kind is HookKind => kind === "prompt" || kind
  * folder and step in the session's environment.
  */
 export function recordHook(kind: string, payload: string, env: Record<string, string | undefined>): string | null {
-  if (!isHookKind(kind)) return `unknown event "${kind}": expected prompt or turn-end`;
+  if (!isHookKind(kind)) return `unknown event "${kind}": expected prompt, turn-end, permission or tool-end`;
   const harness = stepHarness(env);
   const folder = env.KEYLIGHT_TASK_FOLDER;
   const step = env.KEYLIGHT_STEP;
@@ -70,6 +83,6 @@ export function recordHook(kind: string, payload: string, env: Record<string, st
   } catch {
     // A payload that cannot be read still says the event happened.
   }
-  appendEvent(folder, step, { event: kind, ...harness.readHook(kind, parsed) });
+  appendEvent(folder, step, harness.readHook(kind, parsed));
   return null;
 }

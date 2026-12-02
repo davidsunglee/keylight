@@ -67,18 +67,22 @@ export interface SessionResult {
 }
 
 /** What a supervised session's hook reports, named the same in both harnesses. */
-export type HookKind = "prompt" | "turn-end";
+export type HookKind = "prompt" | "turn-end" | "permission" | "tool-end";
 
-/** What a hook's payload says about the session that fired it. */
-export interface HookFact {
-  session?: string;
-}
+/** What a hook reports, in keylight's terms: the harness's payload read once, where it arrives. */
+export type HookObservation =
+  /** A prompt reached the session: one the person typed, or one the harness wrote, such as a sub-agent's return. */
+  | { event: "prompt"; session?: string; by: "person" | "harness" }
+  /** The session's turn ended, with this much background work still running. */
+  | { event: "turn-end"; session?: string; background: number }
+  /** A permission request appeared, or a tool call finished: `request` names the call, `agent` its sub-agent. */
+  | { event: "permission" | "tool-end"; session?: string; agent?: string; request: string };
 
 export interface Harness {
   prepare(request: SessionRequest): PreparedSession;
   /** A manual run: the session from launch to exit. */
   run(session: PreparedSession, io: SessionIo): Promise<SessionResult>;
-  readHook(kind: HookKind, payload: unknown): HookFact;
+  readHook(kind: HookKind, payload: unknown): HookObservation;
   /** The session a command runs inside, from the environment the harness gives its tool calls. */
   sessionId(env: Record<string, string | undefined>): string | undefined;
   /**
@@ -120,7 +124,12 @@ export function startSession({ argv, oneShot }: PreparedSession, io: Omit<Sessio
  * environment, and Codex asks the person to trust a hook again whenever any
  * field of its definition changes.
  */
-const HOOK_EVENTS: Record<HookKind, string> = { prompt: "UserPromptSubmit", "turn-end": "Stop" };
+const HOOK_EVENTS: Record<HookKind, string> = {
+  prompt: "UserPromptSubmit",
+  "turn-end": "Stop",
+  permission: "PermissionRequest",
+  "tool-end": "PostToolUse",
+};
 const hookCommand = (kind: HookKind) => `keylight step event ${kind}`;
 const HOOK_TIMEOUT_S = 30;
 
@@ -132,11 +141,72 @@ const HARNESS_VAR = "KEYLIGHT_HARNESS";
 
 const HOOK_KINDS = Object.keys(HOOK_EVENTS) as HookKind[];
 
-/** Both harnesses name the session in the payload's `session_id`; for Codex it is the thread id. */
-function readSessionHook(_kind: HookKind, payload: unknown): HookFact {
-  const session = (payload as { session_id?: unknown } | null)?.session_id;
-  return typeof session === "string" && session ? { session } : {};
+export const isHookKind = (kind: string): kind is HookKind => (HOOK_KINDS as string[]).includes(kind);
+
+/** The parts of a hook payload either harness sends that keylight reads. */
+interface HookPayload {
+  session_id?: unknown;
+  prompt?: unknown;
+  background_tasks?: unknown;
+  agent_id?: unknown;
+  tool_name?: unknown;
+  tool_input?: unknown;
 }
+
+const text = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
+
+/** Both harnesses name the session in the payload's `session_id`; for Codex it is the thread id. */
+const sessionOf = (payload: HookPayload) => {
+  const session = text(payload.session_id);
+  return session ? { session } : {};
+};
+
+/**
+ * Names a tool call by its tool and a hash of its input, since nothing else
+ * links a permission request to the tool call that follows its approval.
+ * Codex adds the model's reason to a request's input as `description`, which
+ * its finished call lacks, so that field is left out.
+ */
+function requestOf(payload: HookPayload): { agent?: string; request: string } {
+  const { description: _reason, ...input } = (payload.tool_input ?? {}) as Record<string, unknown>;
+  const agent = text(payload.agent_id);
+  const request = `${text(payload.tool_name) ?? "tool"}·${Bun.hash(JSON.stringify(input)).toString(36)}`;
+  return { ...(agent && { agent }), request };
+}
+
+/** Reads a hook with what differs between the harnesses: who wrote a prompt, and the background work at a turn end. */
+function hookReader(
+  writtenBy: (prompt: string) => "person" | "harness",
+  background: (payload: HookPayload) => number,
+): Harness["readHook"] {
+  return (kind, raw) => {
+    const payload = (raw ?? {}) as HookPayload;
+    const session = sessionOf(payload);
+    if (kind === "prompt") return { event: kind, ...session, by: writtenBy(text(payload.prompt) ?? "") };
+    if (kind === "turn-end") return { event: kind, ...session, background: background(payload) };
+    return { event: kind, ...session, ...requestOf(payload) };
+  };
+}
+
+/**
+ * How Claude Code opens a prompt it writes itself, when a sub-agent or a
+ * background command returns. Nothing documents these, so a message they miss
+ * reads as the person's, which holds an autonomous step for the person to
+ * hand back rather than closing anything.
+ */
+const CLAUDE_WRITES = ["<task-notification>", "<agent-message "];
+
+const readClaudeHook = hookReader(
+  (prompt) => (CLAUDE_WRITES.some((opening) => prompt.startsWith(opening)) ? "harness" : "person"),
+  // Lists each sub-agent and background command still running when the main agent's turn ends.
+  ({ background_tasks }) => (Array.isArray(background_tasks) ? background_tasks.length : 0),
+);
+
+// Codex fires no prompt hook for a sub-agent's return, and lists no background work at a turn end.
+const readCodexHook = hookReader(
+  () => "person",
+  () => 0,
+);
 
 /** Claude Code's one-shot call that proposes a title and a task name. */
 export function namingCommand(prompt: string): string[] {
@@ -290,7 +360,7 @@ async function streamHeadless(argv: string[], io: SessionIo, log: string): Promi
 
 const claude: Harness = {
   prepare: prepareClaude,
-  readHook: readSessionHook,
+  readHook: readClaudeHook,
   sessionId: (env) => env.CLAUDE_CODE_SESSION_ID || undefined,
   // A background command's exit starts a turn by itself.
   wake: () => null,
@@ -420,7 +490,7 @@ function wakeCodex(thread: string, message: string): string | null {
 
 const codex: Harness = {
   prepare: prepareCodex,
-  readHook: readSessionHook,
+  readHook: readCodexHook,
   sessionId: (env) => env.CODEX_THREAD_ID || undefined,
   wake: wakeCodex,
   async run(session, io) {

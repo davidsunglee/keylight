@@ -24,8 +24,18 @@ export interface StepSession {
 /** What an open step's supervised run is waiting for. Written only by the step's runner. */
 export type StepState =
   | { is: "working" }
+  /** An interactive session idle in its pane, for the person to carry on there. */
+  | { is: "waiting" }
   /** An interactive step its session delivered at `at`, awaiting the person's answer. */
   | { is: "delivered"; at: string }
+  /** An autonomous step the person typed into, which waits for them to hand it back; `delivered` once it has finished. */
+  | { is: "held"; delivered: boolean }
+  /** An autonomous session that stopped without delivering. */
+  | { is: "stalled" }
+  /** A session from which no hook has arrived since its launch. */
+  | { is: "not-started" }
+  /** A permission request, named by its tool call, has stood unanswered. */
+  | { is: "permission"; request: string }
   | { is: "problem"; problem: string };
 
 /** How the person answered whether a step is complete: done, done and stopping, or not yet. */
@@ -44,7 +54,12 @@ export interface StepRecord {
   state?: StepState;
   /** Kept once the step is done, to say whether the person's answer ended it. */
   answer?: StepAnswer;
+  /** When the person last handed a held step back, through `keylight step release`. */
+  releasedAt?: string;
 }
+
+/** What the person said about a step that a runner resuming its session keeps. */
+export type PersonsWord = Pick<StepRecord, "answer" | "releasedAt">;
 
 /** The pane whose supervised runner drives the task, or, without a pane, one being opened since `since`. */
 export interface Runner {
@@ -279,12 +294,14 @@ export class TaskRecord {
 
   /**
    * Opens a step in a session, which takes the step's note: a note reaches one
-   * session. A runner resuming the session keeps the answer that sent it back,
-   * which tells its deliveries since from the ones the person has seen.
+   * session. A runner resuming the session keeps what the person said about it:
+   * the answer that sent it back, which tells its deliveries since from the
+   * ones the person has seen, and the last release, which tells a hold since
+   * from one already handed back.
    */
-  openStep(name: string, session: StepSession, answer?: StepAnswer) {
+  openStep(name: string, session: StepSession, kept: PersonsWord = {}) {
     this.change((stored) => {
-      stored.steps[name] = { status: "open", changedAt: now(), session, ...(answer && { answer }) };
+      stored.steps[name] = { status: "open", changedAt: now(), session, ...kept };
       const { [name]: _taken, ...notes } = stored.notes ?? {};
       stored.notes = Object.keys(notes).length ? notes : undefined;
       stored.stopped = undefined;
@@ -307,6 +324,10 @@ export class TaskRecord {
 
   recordAnswer(name: string, outcome: AnswerOutcome) {
     this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, answer: { outcome, at: now() } }));
+  }
+
+  recordRelease(name: string) {
+    this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, releasedAt: now() }));
   }
 
   finishStep(name: string) {
