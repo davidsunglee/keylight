@@ -292,6 +292,31 @@ describe.serial("a runner that stops while a step waits for the person", () => {
     await eventually(() => fixture.harness.launches()[1], "the session to be resumed");
     expect(valueAfter(fixture.harness.launches()[1]!, "--resume")).toBe(stepRecords(repo).tdd?.session?.id ?? "");
   }, 30_000);
+
+  test("a new runner keeps the time of a delivery made again after the person sent the last back", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, TWO);
+    const { harness, rex } = fixture;
+    harness.plan({
+      tdd: [{ session: [...delivers("03-tdd-demo.md"), { awaitCue: "again" }, ...delivers("03-tdd-demo.md")] }],
+    });
+    await keylight("step", "open");
+    await eventually(() => stepRecords(repo).tdd?.state?.is === "delivered", "the delivery");
+    expect((await keylight("step", "answer", "open")).code).toBe(0);
+    await eventually(() => stepRecords(repo).tdd?.state?.is === "working", "the delivery to be sent back");
+    harness.cue("again");
+    await eventually(() => stepRecords(repo).tdd?.state?.is === "delivered", "the second delivery");
+    const redelivered = stepRecords(repo).tdd?.state;
+    rex.close("block:fake-1");
+    await eventually(() => !rex.alive("block:fake-1"), "the pane to close");
+
+    const before = stepRecords(repo).tdd?.changedAt;
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(() => stepRecords(repo).tdd?.changedAt !== before, "the new runner to take the step up");
+    await Bun.sleep(300);
+    expect(stepRecords(repo).tdd?.state).toEqual(redelivered);
+    expect(harness.launches()).toHaveLength(1);
+  }, 30_000);
 });
 
 describe.serial("supervisors", () => {

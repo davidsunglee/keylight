@@ -312,7 +312,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const previous = record.step(name);
   const replayed = replay(run, previous);
   if (replayed?.conclude) return finish(run, undefined, replayed.conclude);
-  record.openStep(name, { harness: launch.harness, id: session.id });
+  record.openStep(name, { harness: launch.harness, id: session.id }, replayed && previous?.answer);
   if (!run.resumed) resetEvents(folder, name);
   const first = firstLaunch(run, previous, replayed);
   let live = first && launchSession(run, first);
