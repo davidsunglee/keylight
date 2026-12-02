@@ -1,5 +1,3 @@
-// `keylight task`: tasks, their documents and their workflow runs.
-
 import type { Command, Entity, Invocation } from "../commands";
 import type { Config } from "../config";
 import type { RunOptions } from "../run";
@@ -24,7 +22,7 @@ const RUN_OPTIONS = {
   "dry-run": { about: "print each step's session instead of starting it" },
   note: {
     value: "TEXT",
-    about: "something for the first new session to take into account (--note=TEXT when TEXT starts with a dash)",
+    about: "something for the run's first session to take into account (--note=TEXT when TEXT starts with a dash)",
   },
 };
 
@@ -165,6 +163,7 @@ const commands: Record<string, Command> = {
       ...TARGET_OPTIONS,
       name: { value: "TASK", about: "the task's name, instead of one proposed from the description" },
       "no-run": { about: "create the task without running its workflow" },
+      from: { value: "STEP", about: "begin the workflow at this step instead of its first" },
       ...RUN_OPTIONS,
     },
     run: start,
@@ -173,7 +172,7 @@ const commands: Record<string, Command> = {
     summary: "continue the task's workflow from its first unfinished step",
     options: {
       from: { value: "STEP", about: "go back to a step and resume its session" },
-      fresh: { about: "with --from, start that step over in a new session" },
+      fresh: { about: "start the run's first step over in a new session instead of resuming it" },
       ...RUN_OPTIONS,
       ...TARGET_OPTIONS,
       ...TASK,

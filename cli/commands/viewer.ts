@@ -1,5 +1,3 @@
-// `keylight viewer`: the local viewer that serves the artifact root.
-
 import { existsSync, mkdirSync } from "node:fs";
 import type { Entity, Invocation } from "../commands";
 import { type Config, localUrl } from "../config";

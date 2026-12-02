@@ -57,7 +57,6 @@ export function nextLine(command: string): string {
   return `Next:  ${command}`;
 }
 
-/** Arguments as a shell would need them typed. */
 export function shellQuote(argv: string[]): string {
   return argv.map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)).join(" ");
 }

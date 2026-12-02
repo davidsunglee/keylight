@@ -1,6 +1,5 @@
-// `keylight step`: what a step's session asks of the runner.
-
 import type { Entity } from "../commands";
+import { nextLine } from "../say";
 import { loadSettings } from "../settings";
 import { currentRepo, TaskError } from "../task";
 
@@ -16,7 +15,9 @@ export const step: Entity = {
         const [name = process.env.KEYLIGHT_STEP, point] =
           positionals.length > 1 ? positionals : [undefined, positionals[0]];
         if (!name || !point) {
-          throw new TaskError("usage: keylight step gate <step> <gate>   e.g. keylight step gate tdd system-design");
+          throw new TaskError(
+            `keylight step gate needs a gate, and a step when KEYLIGHT_STEP is not set.\n${nextLine("keylight step gate --help")}`,
+          );
         }
         console.log(gatePrompt(name, point, currentRepo().checkout, config, settings));
         return 0;

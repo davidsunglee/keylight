@@ -80,7 +80,7 @@ describe.serial("keylight task", () => {
     expect(await keylight("task", "link")).toEqual({
       code: 1,
       stdout: "",
-      stderr: "keylight: usage: keylight task link <task>   e.g. keylight task link cor-310-page-offset\n",
+      stderr: "keylight: keylight task link needs a task name.\nNext:  keylight task link --help\n",
     });
     expect((await keylight("task", "link", "Bad_Name")).stderr).toBe(
       'keylight: "Bad_Name" is not a valid task name: use lowercase letters, digits and dashes\n',
@@ -148,7 +148,9 @@ describe.serial("keylight task", () => {
 
   test("next refuses a missing or invalid kind or slug", async () => {
     using _repo = tempRepo({ tasks: ["demo"] });
-    const usage = "keylight: usage: keylight task next <kind> <slug>   e.g. keylight task next tdd retry-policy\n";
+    const usage =
+      "keylight: keylight task next needs a kind and a slug in lowercase, such as tdd retry-policy.\n" +
+      "Next:  keylight task next --help\n";
     expect(await keylight("task", "next", "tdd")).toEqual({ code: 1, stdout: "", stderr: usage });
     expect((await keylight("task", "next", "TDD", "retry")).stderr).toBe(usage);
   });
