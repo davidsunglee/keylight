@@ -41,6 +41,8 @@ interface TaskFacts {
   worktree?: { path: string; removed?: true };
   folder: string;
   needs?: string;
+  /** Why a supervised run could not start a step, until a runner takes the task again. */
+  stopped?: string;
   steps: StepFacts[];
   /** What in the settings keeps a step from launching. */
   problems?: string[];
@@ -72,14 +74,18 @@ const paneFacts = (id: string, alive: Liveness): PaneFacts => {
   return known === undefined ? { id } : { id, alive: known };
 };
 
-function stepFacts(resolved: ResolvedStep, record: TaskRecord, settings: Settings, alive: Liveness) {
+/**
+ * A step's facts. The runner's pane belongs only to `current`, the first step
+ * not done: a later step may be open from a run the person started.
+ */
+function stepFacts(resolved: ResolvedStep, current: boolean, record: TaskRecord, settings: Settings, alive: Liveness) {
   const { name, step } = resolved;
   const recorded = record.step(name);
   const facts: StepFacts = { step: name, status: recorded?.status ?? "not started" };
   const state = recorded?.status === "open" ? recorded.state : undefined;
   if (state) facts.state = state.is;
   if (state?.is === "problem") facts.problem = state.problem;
-  const pane = recorded?.status === "open" ? record.runner?.pane : undefined;
+  const pane = current && recorded?.status === "open" ? record.runner?.pane : undefined;
   if (pane) facts.pane = paneFacts(pane, alive);
   if (recorded) Object.assign(facts, documentFacts(step, record.folder, settings));
   else facts.launch = launchLabel(resolved, record.folder);
@@ -121,7 +127,10 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
   const found = taskCondition(task, record, workflow, settings, (pane) => alive(pane) ?? true);
   const unknown = unanswered();
   const condition = unknown ? null : found;
-  const steps = workflow.steps.map((resolved) => stepFacts(resolved, record, settings, alive));
+  const current = record.nextStep(workflow)?.name;
+  const steps = workflow.steps.map((resolved) =>
+    stepFacts(resolved, resolved.name === current, record, settings, alive),
+  );
   const problems = [
     ...new Set(workflow.steps.filter(({ name }) => !record.step(name)).flatMap(({ problem }) => problem ?? [])),
   ];
@@ -140,6 +149,7 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
     }),
     folder: relative(process.cwd(), record.folder) || ".",
     needs: unknown ? `unknown: ${unknown}.` : (condition?.line ?? "a runner is opening the next step's pane."),
+    ...(record.stopped && { stopped: record.stopped }),
     steps,
     ...(problems.length && { problems }),
     ...(next.length && { next }),

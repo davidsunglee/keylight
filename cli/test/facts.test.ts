@@ -151,5 +151,20 @@ describe.serial("keylight task status", () => {
     expect(unreachable.steps[1].pane).toEqual({ id: "block:gone" });
     expect(unreachable.needs).toStartWith(`unknown: rex could not say whether pane `);
     expect(unreachable.next).toBeUndefined();
+
+    record.recordStop("research could not start: the task worktree is missing");
+    expect((await statusFacts()).stopped).toBe("research could not start: the task worktree is missing");
+  });
+
+  test("gives the runner's pane only to the first step not done", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    writeRecord(repo, { "research-questions": {}, research: { status: "open" }, tdd: { status: "open" } });
+    const runner = rex.standIn();
+    readRecord(repo).takeRunner(runner, () => null);
+
+    const facts = await statusFacts();
+    expect(facts.steps[1].pane).toEqual({ id: runner, alive: true });
+    expect(facts.steps[2]).toEqual({ step: "tdd", status: "open" });
   });
 });

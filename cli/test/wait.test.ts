@@ -27,9 +27,10 @@ describe("what a task needs", () => {
     writeRecord(repo, done("research", "tdd"), { workflow: "two" });
     expect(conditionOf(repo, () => true)).toEqual({ key: "finished", line: "demo: the two workflow is finished." });
 
-    writeRecord(repo, { research: { status: "open" } }, { workflow: "two" });
+    writeRecord(repo, {}, { workflow: "two" });
     const record = readRecord(repo);
     record.takeRunner("block:runner", () => null);
+    record.openStep("research", { harness: "claude" });
     expect(conditionOf(repo, () => true)).toEqual({
       key: "research:working",
       line: "research is working in pane block:runner.",
@@ -101,15 +102,30 @@ describe("what a task needs", () => {
       next: "keylight step open",
     });
   });
+
+  test("an open step whose replacement runner is live and has yet to open it again", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    writeWorkflows(repo, TWO);
+    writeRecord(repo, { research: { status: "open" } }, { workflow: "two" });
+    const record = readRecord(repo);
+    record.recordState("research", { is: "problem", problem: "the session exited with status 3" });
+    await Bun.sleep(2);
+    record.takeRunner("block:replacement", () => null);
+    expect(conditionOf(repo, () => true)).toBeNull();
+
+    record.openStep("research", { harness: "claude" });
+    expect(conditionOf(repo, () => true)?.key).toBe("research:working");
+  });
 });
 
 describe.serial("keylight task wait", () => {
   /** A task whose research step runs in a live pane, supervised from this process's pane. */
   function supervisedTask(repo: TempRepo, rex: ReturnType<typeof fakeRex>): TaskRecord {
     writeWorkflows(repo, TWO);
-    writeRecord(repo, { research: { status: "open" } }, { workflow: "two" });
+    writeRecord(repo, {}, { workflow: "two" });
     const record = readRecord(repo);
     record.takeRunner(rex.standIn(), () => null);
+    record.openStep("research", { harness: "claude" });
     record.recordSupervisor(SUPERVISOR, () => null);
     return record;
   }
