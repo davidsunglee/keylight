@@ -16,7 +16,7 @@ import { join, relative } from "node:path";
 import MarkdownIt from "markdown-it";
 import { devices, webkit } from "playwright";
 import { loadConfig } from "../../cli/config";
-import { splitFrontmatter } from "../frontmatter";
+import { splitFrontmatter } from "../../core/frontmatter";
 import { urlPath } from "../render";
 import { flag } from "./support";
 

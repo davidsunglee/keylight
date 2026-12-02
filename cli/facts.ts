@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { phaseProgress } from "../core/documents";
+import { splitFrontmatter } from "../core/frontmatter";
 import type { Config } from "./config";
 import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
@@ -172,10 +173,9 @@ export function printStatus(config: Config, settings: Settings, named: string | 
 function described(folder: string): { title?: string; ticket?: string } {
   const file = join(folder, "task.md");
   if (!existsSync(file)) return {};
-  const text = readFileSync(file, "utf8");
-  const front = /^---\n([\s\S]*?)\n---\n/.exec(text);
-  const ticket = front && /^ticket:[ \t]*(\S.*)$/m.exec(front[1]!)?.[1]?.trim();
-  const title = /^# (.+)$/m.exec(front ? text.slice(front[0].length) : text)?.[1]?.trim();
+  const { data, body } = splitFrontmatter(readFileSync(file, "utf8"));
+  const ticket = data?.ticket === undefined || data.ticket === null ? undefined : String(data.ticket).trim();
+  const title = /^# (.+)$/m.exec(body)?.[1]?.trim();
   return { ...(title && { title }), ...(ticket && { ticket }) };
 }
 

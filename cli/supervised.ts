@@ -165,12 +165,13 @@ function claimRunner(record: TaskRecord, task: string, workflow: string): Runner
 /**
  * Opens the pane for `next` to the right of the supervisor's, or below the
  * pane of a retained session while it is live, which closes once the new
- * step's runner takes over.
+ * step's runner opens it.
  */
 function openFromSupervisor(target: PaneTarget, claim: Runner, next: ResolvedStep, supervisor: string) {
   const { record } = target;
-  const retained = record.retained && isPaneAlive(record.retained.pane) ? record.retained : undefined;
+  let retained: Retained | undefined;
   try {
+    retained = record.retained && isPaneAlive(record.retained.pane) ? record.retained : undefined;
     openStepPane(target, claim, next.name, {
       side: retained ? "below" : "right",
       anchor: retained?.pane ?? supervisor,
@@ -327,8 +328,8 @@ export function releaseStep(config: Config, settings: Settings, named: string | 
 
 /**
  * Concludes the step. A done step that has a next one ends its session for
- * the hand-off; the run's last keeps it open until the person quits it, since
- * follow-up work happens there.
+ * the hand-off; the run's last keeps it open, since follow-up work happens
+ * there, until the person quits it or the task continues on another workflow.
  */
 async function finish(run: SessionRun, live: LiveSession | undefined, answer: "done" | "done-stop"): Promise<Outcome> {
   const outcome = run.conclude({ outcome: answer });
@@ -345,14 +346,15 @@ async function finish(run: SessionRun, live: LiveSession | undefined, answer: "d
 
 /**
  * Keeps the last step's session open until the person quits it, or until a
- * runner continuing the task on another workflow takes over, which ends it so
- * that its pane closes.
+ * runner continuing the task on another workflow opens its step, which ends
+ * it so that its pane closes.
  */
 async function keepSession({ ctx, name }: SessionRun, live: LiveSession) {
   const pane = currentPane()!;
   ctx.record.recordRetained(pane, name);
   while (live.running) {
-    await Promise.race([live.child.exited, Bun.sleep(scaled(PASS_INTERVAL_MS))]);
+    // A sleep alone: racing the session's exit each pass would add a reaction to that one promise every time.
+    await Bun.sleep(scaled(PASS_INTERVAL_MS));
     ctx.record.reload();
     if (live.running && ctx.record.retained?.pane !== pane) {
       await live.child.end();
@@ -481,6 +483,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const replayed = replay(run, previous);
   if (replayed?.conclude) return finish(run, undefined, replayed.conclude);
   record.openStep(name, { harness: launch.harness, id: session.id }, keptWord(run, previous, replayed));
+  if (record.retained) record.takeOverRetained();
   if (!run.resumed) resetEvents(folder, name);
   const first = firstLaunch(run, previous, replayed);
   let live = first && launchSession(run, first);

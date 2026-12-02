@@ -61,29 +61,35 @@ async function carryOver(invocation: Invocation, settings: Settings, workflow: s
 }
 
 async function start(invocation: Invocation): Promise<number> {
-  const [{ checkTarget, TaskRecord }, { seed, taskDescription }, { currentRepo, ensureTask }, { copyDocuments }] =
-    await Promise.all([import("../record"), import("../start"), import("../task"), import("../documents")]);
+  const [
+    { checkTarget, TaskRecord },
+    { seed, taskDescription },
+    { currentRepo, ensureTask, taskFolder },
+    { copyDocuments },
+  ] = await Promise.all([import("../record"), import("../start"), import("../task"), import("../documents")]);
   const { config } = invocation;
   const settings = await settingsIn(config);
   const repo = currentRepo();
   const workflow = invocation.value("workflow") ?? settings.default;
   const target = { workflow, profile: invocation.value("profile") ?? settings.profile };
+  const exists = (task: string) =>
+    new TaskError(`task ${task} already exists.\n${nextLine(`keylight task run --task ${task}`)}`);
   // Checked before seeding, which may ask Linear or a model.
   checkTarget(settings, target);
   const carry = await carryOver(invocation, settings, workflow);
-  const seeded = await seed(invocation.positionals.join(" "), invocation.value("name"));
-  const exists = new TaskError(
-    `task ${seeded.task} already exists.\n${nextLine(`keylight task run --task ${seeded.task}`)}`,
-  );
-  if (carry?.source.task === seeded.task) throw exists;
+  /** A carry goes only into a new task, other than its source. */
+  const refuseCarryInto = (task: string) => {
+    if (carry && (task === carry.source.task || TaskRecord.open(taskFolder(repo, config, task)))) throw exists(task);
+  };
+  const named = invocation.value("name");
+  if (named) refuseCarryInto(named);
+  const seeded = await seed(invocation.positionals.join(" "), named);
+  refuseCarryInto(seeded.task);
   const { folder } = ensureTask(repo, config, seeded.task, taskDescription(seeded, repo.name));
-  if (carry) {
-    if (TaskRecord.open(folder)) throw exists;
-    // Copied before the record is created, which counts the leading steps they are evidence for as done.
-    copyDocuments(carry.source.folder, folder, carry.documents);
-  }
+  // Copied before the record is created, which counts the leading steps they are evidence for as done.
+  if (carry) copyDocuments(carry.source.folder, folder, carry.documents);
   const record = TaskRecord.create(folder, { ...target, checkout: repo.checkout }, settings);
-  if (!record) throw exists;
+  if (!record) throw exists(seeded.task);
   console.log(`Created task ${seeded.task} (${target.workflow} workflow).`);
   if (carry) {
     const opens = record.nextStep(record.resolved(settings))?.name;

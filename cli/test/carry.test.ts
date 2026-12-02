@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSettings } from "../settings";
-import { readRecord } from "./run-support";
+import { readRecord, writeWorkflows } from "./run-support";
 import { keylight, type TempRepo, tempRepo } from "./support";
 
 const QUESTIONS = "01-research-questions-paging.md";
@@ -105,7 +105,28 @@ describe.serial("keylight task start --carry", () => {
     expect(existsSync(repo.folder("second"))).toBe(false);
   });
 
-  test("refuses a task that already exists, or carrying a task into itself, and copies nothing", async () => {
+  test("carries a kind two steps write once", async () => {
+    using repo = tempRepo();
+    writeWorkflows(
+      repo,
+      [
+        "workflows:",
+        "  twice: { description: Research revised., steps: [research-questions, research, revise, tdd] }",
+        "steps:",
+        "  revise: { skill: kl:create-research, mode: headless, produces: research }",
+        "",
+      ].join("\n"),
+    );
+    await firstTask(repo, "twice");
+    writeFileSync(join(repo.folder("first"), "04-tdd-paging.md"), "# TDD\n");
+    expect((await start("--through", "tdd", "--workflow", "design")).stdout).toBe(
+      "Created task second (design workflow).\n" +
+        `Carried over from first: ${QUESTIONS}, 03-research-paging.md, 04-tdd-paging.md.\n` +
+        "It opens at structure-outline.\n",
+    );
+  });
+
+  test("refuses a task that already exists, or carrying a task into itself, before seeding, and copies nothing", async () => {
     using repo = tempRepo();
     await firstTask(repo);
     expect((await keylight("task", "start", "Again", "--name", "second", "--no-run")).code).toBe(0);
@@ -120,7 +141,7 @@ describe.serial("keylight task start --carry", () => {
       await keylight(
         "task",
         "start",
-        "Again",
+        "ABC-1",
         "--name",
         "first",
         "--no-run",
@@ -142,6 +163,7 @@ describe.serial("keylight task start --carry", () => {
     expect(failed.code).toBe(1);
     expect(failed.stderr).toStartWith("keylight: 03-research-paging.md could not be carried over: ");
     expect(existsSync(join(repo.folder("second"), ".keylight.json"))).toBe(false);
+    expect(files(repo, "second")).toEqual(["task.md"]);
 
     expect((await start("--through", "research")).code).toBe(0);
     expect(readRecord(repo, "second").isDone("research")).toBe(true);
