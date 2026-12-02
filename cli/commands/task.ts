@@ -1,9 +1,11 @@
 import type { Command, Entity, Invocation } from "../commands";
 import type { Config } from "../config";
+import type { CarrySource } from "../documents";
 import { TaskError } from "../errors";
+import type { TaskRecord } from "../record";
 import type { RunOptions } from "../run";
 import { nextLine } from "../say";
-import type { Settings } from "../settings";
+import type { ResolvedStep, Settings } from "../settings";
 
 const settingsIn = async (config: Config) => (await import("../settings")).loadSettings(config.configDir);
 
@@ -52,13 +54,29 @@ async function carryOver(invocation: Invocation, settings: Settings, workflow: s
   const record = TaskRecord.open(folder);
   // A task with no record was never run: its documents were written for the workflow being started.
   const { steps } = resolveWorkflow(settings, record?.workflow ?? workflow, record?.profile ?? settings.profile);
-  // In the order the task did them, which a move to another workflow cannot reorder, whichever workflow they belonged to.
-  const done = (record?.doneSteps() ?? []).flatMap((name) => {
-    const step = settings.steps[name];
-    return step ? [{ name, step }] : [];
-  });
-  const source = { task: from, folder, steps: [...done, ...steps.filter(({ name }) => !record?.isDone(name))] };
+  const source = { task: from, folder, steps: record ? withEarlierSteps(record, steps, settings) : steps };
   return { source, documents: carriedDocuments(source, through, settings) };
+}
+
+/**
+ * `steps`, the task's workflow, with each step it finished under an earlier
+ * workflow placed where it finished it: before the first step not finished
+ * by then.
+ */
+function withEarlierSteps(record: TaskRecord, steps: ResolvedStep[], settings: Settings): CarrySource["steps"] {
+  const placed: CarrySource["steps"] = [...steps];
+  const finishedAt = (name: string) => (record.isDone(name) ? record.step(name)?.changedAt : undefined);
+  for (const name of record.doneSteps()) {
+    const step = settings.steps[name];
+    if (!step || steps.some((own) => own.name === name)) continue;
+    const at = finishedAt(name) ?? "";
+    const later = placed.findIndex((other) => {
+      const otherAt = finishedAt(other.name);
+      return otherAt === undefined || otherAt > at;
+    });
+    placed.splice(later === -1 ? placed.length : later, 0, { name, step });
+  }
+  return placed;
 }
 
 async function start(invocation: Invocation): Promise<number> {
@@ -84,7 +102,7 @@ async function start(invocation: Invocation): Promise<number> {
     if (carry && (task === carry.source.task || TaskRecord.open(taskFolder(repo, config, task)))) throw exists(task);
   };
   const named = invocation.value("name");
-  if (named) checkDestination(named);
+  if (named !== undefined) checkDestination(named);
   const seeded = await seed(invocation.positionals.join(" "), named);
   checkDestination(seeded.task);
   const { folder } = ensureTask(repo, config, seeded.task, taskDescription(seeded, repo.name));

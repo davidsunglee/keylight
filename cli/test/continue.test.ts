@@ -3,6 +3,9 @@
 // or beside the supervisor once it has gone.
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { loadSettings, resolveWorkflow } from "../settings";
 import { banners, done, readRecord, writeRecord } from "./run-support";
 import { delivers, SUPERVISOR, supervised } from "./supervised-support";
 import { atTerminal, eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
@@ -169,6 +172,36 @@ describe.serial("keylight step open --workflow", () => {
       stderr: 'keylight: no workflow named "nope". Known: direct, design, product, research\n',
     });
     expect(fixture.rex.splits()).toEqual([]);
+  });
+
+  test("neither moves nor opens anything when the runner finishes the workflow's last step while Rex is asked about it", async () => {
+    for (const [from, last, open] of [
+      ["product", "pr", ["--workflow", "design"]],
+      ["research", "research", []],
+    ] as const) {
+      using repo = tempRepo({ tasks: ["demo"] });
+      using fixture = supervised(repo, RESEARCH);
+      const running = fixture.rex.standIn();
+      const steps = resolveWorkflow(loadSettings(repo.configDir), from, "default").steps.map(({ name }) => name);
+      writeRecord(repo, { ...done(...steps), [last]: { status: "open" } }, { workflow: from });
+      readRecord(repo).takeRunner(running, () => null);
+      const file = join(repo.folder("demo"), ".keylight.json");
+      const finished = JSON.parse(readFileSync(file, "utf8"));
+      finished.steps[last].status = "done";
+      Object.assign(finished, { retained: { pane: running, step: last }, supervisor: { pane: SUPERVISOR } });
+      writeFileSync(`${file}.finished`, JSON.stringify(finished));
+      fixture.rex.plan([{ idle: true }], [{ run: `cp '${file}.finished' '${file}'` }]);
+
+      const workflow = open.length ? "design" : from;
+      expect(await keylight("step", "open", ...open)).toEqual({
+        code: 0,
+        stdout: `Every step of ${workflow} is done for demo.\n`,
+        stderr: "",
+      });
+      expect(fixture.rex.splits()).toEqual([]);
+      expect(readRecord(repo).workflow).toBe(from);
+      expect(readRecord(repo).runner).toBeUndefined();
+    }
   });
 });
 

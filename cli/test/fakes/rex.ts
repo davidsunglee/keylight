@@ -4,7 +4,8 @@
 // its host is.
 //
 //   $FAKE_REX_DIR/splits.jsonl        one Split per line, appended
-//   $FAKE_REX_DIR/plan.json           { split: SplitAct[] }, one act taken per split
+//   $FAKE_REX_DIR/plan.json           { split: SplitAct[], query: QueryAct[] }, one act taken per split
+//                                     and one per liveness query
 //   $FAKE_REX_DIR/panes/<n>.pid       the pane's host, removed when its command exits
 //   $FAKE_REX_DIR/panes/<n>.log       what the pane's terminal showed
 //   $FAKE_REX_DIR/hosts               every host started, one pid per line
@@ -43,6 +44,11 @@ export interface SplitAct {
   reply?: string;
 }
 
+export interface QueryAct {
+  /** Run this shell command before answering, as something else happening while Rex is asked. */
+  run?: string;
+}
+
 const dir = process.env.FAKE_REX_DIR;
 if (!dir) throw new Error("fake rex: FAKE_REX_DIR is not set");
 const panes = join(dir, "panes");
@@ -69,10 +75,12 @@ function newPane(): string {
   }
 }
 
-function takeAct(): SplitAct {
+function takeAct<K extends "split" | "query">(kind: K): { split: SplitAct; query: QueryAct }[K] {
   const file = join(dir as string, "plan.json");
-  const plan = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { split?: SplitAct[] }) : {};
-  const act = plan.split?.shift() ?? {};
+  const plan = existsSync(file)
+    ? (JSON.parse(readFileSync(file, "utf8")) as { split?: SplitAct[]; query?: QueryAct[] })
+    : {};
+  const act = plan[kind]?.shift() ?? {};
   writeFileSync(file, JSON.stringify(plan));
   return act;
 }
@@ -89,7 +97,7 @@ function split(args: string[]) {
     label: option(flags, "--label"),
     command,
   };
-  const act = takeAct();
+  const act = takeAct("split");
   if (act.fail) {
     appendFileSync(join(dir as string, "splits.jsonl"), `${JSON.stringify(record)}\n`);
     process.stderr.write(`Error: ${act.fail}\n`);
@@ -157,6 +165,8 @@ if (command === "split") split(args);
 else if (command === "__host") await host(args[0] as string, args.slice(1));
 else if (command === "block" && args[0] === "call" && args.at(-1) === "process") {
   const pane = option(args, "-b");
+  const act = takeAct("query");
+  if (act.run) Bun.spawnSync(["sh", "-c", act.run]);
   if (!alive(pane)) {
     process.stderr.write(`Error: block target "${pane}" not found\n`);
     process.exit(3);

@@ -219,15 +219,19 @@ ${nextLine("keylight task run")}`);
     TaskRecord.open(folder) ?? TaskRecord.openOrCreate(folder, { checkout: repo.checkout, workflow }, settings);
   const target = resolveWorkflow(settings, workflow ?? record.workflow, record.profile);
   supervise(record, task, pane, takeOver);
-  const chosen = record.nextStep(target);
-  if (!chosen) {
+  const finished = () => {
     console.log(`Every step of ${target.workflow} is done for ${task}.`);
     return 0;
-  }
+  };
+  if (!record.nextStep(target)) return finished();
   const claim = claimRunner(record, task, target.workflow);
   if (!claim) return 0;
   // The claim read the record afresh: a step can finish while Rex is asked whether its runner's pane is live.
-  const next = record.nextStep(target) ?? chosen;
+  const next = record.nextStep(target);
+  if (!next) {
+    record.dropClaim(claim);
+    return finished();
+  }
   if (target.workflow !== record.workflow) {
     record.retarget({ workflow: target.workflow }, settings);
     console.log(`${task} continues on the ${target.workflow} workflow, its done steps kept.`);

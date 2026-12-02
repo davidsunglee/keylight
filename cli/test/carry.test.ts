@@ -75,7 +75,7 @@ describe.serial("keylight task start --carry", () => {
     );
   });
 
-  test("places the worktree boundary by the order the source did its steps, whichever workflow it is on now", async () => {
+  test("places the worktree boundary where the source finished its steps, whichever workflow it is on now", async () => {
     using repo = tempRepo();
     const settings = loadSettings(repo.configDir);
     await firstTask(repo, "design");
@@ -103,6 +103,36 @@ describe.serial("keylight task start --carry", () => {
     ).toBe(
       "keylight: pr-description is written after third's worktree step, and only documents from before it can be carried. " +
         "It can carry: decisions.\n",
+    );
+  });
+
+  test("carries in the order of the source's workflow, whenever it finished each step", async () => {
+    using repo = tempRepo();
+    const settings = loadSettings(repo.configDir);
+    await firstTask(repo, "design");
+    for (const kind of ["tdd", "prd", "structure-outline"])
+      writeFileSync(join(repo.folder("first"), `04-${kind}-paging.md`), "#\n");
+    const first = readRecord(repo, "first");
+    for (const step of ["research-questions", "research", "tdd"]) first.finishStep(step);
+    first.openStep("structure-outline", { harness: "claude" });
+    first.retarget({ workflow: "product" }, settings);
+    first.finishStep("prd");
+    first.finishStep("structure-outline");
+    expect((await start("--through", "prd", "--workflow", "product")).stdout).toBe(
+      "Created task second (product workflow).\n" +
+        `Carried over from first: ${QUESTIONS}, 03-research-paging.md, 04-prd-paging.md.\nIt opens at tdd.\n`,
+    );
+  });
+
+  test("carries documents its record does not count from a source whose worktree step is done", async () => {
+    using repo = tempRepo();
+    await firstTask(repo, "design");
+    readRecord(repo, "first").recordTaskWorktree(
+      { path: repo.checkout, baseCommit: "base" },
+      loadSettings(repo.configDir),
+    );
+    expect((await start("--through", "research", "--workflow", "design")).stdout).toBe(
+      `Created task second (design workflow).\nCarried over from first: ${QUESTIONS}, 03-research-paging.md.\nIt opens at tdd.\n`,
     );
   });
 
@@ -184,15 +214,17 @@ describe.serial("keylight task start --carry", () => {
     ).toEqual(exists("first"));
   });
 
-  test("refuses an invalid name before seeding from the ticket", async () => {
+  test("refuses an invalid or empty name before seeding from the ticket", async () => {
     using repo = tempRepo();
     await firstTask(repo);
-    for (const carry of [["--carry", "first", "--through", "research"], []]) {
-      expect(await keylight("task", "start", "ABC-1", "--name", "../first", "--no-run", ...carry)).toEqual({
-        code: 1,
-        stdout: "",
-        stderr: 'keylight: "../first" is not a valid task name: use lowercase letters, digits and dashes\n',
-      });
+    for (const name of ["../first", ""]) {
+      for (const carry of [["--carry", "first", "--through", "research"], []]) {
+        expect(await keylight("task", "start", "ABC-1", "--name", name, "--no-run", ...carry)).toEqual({
+          code: 1,
+          stdout: "",
+          stderr: `keylight: "${name}" is not a valid task name: use lowercase letters, digits and dashes\n`,
+        });
+      }
     }
   });
 
