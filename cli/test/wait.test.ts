@@ -64,20 +64,19 @@ describe("what a task needs", () => {
       record.recordState("research", state);
       return conditionOf(repo, () => true);
     };
-    const since = (kind: string) => expect.stringMatching(new RegExp(`^research:${kind}:\\d{4}-`));
     expect(condition({ is: "held", delivered: false })).toEqual({
-      key: since("held"),
+      key: "research:held:",
       line: "research is held in pane block:runner: the person typed into it, so it waits for them to hand it back.",
       next: "keylight step release",
     });
     expect(condition({ is: "held", delivered: true })).toMatchObject({
-      key: since("held:delivered"),
+      key: "research:held:delivered:",
       line: expect.stringMatching(/, and it has delivered\.$/),
     });
-    expect(condition({ is: "stalled" })).toMatchObject({ key: since("stalled"), next: "keylight step answer done" });
-    expect(condition({ is: "not-started" })).toMatchObject({ key: since("not-started") });
+    expect(condition({ is: "stalled" })).toMatchObject({ key: "research:stalled:", next: "keylight step answer done" });
+    expect(condition({ is: "not-started" })).toMatchObject({ key: "research:not-started" });
     expect(condition({ is: "permission", request: "Bash·1" })).toEqual({
-      key: since("permission"),
+      key: "research:permission:Bash·1",
       line: "research waits at a permission prompt in pane block:runner.",
     });
     record.finishStep("research");
@@ -89,7 +88,7 @@ describe("what a task needs", () => {
     });
   });
 
-  test("a state that comes back is news again, and one that stands is not", async () => {
+  test("a hold or stall after a release, or another request, is news again, and one that stands is not", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeWorkflows(repo, TWO);
     writeRecord(repo, {}, { workflow: "two" });
@@ -100,16 +99,20 @@ describe("what a task needs", () => {
       record.recordState("research", state);
       return conditionOf(repo, () => true)?.key;
     };
-    const stalled = key({ is: "stalled" });
-    await Bun.sleep(2);
-    expect(key({ is: "stalled" })).toBe(stalled);
-    key({ is: "working" });
-    await Bun.sleep(2);
-    expect(key({ is: "stalled" })).not.toBe(stalled);
     const held = key({ is: "held", delivered: false });
-    key({ is: "working" });
-    await Bun.sleep(2);
+    key({ is: "permission", request: "Bash·1" });
+    expect(key({ is: "held", delivered: false })).toBe(held);
+    record.recordRelease("research");
     expect(key({ is: "held", delivered: false })).not.toBe(held);
+
+    const stalled = key({ is: "stalled" });
+    expect(key({ is: "stalled" })).toBe(stalled);
+    await Bun.sleep(2);
+    record.recordRelease("research");
+    expect(key({ is: "stalled" })).not.toBe(stalled);
+
+    const asking = key({ is: "permission", request: "Bash·1" });
+    expect(key({ is: "permission", request: "Bash·2" })).not.toBe(asking);
   });
 
   test("an open step whose pane is gone, a stop, and a hand-off under way", () => {

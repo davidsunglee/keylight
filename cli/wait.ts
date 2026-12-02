@@ -25,7 +25,7 @@ export interface Condition {
 }
 
 function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, settings: Settings, pane: string) {
-  const { state = { is: "working" }, stateSince } = record.step(name) ?? {};
+  const { state = { is: "working" }, releasedAt = "" } = record.step(name) ?? {};
   const key = `${name}:${state.is}`;
   if (state.is === "problem")
     return { key, line: `${name} stopped at a problem: ${state.problem}.`, next: "keylight step open" };
@@ -39,11 +39,20 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
       next: "keylight step answer <done | done-stop | open>",
     };
   }
-  // A held step that delivers is news: it is ready for the person to hand back.
-  const delivered = state.is === "held" && state.delivered ? ":delivered" : "";
-  // So is a hold, stall or request that comes back after the supervisor heard of the last one.
-  const since = state.is !== "working" && state.is !== "waiting" && stateSince ? `:${stateSince}` : "";
-  return { key: key + delivered + since, ...sessionCondition(name, step, state, pane) };
+  return { key: key + occurrence(state, releasedAt), ...sessionCondition(name, step, state, pane) };
+}
+
+/**
+ * Tells a held, stalled or asking state from the one the supervisor last heard
+ * of. A hold or stall comes back only once the person has handed the step
+ * back, so the last release names it; a held step that delivers is news too,
+ * being ready to hand back. Each permission request has its own fingerprint.
+ */
+function occurrence(state: StepState, releasedAt: string): string {
+  if (state.is === "held") return `${state.delivered ? ":delivered" : ""}:${releasedAt}`;
+  if (state.is === "stalled") return `:${releasedAt}`;
+  if (state.is === "permission") return `:${state.request}`;
+  return "";
 }
 
 /** What an open step's live session needs from the person, if anything, while it is neither delivered nor stopped. */
