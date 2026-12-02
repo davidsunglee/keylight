@@ -75,7 +75,7 @@ Then start the wait.
 How it runs differs by harness:
 
 - **Claude Code:** run it with the Bash tool's `run_in_background: true`. Its completion starts your next turn with the report as its output.
-- **Codex:** run it with `exec_command`, escalated, and a yield of about a second, so it is left running as a background terminal and never touched with `write_stdin`. Then reply and end your turn, or carry on with the person's work. Its report arrives as a message to this session beginning `keylight task wait:`, which starts your next turn, and that message is your one cue to start the next wait. A wait that finishes within the first second shows its report in the command's output too, and its message arrives once your turn ends. An error shows only in the output.
+- **Codex:** run it with `exec_command`, escalated, and a yield of about a second, so it is left running as a background terminal and never touched with `write_stdin`. Then reply and end your turn, or carry on with the person's work. Its report arrives as a message to this session beginning `keylight task wait:`, which starts your next turn, and that message is your one cue to start the next wait. A wait that finishes within the first second shows its report in the command's output too, and its message arrives once your turn ends. A wait that ends in an error sends that error the same way.
 
 A wait that exits because another pane took over the task ends your supervision: tell the person where the task is now.
 

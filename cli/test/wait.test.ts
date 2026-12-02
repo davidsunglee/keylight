@@ -277,6 +277,24 @@ describe.serial("keylight task wait", () => {
     ]);
   });
 
+  test("wakes a Codex supervisor with the error when another pane takes the task over", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    using harness = fakeHarness();
+    using _pane = inSupervisor({ CODEX_THREAD_ID: "thread-3" });
+    const record = supervisedTask(repo, rex);
+    record.recordTold(SUPERVISOR, "research:working");
+    harness.plan({ queue: [{}] });
+
+    const waiting = keylight("task", "wait");
+    expect(await stillPending(waiting)).toBe(true);
+    record.recordSupervisor("block:other", () => null);
+    expect((await waiting).code).toBe(1);
+    expect(harness.launches().map(({ argv }) => argv)).toEqual([
+      ["queue", "--thread", "thread-3", "--message", "keylight task wait: demo is supervised from pane block:other."],
+    ]);
+  });
+
   test("exits once another pane supervises the task, and is refused outside the supervisor's pane", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using rex = fakeRex(repo.home);
