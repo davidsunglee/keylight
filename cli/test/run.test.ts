@@ -450,9 +450,9 @@ describe.serial("going back to a step", () => {
     writeFileSync(join(repo.folder("demo"), "03-tdd-demo.md"), "");
     using _terminal = atTerminal(["", ""]);
 
-    const reopened = await keylight("task", "run", "--from", "tdd", "--until", "tdd");
-    expect(reopened.code).toBe(0);
-    expect(banners(reopened.stdout)).toEqual(["▸ tdd  claude · interactive · resuming"]);
+    const revisited = await keylight("task", "run", "--from", "tdd", "--until", "tdd");
+    expect(revisited.code).toBe(0);
+    expect(banners(revisited.stdout)).toEqual(["▸ tdd  claude · interactive · resuming"]);
     expect(harness.launches()[0]?.argv).toEqual(["--resume", "tdd-session", "--add-dir", repo.folder("demo")]);
 
     const fresh = await keylight("task", "run", "--from", "tdd", "--until", "tdd", "--fresh");
@@ -464,7 +464,7 @@ describe.serial("going back to a step", () => {
     expect(readRecord(repo).step("tdd")).toMatchObject({ status: "done", session: { id: id } });
   });
 
-  test("--fresh starts an open step over, and only the first step of the run is reopened", async () => {
+  test("--fresh starts an open step over, and only the first step of the run is revisited", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     writeRecord(repo, {

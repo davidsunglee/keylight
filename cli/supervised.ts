@@ -23,7 +23,7 @@ import { type AnswerOutcome, type Retained, type Runner, type StepRecord, type S
 import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
 import { nextLine } from "./say";
-import { asksPerson, type ResolvedStep, resolveWorkflow, type Settings } from "./settings";
+import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, trackStep } from "./track";
 
@@ -74,19 +74,27 @@ interface HandedRange {
 }
 
 /**
- * The runner for the next step, in the checkout and with the CLI and harness
- * configuration of this one: a Rex pane starts from the login environment.
+ * The variables that give a program in a new pane the CLI and harness
+ * configuration of this process, as `env` arguments: a Rex pane starts from
+ * the login environment.
  */
-function runnerCommand(task: string, config: Config, range: HandedRange | undefined): string[] {
+export function paneEnv(config: Config): string[] {
   const homes = HARNESS_HOME_VARS.filter((name) => process.env[name]).map((name) => `${name}=${process.env[name]}`);
   return [
-    "env",
     `PATH=${process.env.PATH ?? ""}`,
     `KEYLIGHT_ROOT=${config.root}`,
     `KEYLIGHT_PORT=${config.port}`,
     `KEYLIGHT_CONFIG=${config.configDir}`,
     `KEYLIGHT_PUBLIC_URL=${config.publicUrl ?? ""}`,
     ...homes,
+  ];
+}
+
+/** The runner for the next step, in the checkout and with the configuration of this one. */
+function runnerCommand(task: string, config: Config, range: HandedRange | undefined): string[] {
+  return [
+    "env",
+    ...paneEnv(config),
     process.execPath,
     ENTRY,
     "task",
@@ -333,6 +341,58 @@ export function releaseStep(config: Config, settings: Settings, named: string | 
 }
 
 /**
+ * The session step a note reaches when none is named: the first not done
+ * whose session has not opened. The open step's session has had its opening
+ * message, and anything more for it is said in its pane.
+ */
+function nextSessionStep(record: TaskRecord, workflow: ResolvedWorkflow): string | undefined {
+  const waiting = ({ name, step }: ResolvedStep) =>
+    step.skill && !record.isDone(name) && record.step(name)?.status !== "open";
+  return workflow.steps.find(waiting)?.name;
+}
+
+/** Why a note cannot be kept for `name`, or null when a session of it is still to open in the run. */
+function noteRefusal(record: TaskRecord, workflow: ResolvedWorkflow, name: string): string | null {
+  const resolved = workflow.steps.find((step) => step.name === name);
+  if (!resolved) {
+    const steps = workflow.steps.map((step) => step.name).join(", ");
+    return `"${name}" is not a step of the ${workflow.workflow} workflow (${steps}).`;
+  }
+  if (!resolved.step.skill) return `${name} is a code step, and opens no session to take a note.`;
+  if (record.isDone(name))
+    return `${name} is done, and no session of it opens again in the run.\n${nextLine(`keylight step reopen ${name} --note TEXT`)}`;
+  if (record.step(name)?.status === "open") return `${name}'s session has opened already: say it in its pane.`;
+  return null;
+}
+
+/**
+ * `keylight step note`: keeps a note for the next session of a later step,
+ * the next session step to open unless one is named.
+ */
+export function noteStep(
+  config: Config,
+  settings: Settings,
+  named: string | undefined,
+  note: string,
+  forStep: string | undefined,
+): number {
+  if (!note.trim()) throw new TaskError(`a note needs some text.\n${nextLine('keylight step note "TEXT"')}`);
+  const repo = currentRepo();
+  const task = currentTask(repo, named);
+  const record = TaskRecord.openOrCreate(taskFolder(repo, config, task), { checkout: repo.checkout }, settings);
+  const workflow = record.resolved(settings);
+  const target = forStep ?? nextSessionStep(record, workflow);
+  if (!target) throw new TaskError(`${task} has no session step left to open, so nothing would take a note.`);
+  const refusal = noteRefusal(record, workflow, target);
+  if (refusal) throw new TaskError(refusal);
+  record.keepNote(target, note);
+  const waiting = record.notes(target).length;
+  const gets = waiting === 1 ? "it" : `all ${waiting} notes waiting for it, in order,`;
+  console.log(`Kept a note for ${target}. Its session gets ${gets} when it opens.`);
+  return 0;
+}
+
+/**
  * Concludes the step. A done step that has a next one ends its session for
  * the hand-off; the run's last keeps it open, since follow-up work happens
  * there, until the person quits it or the task continues on another workflow.
@@ -498,9 +558,10 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const previous = record.step(name);
   const replayed = replay(run, previous);
   if (replayed?.conclude) return finish(run, undefined, replayed.conclude);
-  record.openStep(name, { harness: launch.harness, id: session.id }, keptWord(run, previous, replayed));
-  if (!run.resumed) resetEvents(folder, name);
   const first = firstLaunch(run, previous, replayed);
+  const taken = first === session ? run.notes : [];
+  record.openStep(name, { harness: launch.harness, id: session.id }, keptWord(run, previous, replayed), taken);
+  if (!run.resumed) resetEvents(folder, name);
   let live = first && launchSession(run, first);
   // Past the launch, which throws when its program cannot be spawned, so a step that never starts leaves it open.
   if (record.retained) record.takeOverRetained();

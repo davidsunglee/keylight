@@ -40,7 +40,7 @@ describe("TaskRecord", () => {
     runner.openStep("research", { harness: "claude", id: "abc" });
 
     const reread = TaskRecord.open(folder.path)!;
-    expect(reread.note("tdd")).toBe("Use the retry design");
+    expect(reread.notes("tdd")).toEqual(["Use the retry design"]);
     expect(reread.step("research")).toMatchObject({ status: "open", session: { harness: "claude", id: "abc" } });
   });
 
@@ -60,7 +60,7 @@ describe("TaskRecord", () => {
         tdd: { status: "open", changedAt: at, session: { harness: "codex", id: "abc" } },
         worktree: { status: "done", changedAt: at },
       },
-      notes: { pr: "Mention the migration" },
+      notes: { pr: ["Mention the migration"] },
     });
   });
 
@@ -110,7 +110,7 @@ describe("TaskRecord", () => {
     writeFileSync(lock, "");
     utimesSync(lock, new Date(Date.now() - 5000), new Date(Date.now() - 5000));
     record.keepNote("prd", "broke in");
-    expect(TaskRecord.open(folder.path)?.note("prd")).toBe("broke in");
+    expect(TaskRecord.open(folder.path)?.notes("prd")).toEqual(["broke in"]);
     expect(existsSync(lock)).toBe(false);
   });
 

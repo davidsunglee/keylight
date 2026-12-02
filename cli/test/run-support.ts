@@ -32,7 +32,8 @@ function byStep<T>(repo: TempRepo, task: string, read: (record: TaskRecord, step
 }
 
 export const stepRecords = (repo: TempRepo, task = "demo") => byStep(repo, task, (record, step) => record.step(step));
-export const notesOf = (repo: TempRepo, task = "demo") => byStep(repo, task, (record, step) => record.note(step));
+export const notesOf = (repo: TempRepo, task = "demo") =>
+  byStep(repo, task, (record, step) => (record.notes(step).length ? record.notes(step) : undefined));
 
 interface StepFixture {
   /** Done unless given. */

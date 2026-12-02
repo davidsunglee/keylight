@@ -204,16 +204,16 @@ describe.serial("a note for the next step", () => {
     expect((await keylight("task", "run", "--until", "worktree")).code).toBe(0);
     expect(terminal.menus[0]?.[0]).toBe("Yes, proceed to the worktree");
     expect(terminal.questions[1]).toBe("Note for the implementation");
-    expect(notesOf(repo)).toEqual({ "implement-outline": "Run the review on every phase" });
+    expect(notesOf(repo)).toEqual({ "implement-outline": ["Run the review on every phase"] });
     const stepFacts = async () => (await statusFacts()).steps.at(-2);
     expect(await stepFacts()).toEqual({
       step: "implement-outline",
       status: "not started",
       launch: "claude · interactive",
-      note: "Run the review on every phase",
+      notes: ["Run the review on every phase"],
     });
 
-    readRecord(repo).openStep("implement-outline", { harness: "claude" });
+    readRecord(repo).openStep("implement-outline", { harness: "claude" }, {}, ["Run the review on every phase"]);
     expect(await stepFacts()).toEqual({ step: "implement-outline", status: "open" });
   });
 

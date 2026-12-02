@@ -66,6 +66,48 @@ export const step: Entity = {
         return releaseStep(config, loadSettings(config.configDir), task);
       },
     },
+    note: {
+      summary: "leave a note for a later step's session",
+      args: '"<text>"',
+      options: {
+        ...TASK,
+        step: { value: "STEP", about: "the session step it is for; default the next one to open" },
+      },
+      details: [
+        "The note waits in the task record and reaches the step's next session in its opening message, in a manual run too.",
+        "Several notes for one step all arrive, in the order given. Write a note that starts with a dash after --.",
+      ],
+      run: async ({ config, task, positionals, value }) => {
+        if (positionals.length !== 1) {
+          throw new TaskError(
+            `keylight step note takes the note as one quoted argument.\n${nextLine('keylight step note "TEXT"')}`,
+          );
+        }
+        const [{ loadSettings }, { noteStep }] = await Promise.all([import("../settings"), import("../supervised")]);
+        return noteStep(config, loadSettings(config.configDir), task, positionals[0]!, value("step"));
+      },
+    },
+    reopen: {
+      summary: "open a step's recorded session again in a further pane, outside the run",
+      args: "<step>",
+      options: {
+        ...TASK,
+        note: { value: "TEXT", about: "a message for the session to start from" },
+      },
+      details: [
+        "The pane opens below the running step's, or to the right of this one when no step runs, and closes when its session is quit.",
+        "Nothing about the task's progress changes. When the session is already open, says in which pane and opens nothing.",
+      ],
+      run: async ({ config, task, positionals, value }) => {
+        const [{ loadSettings }, { reopenStep }] = await Promise.all([import("../settings"), import("../reopen")]);
+        if (positionals.length !== 1) {
+          throw new TaskError(
+            `keylight step reopen takes the step to reopen.\n${nextLine("keylight step reopen --help")}`,
+          );
+        }
+        return reopenStep(config, loadSettings(config.configDir), task, positionals[0]!, value("note"));
+      },
+    },
     event: {
       summary: "append to the step's event log (run by its session's hooks)",
       args: "<prompt | turn-end | permission | tool-end>",

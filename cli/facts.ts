@@ -32,7 +32,8 @@ interface StepFacts {
   phases?: string;
   /** How a step not yet started will launch. */
   launch?: string;
-  note?: string;
+  /** What waits for the step's next session, oldest first. */
+  notes?: string[];
 }
 
 interface TaskFacts {
@@ -91,8 +92,8 @@ function stepFacts(resolved: ResolvedStep, current: boolean, record: TaskRecord,
   if (pane) facts.pane = paneFacts(pane, alive);
   if (recorded) Object.assign(facts, documentFacts(step, record.folder, settings));
   else facts.launch = launchLabel(resolved, record.folder);
-  const note = recorded?.status === "done" ? undefined : record.note(name);
-  if (note) facts.note = note;
+  const notes = recorded?.status === "done" ? [] : record.notes(name);
+  if (notes.length) facts.notes = notes;
   return facts;
 }
 

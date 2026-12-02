@@ -5,6 +5,7 @@
 // uses, with every option keylight itself can emit set. No session starts.
 
 import { HARNESSES, namingCommand, queueCommand, type Resumption, type SessionRequest } from "../harness";
+import { reopenedSession } from "../reopen";
 import type { Launch, Step } from "../settings";
 
 const MESSAGE = "MESSAGE";
@@ -14,6 +15,8 @@ interface Command {
   mode: string;
   argv: string[];
 }
+
+const LAUNCH = { model: "MODEL", effort: "EFFORT", permissions: "PERMISSIONS" };
 
 function sessionArgv(
   harness: Launch["harness"],
@@ -26,7 +29,7 @@ function sessionArgv(
     task: "TASK",
     folder: "/FOLDER",
     mode,
-    launch: { harness, model: "MODEL", effort: "EFFORT", permissions: "PERMISSIONS" },
+    launch: { harness, ...LAUNCH },
     supervised,
   };
   const request: SessionRequest = resume ? { ...target, resume } : { ...target, start: { skill: MESSAGE, parts: [] } };
@@ -43,6 +46,14 @@ const COMMANDS: Command[] = [
     {
       mode: `${harness} interactive, resumed with a message`,
       argv: sessionArgv(harness, "interactive", { id: SESSION, message: MESSAGE }),
+    },
+    {
+      mode: `${harness} reopened with a message`,
+      argv: reopenedSession(
+        { step: "STEP", task: "TASK", folder: "/FOLDER", launch: { harness, ...LAUNCH } },
+        SESSION,
+        MESSAGE,
+      ).argv,
     },
     ...(["headless", "interactive"] as const).flatMap((mode) => [
       { mode: `${harness} supervised ${mode}`, argv: sessionArgv(harness, mode, undefined, true) },

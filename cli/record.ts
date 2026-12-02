@@ -90,10 +90,13 @@ interface Stored {
   checkout: string;
   taskWorktree?: TaskWorktree;
   steps: Record<string, StepRecord>;
-  notes?: Record<string, string>;
+  /** Each step's notes in the order given; a record written before notes accumulated holds one as a string. */
+  notes?: Record<string, string[] | string>;
   runner?: Runner;
   supervisor?: Supervisor;
   retained?: Retained;
+  /** The pane each step's session was last reopened in by `keylight step reopen`, outside the run. */
+  reopened?: Record<string, string>;
   /** Why a supervised run could not start the next step. */
   stopped?: { problem: string; at: string };
 }
@@ -125,6 +128,11 @@ function writeStored(folder: string, stored: Stored) {
 }
 
 const now = () => new Date().toISOString();
+
+function notesIn(stored: Stored, step: string): string[] {
+  const notes = stored.notes?.[step];
+  return typeof notes === "string" ? [notes] : [...(notes ?? [])];
+}
 
 /** Runs `action` holding the folder's lock, which every change to the record takes for its read and write. */
 function withRecordLock<T>(folder: string, action: () => T): T {
@@ -280,8 +288,14 @@ export class TaskRecord {
     return this.stored.steps[name]?.status === "done";
   }
 
-  note(step: string): string | undefined {
-    return this.stored.notes?.[step];
+  /** The notes waiting for the next session of `step`, oldest first. */
+  notes(step: string): string[] {
+    return notesIn(this.stored, step);
+  }
+
+  /** The pane `step`'s session was last reopened in, which may have closed since. */
+  reopenedPane(step: string): string | undefined {
+    return this.stored.reopened?.[step];
   }
 
   /** Whether another process has changed the record since this one read it. */
@@ -317,16 +331,23 @@ export class TaskRecord {
   }
 
   /**
-   * Opens a step in a session, which takes the step's note: a note reaches one
-   * session. A runner resuming the session keeps what the person said about it:
-   * the answer that sent it back, which tells its deliveries since from the
-   * ones the person has seen, and the last release, which tells a hold since
-   * from one already handed back.
+   * Opens a step in a session, which takes the notes its opening carries, so a
+   * note reaches one session; a note kept since the session was prepared
+   * waits for the step's next one. A runner resuming the session keeps what
+   * the person said about it: the answer that sent it back, which tells its
+   * deliveries since from the ones the person has seen, and the last release,
+   * which tells a hold since from one already handed back.
    */
-  openStep(name: string, session: StepSession, kept: PersonsWord = {}) {
+  openStep(name: string, session: StepSession, kept: PersonsWord = {}, taken: string[] = []) {
     this.change((stored) => {
       stored.steps[name] = { status: "open", changedAt: now(), session, ...kept };
-      const { [name]: _taken, ...notes } = stored.notes ?? {};
+      const waiting = notesIn(stored, name);
+      for (const note of taken) {
+        const at = waiting.indexOf(note);
+        if (at !== -1) waiting.splice(at, 1);
+      }
+      const { [name]: _replaced, ...others } = stored.notes ?? {};
+      const notes = waiting.length ? { ...others, [name]: waiting } : others;
       stored.notes = Object.keys(notes).length ? notes : undefined;
       stored.stopped = undefined;
     });
@@ -461,10 +482,17 @@ export class TaskRecord {
     });
   }
 
-  /** Keeps a note for the next session of `step`. */
+  /** Adds a note for the next session of `step`, after any already waiting for it. */
   keepNote(step: string, note: string) {
     this.change((stored) => {
-      stored.notes = { ...stored.notes, [step]: note };
+      stored.notes = { ...stored.notes, [step]: [...notesIn(stored, step), note] };
+    });
+  }
+
+  /** Records the pane `step`'s session has been reopened in. Nothing else about the task changes. */
+  recordReopened(step: string, pane: string) {
+    this.change((stored) => {
+      stored.reopened = { ...stored.reopened, [step]: pane };
     });
   }
 

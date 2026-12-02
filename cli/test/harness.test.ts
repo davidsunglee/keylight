@@ -309,7 +309,8 @@ describe.serial("check:harness", () => {
     );
     expect(result.stdout).toContain("ok    codex headless: -m -c -s --add-dir  (`codex exec --help`)");
     expect(result.stdout).toContain("ok    codex waking a supervisor: --thread --message  (`codex queue --help`)");
-    expect(result.stdout.trim().split("\n")).toHaveLength(18);
+    expect(result.stdout).toContain("ok    codex reopened with a message: -m -c -s --add-dir  (`codex resume --help`)");
+    expect(result.stdout.trim().split("\n")).toHaveLength(20);
     expect(harness.launches()).toEqual([]);
   });
 

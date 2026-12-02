@@ -85,7 +85,11 @@ export function gatePrompt(stepName: string, gate: string, cwd: string, config: 
 const UNATTENDED =
   "Nobody is watching this session. Finish the skill without asking questions; where it tells you to wait for the user, stop and say why.";
 
-const noteLine = (note: string) => `A note from the user for this step: ${note}`;
+/** The notes waiting for a step, as one part of its session's message, or undefined when there are none. */
+function notesMessage(notes: string[]): string | undefined {
+  if (notes.length <= 1) return notes[0] && `A note from the user for this step: ${notes[0]}`;
+  return ["Notes from the user for this step, in the order given:", ...notes.map((note) => `- ${note}`)].join("\n");
+}
 
 /** A new session's opening message after the skill to run. */
 function openingParts(
@@ -94,13 +98,14 @@ function openingParts(
   cwd: string,
   config: Config,
   values: Record<string, string>,
-  note: string | undefined,
+  notes: string[],
 ): string[] {
   const parts: string[] = [];
   if (step.prompt) parts.push(fill(step.prompt.trim(), values));
   const added = promptFile(name, cwd, config);
   if (added) parts.push(added);
-  if (note) parts.push(noteLine(note));
+  const noted = notesMessage(notes);
+  if (noted) parts.push(noted);
   if (step.mode === "headless") parts.push(UNATTENDED);
   return parts;
 }
@@ -132,6 +137,8 @@ export interface SessionRun {
   session: PreparedSession;
   /** Whether the session resumes the step's recorded one. */
   resumed: boolean;
+  /** The notes `session` carries, which opening the step with it takes. */
+  notes: string[];
   /** The step's environment, with what the harness reads on top. */
   env: Record<string, string>;
   /** The run's next step, if any. */
@@ -273,14 +280,14 @@ function sessionRequest(
   ctx: RunContext,
   entry: EntryMode,
   mode: RunMode,
+  notes: string[],
 ): SessionRequest {
   const { name, step } = resolved;
   const { record } = ctx;
-  const note = record.note(name);
   const target = requestTarget(resolved, launch, ctx);
   const resume = resumedSession(resolved, launch, ctx, entry, mode);
-  if (resume)
-    return mode.request({ ...target, resume: { id: resume, ...(note && { message: noteLine(note) }) } }, step);
+  const noted = notesMessage(notes);
+  if (resume) return mode.request({ ...target, resume: { id: resume, ...(noted && { message: noted }) } }, step);
   const values = {
     task: ctx.task,
     link: join(LINK_DIR, ctx.task),
@@ -289,7 +296,7 @@ function sessionRequest(
     base_commit: record.taskWorktree?.baseCommit ?? "<base commit>",
     skills: SKILLS_DIR,
   };
-  const parts = openingParts(name, step, existsSync(cwd) ? cwd : record.checkout, ctx.config, values, note);
+  const parts = openingParts(name, step, existsSync(cwd) ? cwd : record.checkout, ctx.config, values, notes);
   return mode.request({ ...target, start: { skill: step.skill!, parts } }, step);
 }
 
@@ -339,11 +346,11 @@ const manualRun: RunMode = {
   recovery: "keylight task run",
   resumes: (step) => step.mode === "interactive",
   request: (request) => request,
-  async runSession({ name, step, launch, cwd, session, env, ctx, conclude }) {
+  async runSession({ name, step, launch, cwd, session, notes, env, ctx, conclude }) {
     // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
     if (step.mode === "interactive" && !(process.stdin.isTTY && process.stdout.isTTY))
       return { problem: "it is interactive, and there is no terminal for its session" };
-    ctx.record.openStep(name, { harness: launch.harness, id: session.id });
+    ctx.record.openStep(name, { harness: launch.harness, id: session.id }, {}, notes);
     const result = await HARNESSES[launch.harness].run(session, { cwd, env, log: () => logFile(ctx, name) });
     if (result.id) ctx.record.recordSession(name, result.id);
     return result.problem ?? conclude();
@@ -360,12 +367,14 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
   const missing = step.in === "worktree" && !run.dryRun ? worktreeProblem(ctx.record) : null;
   if (missing) return missing;
   const cwd = stepCwd(step, ctx.record);
-  const request = sessionRequest(resolved, launch, cwd, ctx, run.entry, mode);
+  // For the notes kept since the record was last read, such as from the supervisor.
+  ctx.record.reload();
+  const notes = ctx.record.notes(name);
+  const request = sessionRequest(resolved, launch, cwd, ctx, run.entry, mode, notes);
   const session = HARNESSES[launch.harness].prepare(request);
 
   console.log(`\n${bold(`▸ ${name}`)}  ${dim(session.label)}`);
-  const note = ctx.record.note(name);
-  if (note) console.log(dim(`  note: ${note}`));
+  for (const note of notes) console.log(dim(`  note: ${note}`));
   if (run.dryRun) {
     printDryRun(cwd, session);
     return "done";
@@ -380,6 +389,7 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
     cwd,
     session,
     resumed: request.resume !== undefined,
+    notes,
     env,
     next: run.next,
     ctx,
