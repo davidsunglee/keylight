@@ -50,8 +50,8 @@ export const step: Entity = {
       summary: "hand a held autonomous step back, so it concludes once it delivers",
       options: TASK,
       details: [
-        "Typing in an autonomous step's pane holds it: it is not concluded until the person hands it back.",
-        "A step that has already delivered and ended its turn concludes at once; typing again holds it again.",
+        "Typing in an autonomous step's pane holds it: it is not concluded until the person hands it back, quits its session or answers done.",
+        "A released step concludes once it has delivered and its turn has ended, at once when that has already happened; typing again holds it again.",
       ],
       run: async ({ config, task }) => {
         const [{ loadSettings }, { releaseStep }] = await Promise.all([import("../settings"), import("../supervised")]);

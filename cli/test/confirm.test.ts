@@ -183,10 +183,29 @@ describe.serial("confirming a step from the supervisor", () => {
     await eventually(() => stepRecords(repo)["structure-outline"]?.state?.is === "delivered", "the delivery");
     expect((await keylight("step", "answer", "done-stop")).code).toBe(0);
     await eventually(() => stepRecords(repo)["structure-outline"]?.status === "done", "the step to be done");
+    await eventually(
+      () => rex.statuses("block:fake-1").at(-1)?.msg === "structure-outline is done, and its session stays open",
+      "Rex to show the workflow done",
+    );
     harness.cue("quit");
     await eventually(() => !rex.alive("block:fake-1"), "the pane to close");
     expect(rex.screen("block:fake-1")).toContain("demo: the two workflow is complete.");
     expect((await wait()).stdout).toBe("demo: the two workflow is finished.\n");
+  }, 30_000);
+
+  test("done on a last step whose session was quit reports the workflow done without a session", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, TWO);
+    const { harness, rex } = fixture;
+    writeRecord(repo, done("tdd"), { workflow: "two" });
+    const document = { "04-structure-outline-demo.md": "# Outline\n" };
+    harness.plan({ "structure-outline": [{ session: [{ hook: "prompt" }, { write: document }, { exit: 0 }] }] });
+
+    await keylight("step", "open");
+    await eventually(() => stepRecords(repo)["structure-outline"]?.state?.is === "delivered", "the quit delivery");
+    expect((await keylight("step", "answer", "done")).code).toBe(0);
+    await eventually(() => !rex.alive("block:fake-1"), "the pane to close");
+    expect(rex.statuses("block:fake-1").at(-1)).toMatchObject({ state: "done", msg: "structure-outline is done" });
   }, 30_000);
 
   test("an answer is refused when no step is open, or when it is none of the three", async () => {

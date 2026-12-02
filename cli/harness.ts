@@ -243,10 +243,10 @@ function openingMessage(invocation: string, { parts }: Opening): string {
 }
 
 function claudeHooks(): string {
-  const hooks = Object.fromEntries(
-    HOOK_KINDS.map((kind) => [HOOK_EVENTS[kind], [{ hooks: [{ type: "command", command: hookCommand(kind) }] }]]),
-  );
-  return JSON.stringify({ hooks });
+  const hook = (kind: HookKind) => [{ hooks: [{ type: "command", command: hookCommand(kind) }] }];
+  const hooks = Object.fromEntries(HOOK_KINDS.map((kind) => [HOOK_EVENTS[kind], hook(kind)]));
+  // A tool call that fails, such as a command exiting nonzero, fires this in place of PostToolUse.
+  return JSON.stringify({ hooks: { ...hooks, PostToolUseFailure: hook("tool-end") } });
 }
 
 /** A one-shot session takes no input and exits at the end of its turn: a manual run's headless step. */

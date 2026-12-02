@@ -140,6 +140,7 @@ describe("preparing a supervised session", () => {
       Stop: [{ hooks: [{ type: "command", command: "keylight step event turn-end" }] }],
       PermissionRequest: [{ hooks: [{ type: "command", command: "keylight step event permission" }] }],
       PostToolUse: [{ hooks: [{ type: "command", command: "keylight step event tool-end" }] }],
+      PostToolUseFailure: [{ hooks: [{ type: "command", command: "keylight step event tool-end" }] }],
     },
   });
   const CODEX_HOOKS = [

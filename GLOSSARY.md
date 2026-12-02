@@ -105,7 +105,7 @@ The person's word, given through the supervisor with `keylight step answer`, on 
 A supervised run's runner opening the next step's pane as it exits.
 
 **Hold**:
-The state of an autonomous step the person typed into, which is not concluded until they hand it back with `keylight step release`.
+The state of an autonomous step the person typed into, which is not concluded until they hand it back with `keylight step release`, quit its session, or answer done.
 _Avoid_: pause, steer lock
 
 **Stall**:

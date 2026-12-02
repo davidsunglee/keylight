@@ -186,7 +186,7 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
   appendEvent(folder, name, { event: "delivery", session: harness.sessionId(env) });
   const then = asksPerson(step)
     ? "Once this turn ends, it waits for the person to confirm it in the supervisor."
-    : "keylight concludes it once this turn ends.";
+    : "keylight concludes it once this turn ends, or, if the person typed into this session, once they hand it back.";
   console.log(`${name} is delivered. ${then}`);
   return 0;
 }
@@ -251,14 +251,13 @@ export function answerStep(config: Config, settings: Settings, named: string | u
 export function releaseStep(config: Config, settings: Settings, named: string | undefined): number {
   const { record, step } = findOpenStep(config, settings, named, "to release");
   if (step.step.mode !== "headless") {
+    const refusal = `${step.name} is interactive: typing in it holds nothing, so there is nothing to release.`;
     throw new TaskError(
-      `${step.name} is interactive: it waits for the person's answer, not a release.\n${nextLine("keylight step answer <done | done-stop | open>")}`,
+      asksPerson(step.step) ? `${refusal}\n${nextLine("keylight step answer <done | done-stop | open>")}` : refusal,
     );
   }
   record.recordRelease(step.name);
-  const state = record.step(step.name)?.state;
-  const then = state?.is === "held" && state.delivered ? "concludes it" : "concludes it once it delivers";
-  acknowledge(record, `Released ${step.name}`, then);
+  acknowledge(record, `Released ${step.name}`, "concludes it once it has delivered and its turn has ended");
   return 0;
 }
 
@@ -269,10 +268,14 @@ export function releaseStep(config: Config, settings: Settings, named: string | 
  */
 async function finish(run: SessionRun, live: LiveSession | undefined, answer: "done" | "done-stop"): Promise<Outcome> {
   const outcome = run.conclude({ outcome: answer });
-  const kept = run.next === undefined && (outcome === "done" || outcome === "done-stop");
-  if (kept) reportStatus({ state: "done", message: `${run.name} is done, and its session stays open` }, title(run));
-  if (kept) await live?.child.exited;
-  else if (live?.running) await live.child.end();
+  const last = run.next === undefined && (outcome === "done" || outcome === "done-stop");
+  if (!last) {
+    if (live?.running) await live.child.end();
+    return outcome;
+  }
+  const kept = live?.running ? ", and its session stays open" : "";
+  reportStatus({ state: "done", message: `${run.name} is done${kept}` }, title(run));
+  await live?.child.exited;
   return outcome;
 }
 
@@ -413,6 +416,12 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   }
 }
 
+/** Reports to Rex that the run stopped, at `step` when it names one. */
+function reportStopped(ctx: RunContext, step: string | undefined, problem: string) {
+  const status = programStatus(step ?? ctx.task, { is: "problem", problem });
+  reportStatus(status, step ? `${ctx.task} · ${step}` : ctx.task);
+}
+
 export const supervisedRun: RunMode = {
   begin(ctx: RunContext) {
     const pane = currentPane();
@@ -446,13 +455,12 @@ export const supervisedRun: RunMode = {
     const problem = openNextPane(ctx, next, until, interactive && endedByPerson(ctx, ended));
     if (!problem) return "handed-off";
     ctx.record.recordStop(`${next} could not start: ${problem}`);
+    reportStopped(ctx, next, problem);
     return { problem, next: "keylight step open" };
   },
   stopped(ctx, step, problem) {
-    if (step && ctx.record.step(step)?.status === "open") {
-      const state: StepState = { is: "problem", problem };
-      ctx.record.recordState(step, state);
-      reportStatus(programStatus(step, state), `${ctx.task} · ${step}`);
-    } else ctx.record.recordStop(step ? `${step} could not start: ${problem}` : problem);
+    if (step && ctx.record.step(step)?.status === "open") ctx.record.recordState(step, { is: "problem", problem });
+    else ctx.record.recordStop(step ? `${step} could not start: ${problem}` : problem);
+    reportStopped(ctx, step, problem);
   },
 };

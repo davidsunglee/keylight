@@ -172,7 +172,8 @@ describe("keylight step deliver", () => {
     appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
     expect(await keylight("step", "deliver")).toEqual({
       code: 0,
-      stdout: "research-questions is delivered. keylight concludes it once this turn ends.\n",
+      stdout:
+        "research-questions is delivered. keylight concludes it once this turn ends, or, if the person typed into this session, once they hand it back.\n",
       stderr: "",
     });
     expect(readEvents(folder, "research-questions")).toEqual([
