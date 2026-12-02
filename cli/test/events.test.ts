@@ -194,6 +194,19 @@ describe("keylight step deliver", () => {
     expect(readEvents(folder, "tdd")[0]).toMatchObject({ event: "delivery", session: "thread-9" });
   });
 
+  test("tells an interactive step that asks no answer it concludes at turn end, without a release", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    writeWorkflows(repo, "steps:\n  tdd: { confirm: false }\n");
+    writeRecord(repo, {});
+    const folder = repo.folder("demo");
+    appendFileSync(join(folder, "03-tdd-demo.md"), "# TDD\n");
+    using _session = inSession(folder, "tdd", { KEYLIGHT_HARNESS: "claude", CLAUDE_CODE_SESSION_ID: "s1" });
+
+    expect((await keylight("step", "deliver")).stdout).toBe(
+      "tdd is delivered. keylight concludes it once this turn ends.\n",
+    );
+  });
+
   test("is refused outside a supervised session, and for a step the workflow does not have", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeWorkflows(repo, "workflows:\n  short: [research]\n");
