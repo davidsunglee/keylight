@@ -11,7 +11,7 @@
 
 import { join } from "node:path";
 import type { Config } from "./config";
-import { ConfigError, TaskError } from "./errors";
+import { TaskError } from "./errors";
 import { appendEvent, readEvents, resetEvents } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import { HARNESS_HOME_VARS, type StartedSession, startSession, stepHarness } from "./harness";
@@ -19,7 +19,7 @@ import { type Runner, type StepRecord, TaskRecord } from "./record";
 import { currentPane, isPaneAlive, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
 import { nextLine } from "./say";
-import { loadSettings, type Settings } from "./settings";
+import type { Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { deriveStepState, scaled, trackStep } from "./track";
 
@@ -185,20 +185,6 @@ function finishedBefore({ name, step, session, ctx }: SessionRun, previous: Step
   return replayed.conclude && replayed.session === session.id;
 }
 
-/**
- * Why the next pane's runner would fail before it could record a stop: it
- * reads the settings again, which may have been edited during this step.
- */
-function settingsProblem(ctx: RunContext): string | null {
-  try {
-    const { workflows } = loadSettings(ctx.config.configDir);
-    return workflows[ctx.record.workflow] ? null : `the settings no longer define the ${ctx.record.workflow} workflow`;
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    return `the settings cannot be read: ${err.message}`;
-  }
-}
-
 /** Opens the pane for `next` below this one, or returns why none could be. */
 function openNextPane(ctx: RunContext, next: string, until: string): string | null {
   // Claimed before the split, so the new pane's runner can take the task even if it starts before the split returns.
@@ -260,7 +246,7 @@ export const supervisedRun: RunMode = {
   },
   runSession,
   async afterStep(ctx, next, until) {
-    const problem = settingsProblem(ctx) ?? openNextPane(ctx, next, until);
+    const problem = openNextPane(ctx, next, until);
     if (!problem) return "handed-off";
     ctx.record.recordStop(`${next} could not start: ${problem}`);
     return { problem, next: "keylight step open" };
