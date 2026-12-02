@@ -57,7 +57,11 @@ describe("notes in the task record", () => {
     const script = `
       const { TaskRecord } = await import(${JSON.stringify(join(import.meta.dir, "../record.ts"))});
       const record = TaskRecord.open(process.argv[1]);
-      for (let i = 0; i < 20; i++) record.keepNote("tdd", process.argv[2] + "-" + i);
+      for (let i = 0; i < 20; i++) {
+        const note = process.argv[2] + "-" + i;
+        record.keepNote("tdd", note);
+        while (TaskRecord.open(process.argv[1]).notes("tdd").includes(note)) Bun.sleepSync(1);
+      }
     `;
     const writers = ["a", "b", "c"].map((name) =>
       Bun.spawn([process.execPath, "-e", script, folder.path, name], { stderr: "inherit" }),
@@ -78,8 +82,8 @@ describe("notes in the task record", () => {
       await Bun.sleep(1);
     }
     expect(await exited).toEqual([0, 0, 0]);
-    // Notes were kept after an open had taken some, so the writers and the opens interleaved.
-    expect(opensTakingNotes).toBeGreaterThan(1);
+    // Each writer keeps its next note only once an open has taken its last, so at most three notes wait at a time.
+    expect(opensTakingNotes).toBeGreaterThanOrEqual(20);
     const all = [...delivered, ...TaskRecord.open(folder.path)!.notes("tdd")];
     expect(all.toSorted()).toEqual(
       ["a", "b", "c"].flatMap((name) => [...Array(20).keys()].map((i) => `${name}-${i}`)).toSorted(),

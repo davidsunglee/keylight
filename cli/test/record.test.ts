@@ -163,6 +163,36 @@ describe("TaskRecord", () => {
     expect(TaskRecord.open(folder.path)?.stopped).toBeUndefined();
   });
 
+  test("the running step is the runner's, a code step or an open one, and a runner keeping a done step's session runs none", () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    for (const name of ["research-questions", "research", "tdd", "structure-outline"]) record.finishStep(name);
+    const workflow = record.resolved(settings);
+    record.takeRunner("block:1", () => null);
+    expect(record.runningStep(workflow)).toMatchObject({ name: "worktree", pane: "block:1" });
+
+    record.recordTaskWorktree({ path: folder.path, baseCommit: "base" }, settings);
+    expect(record.runningStep(workflow)).toBeUndefined();
+    record.openStep("implement-outline", { harness: "claude", id: "i1" });
+    expect(record.runningStep(workflow)).toMatchObject({ name: "implement-outline", pane: "block:1" });
+
+    record.recordRetained("block:1", "pr");
+    expect(record.runningStep(workflow)).toBeUndefined();
+  });
+
+  test("a step's new session forgets the pane its old one was reopened in, and its resumption keeps it", () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    record.openStep("research", { harness: "claude", id: "r1" });
+    record.finishStep("research");
+    record.recordReopened("research", "block:2");
+
+    record.openStep("research", { harness: "claude", id: "r1" });
+    expect(TaskRecord.open(folder.path)?.reopenedPane("research")).toBe("block:2");
+    record.openStep("research", { harness: "claude" });
+    expect(TaskRecord.open(folder.path)?.reopenedPane("research")).toBeUndefined();
+  });
+
   test("a retarget keeps the part of the target another process changed meanwhile", () => {
     using folder = tempDir();
     const stale = TaskRecord.create(folder.path, TARGET, settings)!;

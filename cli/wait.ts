@@ -102,10 +102,10 @@ export function taskCondition(
     return { key: `finished:${record.workflow}`, line: `${task}: the ${record.workflow} workflow is finished.` };
   const { name } = current;
   const open = record.step(name)?.status === "open" ? record.step(name) : undefined;
-  const runner = record.runner;
-  if (open && runner?.pane && alive(runner.pane))
-    return open.changedAt < runner.since ? null : openStepCondition(current, record, settings, runner.pane);
-  if (runnerTaken(undefined, alive)(runner, record.retained)) return null;
+  const running = record.runningStep(workflow);
+  if (open && running && alive(running.pane))
+    return open.changedAt < running.since ? null : openStepCondition(current, record, settings, running.pane);
+  if (runnerTaken(undefined, alive)(record.runner, record.retained)) return null;
   const why = record.stopped;
   if (open?.state?.is === "problem" && !why) return openStepCondition(current, record, settings, "");
   if (open && !why)

@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { done, readRecord, writeRecord } from "./run-support";
+import { done, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
 import { PAIR, SUPERVISOR, supervised } from "./supervised-support";
 import { eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
 
@@ -155,6 +155,51 @@ describe.serial("keylight step reopen", () => {
       `keylight: implement-outline's session cannot reopen: it runs in the task worktree, which is no longer at ${gone}.\nNext:  keylight task worktree\n`,
     );
     expect(rex.splits()).toHaveLength(1);
+  }, 30_000);
+
+  test("opens below the runner setting up the task worktree, and gives a kept session's runner no step a run opened since", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo);
+    const { rex } = fixture;
+    rex.plan([{ idle: true }]);
+    const sessions = { research: "r1", tdd: "t1", "structure-outline": "s1" };
+    const recorded = Object.entries(sessions).map(([name, session]) => [name, { harness: "claude" as const, session }]);
+    writeRecord(repo, { "research-questions": {}, ...Object.fromEntries(recorded) });
+    const runner = rex.standIn();
+    readRecord(repo).takeRunner(runner, () => null);
+
+    expect((await keylight("step", "reopen", "research")).stdout).toBe(
+      `Reopened research's session in pane block:fake-1, below pane ${runner}.\n`,
+    );
+    readRecord(repo).recordRetained(runner, "structure-outline");
+    readRecord(repo).openStep("tdd", { harness: "claude", id: "t1" });
+    expect((await keylight("step", "reopen", "tdd")).stderr).toBe(
+      "keylight: tdd is open, and its runner resumes its session.\nNext:  keylight step open\n",
+    );
+    const status = await statusFacts();
+    expect(status.needs).toBe("tdd is open, and no runner is running it.");
+    expect(status.steps.find(({ step }: { step: string }) => step === "tdd")).not.toHaveProperty("pane");
+    expect((await keylight("step", "reopen", "structure-outline")).stdout).toBe(
+      `structure-outline's session is already open, in pane ${runner}.\n`,
+    );
+    expect(rex.splits()).toHaveLength(1);
+  }, 30_000);
+
+  test("reopens a session of a workflow taken out of the settings once the task finished", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo);
+    const { rex } = fixture;
+    rex.plan([{ idle: true }]);
+    writeRecord(
+      repo,
+      { "research-questions": {}, research: { harness: "claude", session: "r1" } },
+      { workflow: "pair" },
+    );
+    writeWorkflows(repo, "");
+
+    expect((await keylight("step", "reopen", "research")).stdout).toBe(
+      "Reopened research's session in pane block:fake-1, on the right.\n",
+    );
   }, 30_000);
 
   test("refuses a step without a recorded session, an open step whose runner has gone, and a pane outside Rex", async () => {
