@@ -21,7 +21,7 @@ import { PING_PATH, type Ping } from "../../viewer/server";
 import { runCommand } from "../commands";
 import { ensureTask } from "../task";
 import type { Act, Launch, Run } from "./fakes/harness";
-import type { Split, SplitAct } from "./fakes/rex";
+import type { QueryAct, Split, SplitAct } from "./fakes/rex";
 import { home as homeDir, removeAfterRun, terminal } from "./preload";
 
 export const ENTRY = join(import.meta.dir, "..", "keylight.ts");
@@ -254,8 +254,8 @@ export function fakeHarness(): FakeHarness {
 }
 
 export interface FakeRex extends Disposable {
-  /** What the fake does for each split, in order. */
-  plan(acts: SplitAct[]): void;
+  /** What the fake does for each split, and for each liveness query, in order. */
+  plan(acts: SplitAct[], queries?: QueryAct[]): void;
   /** Every split so far, oldest first. */
   splits(): Split[];
   /** Whether the pane's command still runs. */
@@ -296,7 +296,8 @@ export function fakeRex(home: string): FakeRex {
     }
   };
   return {
-    plan: (acts) => writeFileSync(join(dir, "plan.json"), JSON.stringify({ split: acts })),
+    plan: (acts, queries = []) =>
+      writeFileSync(join(dir, "plan.json"), JSON.stringify({ split: acts, query: queries })),
     splits: () => readLines<Split>(join(dir, "splits.jsonl")),
     alive: (pane) =>
       existsSync(paneFile(pane, "pid")) && isRunning(Number(readFileSync(paneFile(pane, "pid"), "utf8"))),

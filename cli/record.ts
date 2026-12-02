@@ -436,6 +436,13 @@ export class TaskRecord {
     });
   }
 
+  /** Gives up `claim`, for which no pane is to be opened, unless a runner has taken the place since. */
+  dropClaim(claim: Runner) {
+    this.change((stored) => {
+      if (stored.runner?.since === claim.since && !stored.runner.pane) stored.runner = undefined;
+    });
+  }
+
   /** Records why a supervised run could not start the next step, and gives up a claim no pane took. */
   recordStop(problem: string) {
     this.change((stored) => {

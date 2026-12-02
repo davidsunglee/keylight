@@ -27,8 +27,8 @@ export function findDocument(folder: string, kind: string, settings: Settings): 
 
 /**
  * Where documents are carried from: a task's folder, and its steps in the
- * order they write their documents: those it has done, in the order it did
- * them, then the rest of its workflow's.
+ * order they write their documents: its workflow's, with those it finished
+ * under an earlier workflow where it finished them.
  */
 export interface CarrySource {
   task: string;
