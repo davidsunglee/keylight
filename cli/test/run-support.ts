@@ -1,4 +1,4 @@
-// What the `keylight run` test files share: building and reading a task's record, and reading a run's output.
+// What the `keylight task run` test files share: building and reading a task's record, and reading a run's output.
 
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

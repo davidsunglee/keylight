@@ -1,4 +1,4 @@
-// Settings: the workflows, steps and profiles that say what `keylight run`
+// Settings: the workflows, steps and profiles that say what `keylight task run`
 // executes and how each session is launched. Built-in definitions live in
 // workflows.yaml beside this file; <config>/workflows.yaml overrides them.
 

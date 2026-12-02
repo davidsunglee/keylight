@@ -1,4 +1,4 @@
-// `keylight run` end to end: fake `claude` and `codex` executables stand in
+// `keylight task run` end to end: fake `claude` and `codex` executables stand in
 // for the sessions, so each case sees which steps run in which order, what
 // each session was launched with, and what the runner records and reports.
 
@@ -29,7 +29,7 @@ const UNATTENDED =
   "Nobody is watching this session. Finish the skill without asking questions; where it tells you to wait for the user, stop and say why.";
 const DESIGN = ["research-questions", "research", "tdd", "structure-outline", "worktree", "implement-outline", "pr"];
 
-describe.serial("keylight run", () => {
+describe.serial("keylight task run", () => {
   test("keeps the Rex pane it runs in from its sessions and checks", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
@@ -37,7 +37,7 @@ describe.serial("keylight run", () => {
     harness.plan({ "research-questions": [{ replay: HEADLESS, write: { "01-research-questions-demo.md": "" } }] });
     writeWorkflows(repo, 'steps:\n  research-questions:\n    check: test -z "$REX_SERVER$REX_BLOCK$REX_SESSION"\n');
 
-    expect(await keylight("run", "--until", "research-questions")).toMatchObject({ code: 0, stderr: "" });
+    expect(await keylight("task", "run", "--until", "research-questions")).toMatchObject({ code: 0, stderr: "" });
     const [launch] = harness.launches() as [Launch];
     for (const key of ["REX_SERVER", "REX_BLOCK", "REX_SESSION"]) expect(launch.env).not.toHaveProperty(key);
   });
@@ -52,7 +52,7 @@ describe.serial("keylight run", () => {
     });
     using _terminal = atTerminal([""]);
 
-    const result = await keylight("run", "--until", "tdd");
+    const result = await keylight("task", "run", "--until", "tdd");
     expect(result.code).toBe(0);
     expect(result.stderr).toBe("");
     expect(banners(result.stdout)).toEqual([
@@ -119,7 +119,7 @@ describe.serial("keylight run", () => {
       "research-questions": [{ replay: SUBAGENT, write: { "01-research-questions-demo.md": "" } }],
     });
 
-    const result = await keylight("run", "--until", "research-questions");
+    const result = await keylight("task", "run", "--until", "research-questions");
     expect(result.code).toBe(0);
     const out = plain(result.stdout);
     expect(out).toContain(
@@ -158,7 +158,7 @@ describe.serial("keylight run", () => {
       tdd: [{ write: { "03-tdd-demo.md": "" } }],
     });
 
-    const result = await keylight("run", "--until", "tdd");
+    const result = await keylight("task", "run", "--until", "tdd");
     expect(result.code).toBe(0);
     const [questions, research, tdd] = harness.launches() as [Launch, Launch, Launch];
     expect(questions.argv).not.toContain("--model");
@@ -181,7 +181,7 @@ describe.serial("keylight run", () => {
       two: [{ replay: HEADLESS }],
     });
 
-    const result = await keylight("run");
+    const result = await keylight("task", "run");
     expect(result).toMatchObject({ code: 0, stderr: "" });
     expect(harness.launches().map(stepOf)).toEqual(["one", "two"]);
     expect(result.stdout).toEndWith("\ndemo: the pair workflow is complete.\n");
@@ -196,7 +196,7 @@ describe.serial("keylight run", () => {
     writeFileSync(join(repo.folder("demo"), "04-structure-outline-demo.md"), "");
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
 
-    const result = await keylight("run", "--until", "tdd");
+    const result = await keylight("task", "run", "--until", "tdd");
     expect(banners(result.stdout)).toEqual(["▸ tdd  claude · interactive"]);
     const record = readRecord(repo);
     expect([record.workflow, record.profile, record.checkout]).toEqual(["design", "default", repo.checkout]);
@@ -211,11 +211,11 @@ describe.serial("keylight run", () => {
     writeRecord(repo, done("research-questions", "research"));
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
 
-    await keylight("run", "--profile", "other", "--until", "tdd");
+    await keylight("task", "run", "--profile", "other", "--until", "tdd");
     expect(valueAfter(harness.launches()[0] as Launch, "--model")).toBe("sonnet");
     expect(readRecord(repo).profile).toBe("other");
 
-    expect(await keylight("run", "--workflow", "nope")).toEqual({
+    expect(await keylight("task", "run", "--workflow", "nope")).toEqual({
       code: 1,
       stdout: documents(repo),
       stderr: 'keylight: no workflow named "nope". Known: direct, design, product\n',
@@ -231,7 +231,7 @@ describe.serial("keylight run", () => {
     writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline"));
     const before = readFileSync(join(repo.folder("demo"), ".keylight.json"), "utf8");
 
-    const result = await keylight("run", "--dry-run", "--profile", "default");
+    const result = await keylight("task", "run", "--dry-run", "--profile", "default");
     // The plan prints shell words, so a temp path with a space or quote is quoted.
     const path = repo.folder("demo");
     const folder = /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
@@ -266,19 +266,19 @@ describe.serial("keylight run", () => {
     const path = join(repo.home, ".keylight/workspaces/demo/demo-repo");
     writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline", "worktree"));
 
-    expect(await keylight("run")).toEqual({
+    expect(await keylight("task", "run")).toEqual({
       code: 1,
       stdout: `${documents(repo)}demo  design workflow · default profile\n`,
       stderr:
         "\nkeylight: implement-outline is not finished: it runs in the task worktree, and the worktree step has not run.\n" +
-        "Next:  keylight run\n",
+        "Next:  keylight task run\n",
     });
     expect(harness.launches()).toEqual([]);
 
     writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline"));
     harness.plan({ pr: [{ replay: HEADLESS, write: { "05-pr-description-demo.md": "" } }] });
     using _terminal = atTerminal([""]);
-    const result = await keylight("run");
+    const result = await keylight("task", "run");
     expect(result.code).toBe(0);
     const base = git(repo.checkout, "rev-parse", "HEAD");
     expect(plain(result.stdout)).toStartWith(
@@ -320,7 +320,7 @@ describe.serial("keylight run", () => {
     mkdirSync(join(repo.configDir, "prompts"));
     writeFileSync(join(repo.configDir, "prompts/note.md"), "  Personal addition.\n");
 
-    await keylight("run", "--fresh");
+    await keylight("task", "run", "--fresh");
     const filled =
       `Task demo in .artifacts/tasks/demo, folder ${repo.folder("demo")}, worktree <task worktree>, base <base commit>.\n` +
       `Skills ${SKILLS}, unknown {{ nope }}.`;
@@ -328,7 +328,7 @@ describe.serial("keylight run", () => {
 
     mkdirSync(join(repo.checkout, ".keylight/prompts"), { recursive: true });
     writeFileSync(join(repo.checkout, ".keylight/prompts/note.md"), "Repository addition.");
-    await keylight("run", "--fresh", "--from", "note");
+    await keylight("task", "run", "--fresh", "--from", "note");
     expect(harness.launches()[1]?.argv[0]).toBe(`/kl:note\n\n${filled}\n\nRepository addition.`);
   });
 });
@@ -345,7 +345,7 @@ describe.serial("finishing a step", () => {
     "",
   ].join("\n");
   const notFinished = (step: string, why: string) =>
-    `\nkeylight: ${step} is not finished: ${why}\nNext:  keylight run\n`;
+    `\nkeylight: ${step} is not finished: ${why}\nNext:  keylight task run\n`;
 
   test("a step is done only when its document, its phases and its check are all there", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
@@ -357,7 +357,7 @@ describe.serial("finishing a step", () => {
           ["produce", "phased", "checked"].map((step) => [step, [{ replay: HEADLESS, write: writes[step] }]]),
         ),
       );
-      return keylight("run");
+      return keylight("task", "run");
     };
 
     const unwritten = await run();
@@ -402,7 +402,7 @@ describe.serial("finishing a step", () => {
       "default: one\nworkflows:\n  one: [only]\nsteps:\n  only: { skill: kl:o, mode: headless, check: 'exit 1' }\n",
     );
     harness.plan({ only: [{ replay: HEADLESS }] });
-    expect((await keylight("run")).stderr).toBe(notFinished("only", "its check did not pass."));
+    expect((await keylight("task", "run")).stderr).toBe(notFinished("only", "its check did not pass."));
   });
 
   test("a headless Claude session that reports an error, exits nonzero or ends without a result is not finished", async () => {
@@ -416,21 +416,21 @@ describe.serial("finishing a step", () => {
       ],
     });
 
-    const failed = await keylight("run");
+    const failed = await keylight("task", "run");
     expect(failed.code).toBe(1);
     const [log] = logs(repo);
     const id = valueAfter(harness.launches()[0] as Launch, "--session-id");
     expect(failed.stderr).toBe(
       "\nkeylight: research-questions is not finished: There's an issue with the selected model (no-such-model). " +
         "It may not exist or you may not have access to it. Run --model to pick a different model.\n" +
-        `Log:  ${log}\nInspect:  cd ${repo.checkout} && claude --resume ${id}\nNext:  keylight run\n`,
+        `Log:  ${log}\nInspect:  cd ${repo.checkout} && claude --resume ${id}\nNext:  keylight task run\n`,
     );
     expect(readRecord(repo).step("research-questions")).toMatchObject({ status: "open", session: { id: id } });
 
-    expect((await keylight("run")).stderr).toStartWith(
+    expect((await keylight("task", "run")).stderr).toStartWith(
       "\nkeylight: research-questions is not finished: the session exited with status 3.\nLog:  ",
     );
-    const ended = await keylight("run");
+    const ended = await keylight("task", "run");
     expect(ended.stderr).toStartWith(
       "\nkeylight: research-questions is not finished: the session ended without a result.\n",
     );
@@ -450,12 +450,12 @@ describe.serial("going back to a step", () => {
     writeFileSync(join(repo.folder("demo"), "03-tdd-demo.md"), "");
     using _terminal = atTerminal(["", ""]);
 
-    const reopened = await keylight("run", "--from", "tdd", "--until", "tdd");
+    const reopened = await keylight("task", "run", "--from", "tdd", "--until", "tdd");
     expect(reopened.code).toBe(0);
     expect(banners(reopened.stdout)).toEqual(["▸ tdd  claude · interactive · resuming"]);
     expect(harness.launches()[0]?.argv).toEqual(["--resume", "tdd-session", "--add-dir", repo.folder("demo")]);
 
-    const fresh = await keylight("run", "--from", "tdd", "--until", "tdd", "--fresh");
+    const fresh = await keylight("task", "run", "--from", "tdd", "--until", "tdd", "--fresh");
     expect(banners(fresh.stdout)).toEqual(["▸ tdd  claude · interactive"]);
     const started = harness.launches()[1] as Launch;
     const id = valueAfter(started, "--session-id");
@@ -478,7 +478,7 @@ describe.serial("going back to a step", () => {
     });
     using _terminal = atTerminal(["", ""]);
 
-    await keylight("run", "--fresh", "--until", "structure-outline");
+    await keylight("task", "run", "--fresh", "--until", "structure-outline");
     const [tdd, outline] = harness.launches() as [Launch, Launch];
     expect(tdd.argv).not.toContain("--resume");
     expect(outline.argv).not.toContain("--resume");
@@ -498,9 +498,9 @@ describe.serial("going back to a step", () => {
       research: [{ replay: HEADLESS, write: { "02-research-demo.md": "" } }],
     });
 
-    await keylight("run", "--from", "research-questions", "--until", "research");
+    await keylight("task", "run", "--from", "research-questions", "--until", "research");
     expect(harness.launches()[0]?.argv).not.toContain("--resume");
-    await keylight("run", "--until", "tdd");
+    await keylight("task", "run", "--until", "tdd");
     const tdd = harness.launches()[2] as Launch;
     expect(stepOf(tdd)).toBe("tdd");
     expect(tdd.argv).not.toContain("--resume");
@@ -522,7 +522,7 @@ describe.serial("profiles", () => {
       tdd: [{ write: { "03-tdd-demo.md": "" } }],
     });
 
-    const result = await keylight("run", "--until", "tdd");
+    const result = await keylight("task", "run", "--until", "tdd");
     expect(banners(result.stdout)).toEqual([
       "▸ research-questions  claude · headless · sub-agents haiku · low",
       "▸ research  claude · headless · sub-agents haiku · low",
@@ -537,7 +537,7 @@ describe.serial("profiles", () => {
     expect(tdd.env).toMatchObject({ CLAUDE_CODE_SUBAGENT_MODEL: "opus", CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1" });
     expect(tdd.env.CLAUDE_CODE_SUBAGENT_EFFORT).toBeUndefined();
 
-    const dry = await keylight("run", "--dry-run", "--from", "tdd", "--until", "tdd", "--fresh");
+    const dry = await keylight("task", "run", "--dry-run", "--from", "tdd", "--until", "tdd", "--fresh");
     expect(plain(dry.stdout)).toContain(
       "\n  CLAUDE_CODE_SUBAGENT_MODEL=opus CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 claude /kl:create-tdd ",
     );
@@ -559,7 +559,7 @@ describe.serial("profiles", () => {
     );
     harness.plan({ "research-questions": [{ replay: HEADLESS }] });
 
-    await keylight("run", "--until", "research-questions");
+    await keylight("task", "run", "--until", "research-questions");
     const launch = harness.launches()[0] as Launch;
     expect(launch.argv.slice(launch.argv.indexOf("--permission-mode"))).toEqual([
       "--permission-mode",
@@ -591,10 +591,10 @@ describe.serial("profiles", () => {
     });
     const folder = repo.folder("demo");
 
-    const first = await keylight("run", "--until", "tdd");
+    const first = await keylight("task", "run", "--until", "tdd");
     expect(first.code).toBe(1);
     expect(first.stderr).toBe(
-      "\nkeylight: tdd is not finished: no tdd document was written to the task folder.\nNext:  keylight run\n",
+      "\nkeylight: tdd is not finished: no tdd document was written to the task folder.\nNext:  keylight task run\n",
     );
     expect(banners(first.stdout)).toEqual([
       "▸ research-questions  codex · gpt-x · medium · headless",
@@ -629,7 +629,7 @@ describe.serial("profiles", () => {
     expect(record.step("tdd")).toMatchObject({ status: "open", session: { harness: "codex", id: "codex-tdd" } });
 
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
-    const resumed = await keylight("run", "--until", "tdd");
+    const resumed = await keylight("task", "run", "--until", "tdd");
     expect(resumed.code).toBe(0);
     expect(harness.launches()[3]?.argv).toEqual(["resume", ...options, "codex-tdd"]);
   });
@@ -640,8 +640,8 @@ describe.serial("profiles", () => {
     writeWorkflows(repo, 'profiles:\n  default:\n    "*": { harness: codex, permissions: read-only }\n');
     harness.plan({ "research-questions": [{ exit: 2 }] });
 
-    expect((await keylight("run")).stderr).toBe(
-      "\nkeylight: research-questions is not finished: the session exited with status 2.\nNext:  keylight run\n",
+    expect((await keylight("task", "run")).stderr).toBe(
+      "\nkeylight: research-questions is not finished: the session exited with status 2.\nNext:  keylight task run\n",
     );
     expect(harness.launches()[0]?.argv.slice(0, 4)).toEqual(["exec", "-s", "read-only", "--add-dir"]);
   });
@@ -667,7 +667,7 @@ describe.serial("profiles", () => {
     utimesSync(join(today, "rollout-garbled.jsonl"), later, later);
     writeFileSync(join(today, "notes.txt"), "");
 
-    await keylight("run", "--until", "tdd");
+    await keylight("task", "run", "--until", "tdd");
     expect(readRecord(repo).step("tdd")).toEqual({
       status: "open",
       changedAt: expect.any(String),
@@ -678,13 +678,13 @@ describe.serial("profiles", () => {
   test("an unknown profile or harness is a settings error", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using _harness = fakeHarness();
-    expect((await keylight("run", "--profile", "nope")).stderr).toBe(
+    expect((await keylight("task", "run", "--profile", "nope")).stderr).toBe(
       'keylight: no profile named "nope". Known: default\n',
     );
     expect(existsSync(join(repo.folder("demo"), ".keylight.json"))).toBe(false);
     writeWorkflows(repo, "profiles:\n  default:\n    research: { harness: gemini }\n");
     writeRecord(repo, done("research-questions"));
-    expect((await keylight("run")).stderr).toBe(
+    expect((await keylight("task", "run")).stderr).toBe(
       'keylight: profile "default", step "research": harness must be claude or codex, not "gemini"\n',
     );
   });
@@ -695,12 +695,12 @@ describe.serial("profiles", () => {
     writeWorkflows(repo, "profiles:\n  default:\n    tdd: { harness: gemini }\n");
     writeRecord(repo, done("research-questions"));
 
-    expect((await keylight("run")).stderr).toBe(
+    expect((await keylight("task", "run")).stderr).toBe(
       'keylight: profile "default", step "tdd": harness must be claude or codex, not "gemini"\n',
     );
     expect(harness.launches()).toEqual([]);
     harness.plan({ research: [{ replay: HEADLESS, write: { "02-research-demo.md": "" } }] });
-    expect((await keylight("run", "--until", "research")).code).toBe(0);
+    expect((await keylight("task", "run", "--until", "research")).code).toBe(0);
     expect(harness.launches().map(stepOf)).toEqual(["research"]);
   });
 });
@@ -716,18 +716,18 @@ describe.serial("a task whose worktree has been removed", () => {
     writeRecord(repo, BEFORE_PR, { taskWorktree: { path: removed, baseCommit: "abc" } });
     harness.plan({ pr: [{ replay: HEADLESS, write: { "05-pr-description-demo.md": "" } }] });
 
-    expect(await keylight("run")).toEqual({
+    expect(await keylight("task", "run")).toEqual({
       code: 1,
       stdout: `${documents(repo)}demo  design workflow · default profile\n`,
       stderr:
         `\nkeylight: pr is not finished: it runs in the task worktree, which is no longer at ${removed}.\n` +
-        "Next:  keylight worktree\n",
+        "Next:  keylight task worktree\n",
     });
     expect(harness.launches()).toEqual([]);
     expect(readRecord(repo).step("pr")).toBeUndefined();
 
-    expect((await keylight("worktree")).code).toBe(0);
-    expect((await keylight("run")).code).toBe(0);
+    expect((await keylight("task", "worktree")).code).toBe(0);
+    expect((await keylight("task", "run")).code).toBe(0);
     expect(harness.launches().map((launch) => [stepOf(launch), launch.cwd])).toEqual([["pr", path]]);
   });
 
@@ -736,12 +736,12 @@ describe.serial("a task whose worktree has been removed", () => {
     const removed = join(repo.home, "removed");
     writeRecord(repo, BEFORE_PR, { taskWorktree: { path: removed } });
 
-    const pending = plain((await keylight("status")).stdout).split("\n");
+    const pending = plain((await keylight("task", "status")).stdout).split("\n");
     expect(pending[2]).toBe(`worktree  ${removed}  (removed)`);
-    expect(pending.slice(-3)).toEqual(["folder    ../artifacts/demo-repo/demo", "Next:  keylight worktree", ""]);
+    expect(pending.slice(-3)).toEqual(["folder    ../artifacts/demo-repo/demo", "Next:  keylight task worktree", ""]);
 
     writeRecord(repo, done(...DESIGN), { taskWorktree: { path: removed } });
-    const finished = plain((await keylight("status")).stdout).split("\n");
+    const finished = plain((await keylight("task", "status")).stdout).split("\n");
     expect(finished[2]).toBe(`worktree  ${removed}  (removed)`);
     expect(finished.slice(-2)).toEqual(["folder    ../artifacts/demo-repo/demo", ""]);
   });
@@ -750,7 +750,7 @@ describe.serial("a task whose worktree has been removed", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeRecord(repo, BEFORE_PR, { taskWorktree: { path: repo.checkout } });
 
-    const lines = plain((await keylight("status")).stdout).split("\n");
+    const lines = plain((await keylight("task", "status")).stdout).split("\n");
     expect(lines[2]).toBe(`worktree  ${repo.checkout}`);
     expect(lines.at(-2)).toBe("folder    ../artifacts/demo-repo/demo");
   });
@@ -758,7 +758,7 @@ describe.serial("a task whose worktree has been removed", () => {
 
 describe.serial("a task whose profile has gone from the settings", () => {
   const GONE = 'no profile named "old". Known: default';
-  const FIX = "Next:  keylight run --profile default";
+  const FIX = "Next:  keylight task run --profile default";
 
   test("run names the command that records another profile, and that command continues the task", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
@@ -766,14 +766,14 @@ describe.serial("a task whose profile has gone from the settings", () => {
     writeRecord(repo, done("research-questions"), { profile: "old" });
     harness.plan({ research: [{ replay: HEADLESS, write: { "02-research-demo.md": "" } }] });
 
-    expect(await keylight("run", "--until", "research")).toEqual({
+    expect(await keylight("task", "run", "--until", "research")).toEqual({
       code: 1,
       stdout: documents(repo),
       stderr: `keylight: ${GONE}\n${FIX}\n`,
     });
     expect(harness.launches()).toEqual([]);
 
-    expect((await keylight("run", "--profile", "default", "--until", "research")).code).toBe(0);
+    expect((await keylight("task", "run", "--profile", "default", "--until", "research")).code).toBe(0);
     expect(harness.launches().map(stepOf)).toEqual(["research"]);
     expect(readRecord(repo).profile).toBe("default");
   });
@@ -783,7 +783,7 @@ describe.serial("a task whose profile has gone from the settings", () => {
     using _harness = fakeHarness();
     writeRecord(repo, done("research-questions"));
 
-    expect((await keylight("run", "--profile", "nope")).stderr).toBe(
+    expect((await keylight("task", "run", "--profile", "nope")).stderr).toBe(
       'keylight: no profile named "nope". Known: default\n',
     );
     expect(readRecord(repo).profile).toBe("default");
@@ -793,7 +793,7 @@ describe.serial("a task whose profile has gone from the settings", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeRecord(repo, done(...DESIGN), { profile: "old" });
 
-    expect(await keylight("run")).toEqual({
+    expect(await keylight("task", "run")).toEqual({
       code: 0,
       stdout: `${documents(repo)}Every step of design is done for demo.\n`,
       stderr: "",
@@ -805,7 +805,7 @@ describe.serial("a task whose profile has gone from the settings", () => {
     writeFileSync(join(repo.folder("demo"), "01-research-questions-demo.md"), "");
     writeRecord(repo, done("research-questions"), { profile: "old" });
 
-    expect(await keylight("status")).toEqual({
+    expect(await keylight("task", "status")).toEqual({
       code: 0,
       stdout: [
         "task      demo",
@@ -832,7 +832,7 @@ describe.serial("a task whose profile has gone from the settings", () => {
     writeFileSync(join(repo.folder("demo"), "03-decisions-demo.md"), "## ✅ Phase 1: a\n");
     writeRecord(repo, done("grill", "worktree", "implement-decisions"), { workflow: "direct" });
 
-    expect(await keylight("status")).toEqual({
+    expect(await keylight("task", "status")).toEqual({
       code: 0,
       stdout: [
         "task      demo",
@@ -851,7 +851,7 @@ describe.serial("a task whose profile has gone from the settings", () => {
   });
 });
 
-describe.serial("keylight status", () => {
+describe.serial("keylight task status", () => {
   test("shows each step's document, phase progress and settings, and the worktree", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeWorkflows(repo, 'profiles:\n  default:\n    "*": { model: opus, subagents: { effort: low } }\n');
@@ -865,7 +865,7 @@ describe.serial("keylight status", () => {
       { workflow: "direct", taskWorktree: { path: repo.outside } },
     );
 
-    expect(await keylight("status")).toEqual({
+    expect(await keylight("task", "status")).toEqual({
       code: 0,
       stdout: [
         "task      demo",
@@ -895,7 +895,7 @@ describe.serial("keylight status", () => {
       },
     );
 
-    expect(await keylight("status")).toEqual({
+    expect(await keylight("task", "status")).toEqual({
       code: 0,
       stdout: [
         "task      demo",

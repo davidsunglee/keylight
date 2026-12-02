@@ -51,20 +51,22 @@ The task link is ignored through `.git/info/exclude`, never `.gitignore`.
 `<repo>` is the repository's name, shared by all its checkouts.
 
 ```sh
-keylight task                     # the task linked here, and its files
-keylight task new <task>          # create it (or reuse it) and link it here
-keylight task list                # tasks stored for this repository
-keylight task next tdd <slug>     # path for the next numbered document
-keylight scratch                  # the task's scratch page (see Workflows)
+keylight task show               # the task linked here, and its files
+keylight task link <task>        # create it (or reuse it) and link it here
+keylight task list               # tasks stored for this repository
+keylight task next tdd <slug>    # path for the next numbered document
+keylight task scratch            # the task's scratch page (see Workflows)
 ```
 
 A shared checkout can have several tasks linked; name one with `--task <task>`
-or `KEYLIGHT_TASK`.
+or `KEYLIGHT_TASK`. Every command names what it acts on, `keylight <entity>
+<command>`: `keylight --help` lists them, and `keylight task --help` or
+`keylight task run --help` goes one level deeper.
 
 ## Workflows
 
-`keylight run` takes a task through a workflow, a new session for each session
-step. It is a plain loop: start the step's session, wait for it to end, check
+`keylight task run` takes a task through a workflow, a new session for each
+session step. It is a plain loop: start the step's session, wait for it to end, check
 what the step was meant to leave behind, start the next. No model decides the
 order.
 
@@ -75,13 +77,13 @@ order.
 | `direct` | grill → worktree → implement-decisions → review → pr |
 
 ```sh
-keylight start COR-310                  # seed from a Linear ticket (needs LINEAR_API_KEY), then run
-keylight start "what to build" --workflow direct
-keylight run                            # go on from the first open step
-keylight run --from tdd                 # go back to a step: resumes its session (--fresh starts it over)
-keylight run --from tdd --until tdd     # one step; --dry-run prints the commands instead
-keylight run --note "start with the CLI"  # a note for the first session the run starts
-keylight status                         # the steps and how far they are
+keylight task start COR-310                     # seed from a Linear ticket (needs LINEAR_API_KEY), then run
+keylight task start "what to build" --workflow direct
+keylight task run                               # go on from the first open step
+keylight task run --from tdd                    # go back to a step: resumes its session (--fresh starts it over)
+keylight task run --from tdd --until tdd        # one step; --dry-run prints the commands instead
+keylight task run --note "start with the CLI"   # a note for the first session the run starts
+keylight task status                            # the steps and how far they are
 ```
 
 - **Headless steps** run unattended and the next step starts when they end:
@@ -100,22 +102,23 @@ keylight status                         # the steps and how far they are
   ```
 
   Enter picks the first answer. "No" keeps the step open, and the next
-  `keylight run` resumes the same session, in Claude Code and in Codex.
+  `keylight task run` resumes the same session, in Claude Code and in Codex.
   `confirm: false` on the step skips the question, and `title` sets how the
   question names it.
 - **A note for the next session.** The third answer asks for a line of text
   for the next session step: a new session gets it in its opening message, and
-  a resumed one as its first message. `keylight run --note "…"` does the same
-  for the first session step of the run, so `--from tdd --note "…"` takes the
-  note straight back into the TDD's session. A note reaches one session, and
-  `keylight status` shows it until then.
+  a resumed one as its first message. `keylight task run --note "…"` does the
+  same for the first session step of the run, so `--from tdd --note "…"` takes
+  the note straight back into the TDD's session. A note that starts with a dash
+  is written `--note="-…"`. A note reaches one session, and
+  `keylight task status` shows it until then.
 - **A step is finished when its evidence is there**: its document exists, or
   every phase heading in the decisions document carries ✅, or its `check`
   command passes. Otherwise the runner stops and says what is missing.
 - **The worktree step is a code step**: keylight creates the task worktree
-  itself, without a session. `keylight worktree` runs it by hand.
+  itself, without a session. `keylight task worktree` runs it by hand.
 
-Run it in a Rex tab per task: `rex run -- keylight run`.
+Run it in a Rex tab per task: `rex run -- keylight task run`.
 
 ### Workflows, steps and profiles
 
@@ -157,8 +160,8 @@ delivers it. The repository's copy wins over your personal one:
 | `<step>.<gate>.md`, e.g. `tdd.system-design.md` | when the session reaches that gate |
 
 A **gate** is a point inside a step where the skill runs
-`keylight gate <step> <gate>` and carries out what it prints, as a message from
-you delivered at that moment. The default text ships with each skill as
+`keylight step gate <step> <gate>` and carries out what it prints, as a message
+from you delivered at that moment. The default text ships with each skill as
 `gate-<gate>.md`:
 
 | Step | Gate | When |
@@ -179,8 +182,8 @@ that belongs in a conversation message, the session adds it to the task's
 **scratch page** and puts the link in the message:
 
 ```sh
-keylight scratch < entry.md     # add an entry at the top of scratch.md, print its link
-keylight scratch                # just the link, to open before a session
+keylight task scratch < entry.md   # add an entry at the top of scratch.md, print its link
+keylight task scratch              # just the link, to open before a session
 ```
 
 Keep the page open beside the session; it reloads as entries arrive, newest
@@ -258,8 +261,8 @@ codex plugin add kl@keylight
 Update with `git pull` in the checkout, then `bun install` if `bun.lock`
 changed. The wrapper and the Claude Code link run from the checkout, so the
 next command and session use the update. A running viewer keeps the old code,
-so restart it with `keylight stop` (the next `keylight view` starts it again),
-then reload any open viewer tab. Codex installs a copy of `plugin/`.
+so restart it with `keylight viewer stop` (the next `keylight viewer open`
+starts it again), then reload any open viewer tab. Codex installs a copy of `plugin/`.
 After a pull or a skill change, refresh the copy:
 
 ```sh
@@ -272,12 +275,13 @@ turn the plugin off without touching the repository.
 The agent must be able to write to the artifact root, which is outside the
 worktree:
 
-- **Sessions started by `keylight run`** are given the task's folder
+- **Sessions started by `keylight task run`** are given the task's folder
   automatically, and the runner starts the viewer first.
 - **Claude Code, by hand:** add the root to `permissions.additionalDirectories`.
 - **Codex, by hand:** add it to `sandbox_workspace_write.writable_roots`.
-  Codex's sandbox also blocks local network, so `keylight url` prints the link
-  without being able to start the viewer; keep one running (`keylight view`).
+  Codex's sandbox also blocks local network, so `keylight viewer url` prints
+  the link without being able to start the viewer; keep one running
+  (`keylight viewer open`).
 
 ## Viewer
 
@@ -293,10 +297,10 @@ resizes by dragging its edge (double-click the edge to reset). Folds, the
 sidebar's state and its width are remembered per device.
 
 ```sh
-keylight view                    # task index
-keylight view path/to/03-tdd-x.md
-keylight url  path/to/03-tdd-x.md   # print the link only (what skills call)
-keylight stop
+keylight viewer open                         # task index
+keylight viewer open path/to/03-tdd-x.md
+keylight viewer url  path/to/03-tdd-x.md     # print the link only (what skills call)
+keylight viewer stop
 ```
 
 A path may go through a task link; it resolves to the same viewer link.

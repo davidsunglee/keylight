@@ -63,7 +63,7 @@ describe("choose", () => {
 
 describe("nextLine", () => {
   test("labels the command to run next", () => {
-    expect(nextLine("keylight run")).toBe("Next:  keylight run");
+    expect(nextLine("keylight task run")).toBe("Next:  keylight task run");
   });
 });
 

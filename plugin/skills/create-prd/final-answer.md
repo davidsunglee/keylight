@@ -1,4 +1,4 @@
-Respond with exactly the text in the block below, replacing `<link>` with the link that `keylight url <path>` prints for the document.
+Respond with exactly the text in the block below, replacing `<link>` with the link that `keylight viewer url <path>` prints for the document.
 
 ```markdown
 ### Next Steps

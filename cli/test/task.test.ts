@@ -10,13 +10,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { TASK_USAGE } from "../task";
 import { git, keylight, scopedEnv, tempRepo } from "./support";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
 describe.serial("keylight task", () => {
-  test("shows the linked task and its files, numbers in order and hidden files left out", async () => {
+  test("show prints the linked task and its files, numbers in order and hidden files left out", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const folder = repo.folder("demo");
     for (const file of ["10-review-demo.md", "02-tdd-demo.md", "01-research-demo.md", ".keylight.json"]) {
@@ -36,15 +35,14 @@ describe.serial("keylight task", () => {
       "  task.md",
       "",
     ].join("\n");
-    expect(await keylight("task")).toEqual({ code: 0, stdout: expected, stderr: "" });
-    expect((await keylight("task", "show")).stdout).toBe(expected);
+    expect(await keylight("task", "show")).toEqual({ code: 0, stdout: expected, stderr: "" });
   });
 
-  test("new creates the folder, its task.md and the link, and excludes the link from git once", async () => {
+  test("link creates the folder, its task.md and the link, and excludes the link from git once", async () => {
     using repo = tempRepo();
     const folder = repo.folder("demo");
 
-    const created = await keylight("task", "new", "demo");
+    const created = await keylight("task", "link", "demo");
     expect(created).toEqual({
       code: 0,
       stdout: `Created task demo.\ntask   demo\nlink   .artifacts/tasks/demo\nfolder ${folder}\nfiles\n  task.md\n`,
@@ -57,7 +55,7 @@ describe.serial("keylight task", () => {
     expect(readlinkSync(join(repo.checkout, ".artifacts/tasks/demo"))).toBe(folder);
 
     writeFileSync(join(folder, "task.md"), "kept\n");
-    const linked = await keylight("task", "new", "demo");
+    const linked = await keylight("task", "link", "demo");
     expect(linked.stdout).toStartWith("Linked existing task demo.\n");
     expect(readFileSync(join(folder, "task.md"), "utf8")).toBe("kept\n");
 
@@ -66,31 +64,31 @@ describe.serial("keylight task", () => {
     expect(git(repo.checkout, "status", "--porcelain")).toBe("");
   });
 
-  test("new links a task stored by another worktree of the same repository", async () => {
+  test("link links a task stored by another worktree of the same repository", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const other = join(repo.outside, "feature");
     git(repo.checkout, "worktree", "add", "-q", "-b", "feature", other);
     process.chdir(other);
 
-    const linked = await keylight("task", "new", "demo");
+    const linked = await keylight("task", "link", "demo");
     expect(linked.stdout).toStartWith("Linked existing task demo.\n");
     expect(realpathSync(join(other, ".artifacts/tasks/demo"))).toBe(repo.folder("demo"));
   });
 
-  test("new refuses a missing or invalid name and a dangling link", async () => {
+  test("link refuses a missing or invalid name and a dangling link", async () => {
     using repo = tempRepo();
-    expect(await keylight("task", "new")).toEqual({
+    expect(await keylight("task", "link")).toEqual({
       code: 1,
       stdout: "",
-      stderr: "keylight: usage: keylight task new <task>   e.g. cor-310-page-offset\n",
+      stderr: "keylight: usage: keylight task link <task>   e.g. keylight task link cor-310-page-offset\n",
     });
-    expect((await keylight("task", "new", "Bad_Name")).stderr).toBe(
+    expect((await keylight("task", "link", "Bad_Name")).stderr).toBe(
       'keylight: "Bad_Name" is not a valid task name: use lowercase letters, digits and dashes\n',
     );
 
     mkdirSync(join(repo.checkout, ".artifacts/tasks"), { recursive: true });
     symlinkSync(join(repo.outside, "moved"), join(repo.checkout, ".artifacts/tasks/demo"));
-    expect(await keylight("task", "new", "demo")).toEqual({
+    expect(await keylight("task", "link", "demo")).toEqual({
       code: 1,
       stdout: "",
       stderr:
@@ -157,47 +155,42 @@ describe.serial("keylight task", () => {
 
   test("with several tasks linked, one is chosen by --task or KEYLIGHT_TASK, the flag first", async () => {
     using repo = tempRepo({ tasks: ["alpha", "beta"] });
-    expect(await keylight("task")).toEqual({
+    expect(await keylight("task", "show")).toEqual({
       code: 1,
       stdout: "",
       stderr:
         "keylight: several tasks are linked to this checkout:\n  alpha\n  beta\n" +
         "Next:  repeat the command with --task <task>\n",
     });
-    expect((await keylight("task", "--task", "beta")).stdout).toStartWith("task   beta\n");
-    expect((await keylight("task", "--task=beta")).stdout).toStartWith("task   beta\n");
-    expect((await keylight("task", "--task", "beta", "next", "tdd", "x")).stdout).toBe(
+    expect((await keylight("task", "show", "--task", "beta")).stdout).toStartWith("task   beta\n");
+    expect((await keylight("task", "show", "--task=beta")).stdout).toStartWith("task   beta\n");
+    expect((await keylight("task", "next", "tdd", "x", "--task", "beta")).stdout).toBe(
       ".artifacts/tasks/beta/01-tdd-x.md\n",
     );
     {
       using _env = scopedEnv({ KEYLIGHT_TASK: "beta" });
-      expect((await keylight("task")).stdout).toStartWith("task   beta\n");
-      expect((await keylight("task", "--task", "alpha")).stdout).toStartWith("task   alpha\n");
+      expect((await keylight("task", "show")).stdout).toStartWith("task   beta\n");
+      expect((await keylight("task", "show", "--task", "alpha")).stdout).toStartWith("task   alpha\n");
     }
     expect(existsSync(repo.folder("alpha"))).toBe(true);
   });
 
   test("a named task must be linked here, and a worktree without one says how to link it", async () => {
     using _repo = tempRepo();
-    expect((await keylight("task", "--task", "gamma")).stderr).toBe(
-      'keylight: task "gamma" is not linked to this checkout.\nNext:  keylight task new gamma\n',
+    expect((await keylight("task", "show", "--task", "gamma")).stderr).toBe(
+      'keylight: task "gamma" is not linked to this checkout.\nNext:  keylight task link gamma\n',
     );
-    expect(await keylight("task")).toEqual({
+    expect(await keylight("task", "show")).toEqual({
       code: 1,
       stdout: "",
       stderr:
         "keylight: no task is linked to this checkout. `keylight task list` shows the ones stored for demo-repo.\n" +
-        "Next:  keylight task new <task>\n",
+        "Next:  keylight task link <task>\n",
     });
   });
 
-  test("an unknown subcommand prints the usage, and outside a repository nothing runs", async () => {
+  test("outside a repository nothing runs", async () => {
     using repo = tempRepo();
-    expect(await keylight("task", "bogus")).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: `keylight: unknown subcommand "bogus".\n${TASK_USAGE}\n`,
-    });
     process.chdir(repo.outside);
     expect(await keylight("task", "list")).toEqual({
       code: 1,

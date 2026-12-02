@@ -86,7 +86,7 @@ function copyRepository(to: string) {
 
 export interface StandInViewer extends Disposable {
   port: number;
-  /** A sleeping child the viewer reports as its own, so `keylight stop` has a process to end. */
+  /** A sleeping child the viewer reports as its own, so `keylight viewer stop` has a process to end. */
   process: Subprocess;
 }
 
@@ -128,7 +128,7 @@ export interface TempRepo extends Disposable {
 /**
  * A repository with one empty commit, its own artifact root, config and home
  * directories, and a stand-in viewer on KEYLIGHT_PORT. `tasks` are created and
- * linked as `keylight task new` would.
+ * linked as `keylight task link` would.
  */
 export function tempRepo(options: { tasks?: string[] } = {}): TempRepo {
   const base = makeTempDir();

@@ -13,7 +13,7 @@ You are the orchestrator for implementing a structure outline. You work through 
 ## Getting Started
 
 When invoked:
-1. Read [`../keylight/TASKS.md`](../keylight/TASKS.md), then run `keylight task` to find the task folder and list its documents:
+1. Read [`../keylight/TASKS.md`](../keylight/TASKS.md), then run `keylight task show` to find the task folder and list its documents:
    - note the structure outline: the highest-numbered `*-structure-outline-*.md`
    - note the companion documents: research (`*-research-*.md`), TDD (`*-tdd-*.md`), PRD (`*-prd-*.md`)
 2. Read the structure outline fully to understand the phases
@@ -121,7 +121,7 @@ If the implementer reports a mismatch or gets stuck:
 
 ## After Final Phase Completion
 
-When every phase title carries ✅, respond with exactly this, filling in the outline's link from `keylight url <path>`. Do not include a summary or other information.
+When every phase title carries ✅, respond with exactly this, filling in the outline's link from `keylight viewer url <path>`. Do not include a summary or other information.
 
 ```markdown
 ### Status

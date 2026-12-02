@@ -21,7 +21,7 @@
     "check:audit": "bun audit",
     "check:commits": "bun checks/commit-subjects.ts",
     "check:harness": "bun cli/test/check-harness.ts",
-    "serve": "bun cli/keylight.ts serve",
+    "serve": "bun cli/keylight.ts viewer serve",
     "render-check": "bun viewer/test/render-check.ts",
     "shot": "bun viewer/test/shot.ts"
   },

@@ -6,7 +6,7 @@
 //                    [--theme NAME] [--menu]
 
 import { devices, webkit } from "playwright";
-import { flag } from "../../cli/config";
+import { flag } from "./support";
 
 const argv = process.argv.slice(2);
 const [path, out] = argv.filter(

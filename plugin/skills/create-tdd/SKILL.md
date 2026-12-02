@@ -43,7 +43,7 @@ You fully settle and get the user's sign-off on the System Design before you ope
 
 <instructions>
 - Read [`../keylight/TASKS.md`](../keylight/TASKS.md): it covers finding the task folder, naming and formatting documents, and linking them for the user.
-- Run `keylight task` to find the task folder and list its files.
+- Run `keylight task show` to find the task folder and list its files.
 - Read every relevant file in the task folder **fully**, excluding research-questions docs.
 - Read [`lenses-and-gates.md`](lenses-and-gates.md), then the `CODING_STANDARDS.md` it sends you to.
 - Read the TDD template: [`tdd-template.md`](tdd-template.md).
@@ -74,7 +74,7 @@ Write the doc to the path that `keylight task next tdd <slug>` prints.
 
 Today's reality and the target both get expressed inside the System Design and Program Design during the interview (Steps 3 and 5), so the skeleton itself stays empty.
 
-Then respond immediately by opening the System Design phase with the **first system-design question** - at most one short orienting line carrying the document's link from `keylight url <path>`, then the question. The linked page updates as you re-work the doc, so the user can keep it open beside the conversation. For example:
+Then respond immediately by opening the System Design phase with the **first system-design question** - at most one short orienting line carrying the document's link from `keylight viewer url <path>`, then the question. The linked page updates as you re-work the doc, so the user can keep it open beside the conversation. For example:
 
 > I've started the TDD: http://localhost:4747/view/... First question: should the new sync run inline in the request, or as a background job after the write commits?
 >
@@ -147,7 +147,7 @@ When a concept is too complex for Mermaid or plain text - combining data flow, s
 <step index="4" name="system-design-review-gate">
 
 <instructions>
-When the cross-component architecture is settled, run the system-design gate, as [`lenses-and-gates.md`](lenses-and-gates.md) describes: `keylight gate tdd system-design`.
+When the cross-component architecture is settled, run the system-design gate, as [`lenses-and-gates.md`](lenses-and-gates.md) describes: `keylight step gate tdd system-design`.
 
 Then hand the design back for review. Because you've been fleshing it out section-by-section, the user hasn't read it as a whole yet. Say something like:
 
@@ -257,7 +257,7 @@ The same HTML-artifact escape hatch from the System Design step applies here - u
 <step index="6" name="program-design-review-gate">
 
 <instructions>
-When the program design is settled, run the program-design gate, as [`lenses-and-gates.md`](lenses-and-gates.md) describes: `keylight gate tdd program-design`.
+When the program design is settled, run the program-design gate, as [`lenses-and-gates.md`](lenses-and-gates.md) describes: `keylight step gate tdd program-design`.
 
 Then hand the design back for review the same way:
 

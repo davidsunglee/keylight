@@ -58,7 +58,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
 ## Steps
 
 1. **Find and read the task directory**:
-   - Read [`../keylight/TASKS.md`](../keylight/TASKS.md), then run `keylight task` to find all related documents in the task folder
+   - Read [`../keylight/TASKS.md`](../keylight/TASKS.md), then run `keylight task show` to find all related documents in the task folder
    - Read ALL files in the task directory, including the current PRD and prior artifacts (`ticket.md` or `task.md`, research, mockups, etc.)
    - **IMPORTANT**: Read entire files, never partially
 

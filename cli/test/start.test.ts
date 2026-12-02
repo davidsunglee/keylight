@@ -1,4 +1,4 @@
-// Seeding a task through `keylight start`: from a Linear ticket, with the
+// Seeding a task through `keylight task start`: from a Linear ticket, with the
 // global fetch answering for Linear, or from a description, with a fake
 // `claude` answering the naming call.
 
@@ -47,12 +47,12 @@ const ISSUE = {
   },
 };
 
-describe.serial("keylight start from a Linear ticket", () => {
+describe.serial("keylight task start from a Linear ticket", () => {
   test("names the task after the ticket and writes its description and comments, oldest first", async () => {
     using repo = tempRepo();
     using api = linear(() => Response.json({ data: { issue: ISSUE } }));
 
-    expect(await keylight("start", "abc-123", "--no-run")).toEqual({
+    expect(await keylight("task", "start", "abc-123", "--no-run")).toEqual({
       code: 0,
       stdout: "Created task abc-123-fix-the-flaky-upload-test (design workflow).\n",
       stderr: "",
@@ -106,6 +106,7 @@ describe.serial("keylight start from a Linear ticket", () => {
     );
 
     const created = await keylight(
+      "task",
       "start",
       "https://linear.app/acme/issue/abc-42/some-title",
       "--name",
@@ -127,7 +128,7 @@ describe.serial("keylight start from a Linear ticket", () => {
         data: { issue: { ...ISSUE, title: "Internationalization, localization: configuration for every page" } },
       }),
     );
-    expect((await keylight("start", "ABC-123", "--no-run")).stdout).toBe(
+    expect((await keylight("task", "start", "ABC-123", "--no-run")).stdout).toBe(
       "Created task abc-123-internationalization-localization-configuration (design workflow).\n",
     );
     expect(taskFile(repo, "abc-123-internationalization-localization-configuration")).toContain("\nticket: ABC-123\n");
@@ -137,20 +138,20 @@ describe.serial("keylight start from a Linear ticket", () => {
     using _repo = tempRepo();
     {
       using _api = linear(() => Response.json({ data: { issue: null }, errors: [{ message: "Entity not found" }] }));
-      expect(await keylight("start", "ABC-9", "--no-run")).toEqual({
+      expect(await keylight("task", "start", "ABC-9", "--no-run")).toEqual({
         code: 1,
         stdout: "",
         stderr: "keylight: Linear did not return ABC-9: Entity not found\n",
       });
     }
     using _api = linear(() => Response.json({}, { status: 401, statusText: "Unauthorized" }));
-    expect((await keylight("start", "ABC-9", "--no-run")).stderr).toBe(
+    expect((await keylight("task", "start", "ABC-9", "--no-run")).stderr).toBe(
       "keylight: Linear did not return ABC-9: Unauthorized\n",
     );
   });
 });
 
-describe.serial("keylight start from a description", () => {
+describe.serial("keylight task start from a description", () => {
   test("asks Claude for a title and a task name", async () => {
     using repo = tempRepo();
     using harness = fakeHarness();
@@ -159,7 +160,7 @@ describe.serial("keylight start from a description", () => {
     });
     const description = "Let low take a threshold\n\nIt is fixed at five today.";
 
-    expect((await keylight("start", description, "--no-run")).stdout).toBe(
+    expect((await keylight("task", "start", description, "--no-run")).stdout).toBe(
       "Created task low-threshold-flag (design workflow).\n",
     );
     expect(taskFile(repo, "low-threshold-flag")).toEndWith(`\n# Add a threshold flag\n\n${description}\n`);
@@ -187,7 +188,7 @@ describe.serial("keylight start from a description", () => {
       ["Log every retry with its delay and the reason for it\n\nMore detail.", "log-every-retry-with-its-delay"],
     ] as const;
     for (const [description, task] of cases) {
-      expect((await keylight("start", description, "--no-run")).stdout).toBe(
+      expect((await keylight("task", "start", description, "--no-run")).stdout).toBe(
         `Created task ${task} (design workflow).\n`,
       );
       expect(taskFile(repo, task)).toEndWith(`\n# ${description.split("\n")[0]}\n\n${description}\n`);
@@ -198,7 +199,7 @@ describe.serial("keylight start from a description", () => {
   test("falls back when there is no claude to ask", async () => {
     using repo = tempRepo();
     using _env = scopedEnv({ PATH: repo.outside });
-    expect((await keylight("start", "Tidy the README", "--no-run")).stdout).toBe(
+    expect((await keylight("task", "start", "Tidy the README", "--no-run")).stdout).toBe(
       "Created task tidy-the-readme (design workflow).\n",
     );
   });
@@ -214,10 +215,10 @@ describe.serial("keylight start from a description", () => {
     });
     using terminal = atTerminal(["", "readme-pass"]);
 
-    expect((await keylight("start", "Tidy the README", "--no-run")).stdout).toBe(
+    expect((await keylight("task", "start", "Tidy the README", "--no-run")).stdout).toBe(
       "Created task tidy-readme (design workflow).\n",
     );
-    expect((await keylight("start", "Tidy the README again", "--no-run")).stdout).toBe(
+    expect((await keylight("task", "start", "Tidy the README again", "--no-run")).stdout).toBe(
       "Created task readme-pass (design workflow).\n",
     );
     expect(terminal.questions).toEqual(["Task name?", "Task name?"]);

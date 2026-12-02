@@ -19,7 +19,7 @@ You are tasked with conducting comprehensive research across the codebase to ans
 
 ## Initial Setup:
 
-When this command is invoked, read [`../keylight/TASKS.md`](../keylight/TASKS.md) and run `keylight task`, then look in the task folder for documents like `*research-questions*.md`. If you find one, read it and proceed with the contents as the research query. 
+When this command is invoked, read [`../keylight/TASKS.md`](../keylight/TASKS.md) and run `keylight task show`, then look in the task folder for documents like `*research-questions*.md`. If you find one, read it and proceed with the contents as the research query. 
 
 If you see several, ask the user which one to proceed with before reading any of them. 
 

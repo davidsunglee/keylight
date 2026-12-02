@@ -18,7 +18,7 @@ These questions will be used by another agent to research the codebase.
 
 1. **Read all @-mentioned files immediately and FULLY**:
 
-    - Read [`../keylight/TASKS.md`](../keylight/TASKS.md), then run `keylight task` to find the task folder
+    - Read [`../keylight/TASKS.md`](../keylight/TASKS.md), then run `keylight task show` to find the task folder
     - Ticket files (the task folder's `ticket.md` or `task.md`)
     - collateral files if explicitly mentioned
     - **DO NOT** read other artifacts unless requested. 

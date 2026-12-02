@@ -17,25 +17,23 @@ export interface Config {
   configDir: string;
 }
 
-export function flag(argv: string[], name: string): string | undefined {
-  const i = argv.indexOf(`--${name}`);
-  if (i !== -1) return argv[i + 1];
-  const inline = argv.find((a) => a.startsWith(`--${name}=`));
-  return inline?.slice(name.length + 3);
+/** The options that override the environment, by their names on the command line. */
+export interface ConfigFlags {
+  root?: string;
+  port?: string;
+  "public-url"?: string;
+  config?: string;
 }
 
-export function loadConfig(argv: string[]): Config {
-  const rootInput = flag(argv, "root") ?? process.env.KEYLIGHT_ROOT ?? resolve(homedir(), "Artifacts");
+export function loadConfig(flags: ConfigFlags): Config {
+  const rootInput = flags.root ?? process.env.KEYLIGHT_ROOT ?? resolve(homedir(), "Artifacts");
   const rootPath = resolve(rootInput.replace(/^~(?=\/|$)/, homedir()));
-  const port = Number(flag(argv, "port") ?? process.env.KEYLIGHT_PORT ?? 4747);
+  const port = Number(flags.port ?? process.env.KEYLIGHT_PORT ?? 4747);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid port: ${port}`);
-  const publicUrl = (flag(argv, "public-url") ?? process.env.KEYLIGHT_PUBLIC_URL ?? "").replace(/\/+$/, "") || null;
+  const publicUrl = (flags["public-url"] ?? process.env.KEYLIGHT_PUBLIC_URL ?? "").replace(/\/+$/, "") || null;
   const configHome = process.env.XDG_CONFIG_HOME || resolve(homedir(), ".config");
   const configDir = resolve(
-    (flag(argv, "config") ?? process.env.KEYLIGHT_CONFIG ?? resolve(configHome, "keylight")).replace(
-      /^~(?=\/|$)/,
-      homedir(),
-    ),
+    (flags.config ?? process.env.KEYLIGHT_CONFIG ?? resolve(configHome, "keylight")).replace(/^~(?=\/|$)/, homedir()),
   );
   return { root: existsSync(rootPath) ? realpathSync(rootPath) : rootPath, port, publicUrl, configDir };
 }

@@ -15,12 +15,13 @@ import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import MarkdownIt from "markdown-it";
 import { devices, webkit } from "playwright";
-import { flag, loadConfig } from "../../cli/config";
+import { loadConfig } from "../../cli/config";
 import { splitFrontmatter } from "../frontmatter";
 import { urlPath } from "../render";
+import { flag } from "./support";
 
 const argv = process.argv.slice(2);
-const config = loadConfig(argv);
+const config = loadConfig({ root: flag(argv, "root"), port: flag(argv, "port") });
 const limit = Number(flag(argv, "limit") ?? Infinity);
 const match = flag(argv, "match");
 const shots = flag(argv, "shots");

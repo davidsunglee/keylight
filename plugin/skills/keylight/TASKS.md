@@ -4,7 +4,7 @@ Every workflow skill reads and writes one **task folder**: the documents for one
 
 ## Finding the folder
 
-`keylight task` prints the task linked to this checkout:
+`keylight task show` prints the task linked to this checkout:
 
 ```text
 task   cor-310-page-offset
@@ -18,14 +18,14 @@ files
 
 `link` is the task link: a symlink to the task folder, which lives in the artifact root outside the repository. Read and write through `link` as an ordinary directory. Git ignores it, so task documents stay out of every commit. A program that is handed an output path needs the `folder` path instead: `codex exec -o`, for one, cannot write through the link.
 
-When no task is linked, `keylight task` says so:
+When no task is linked, `keylight task show` says so:
 
 - `keylight task list` shows the tasks already stored for this repository.
-- `keylight task new <task>` links one of those, or creates it.
+- `keylight task link <task>` links one of those, or creates it.
 
 Name a task `<ticket>-<slug>` in kebab case, such as `cor-310-page-offset`, or the description alone when there is no ticket. When the request leaves the task open, ask the user which one this is before creating anything.
 
-A checkout shared by several tasks has several linked, and `keylight task` lists them. Work on the one the user named, passing `--task <task>` to `keylight task` and `keylight task next`; when they named none, ask.
+A checkout shared by several tasks has several linked, and `keylight task show` lists them. Work on the one the user named, passing `--task <task>` to `keylight task show` and `keylight task next`; when they named none, ask.
 
 ## Documents
 
@@ -64,7 +64,7 @@ Documents are read in the keylight viewer, which renders Markdown, Mermaid, high
 
 ## Showing a document to the user
 
-`keylight url <path>` prints a link that opens the document in the viewer, starting the viewer if needed. The page updates as the file changes.
+`keylight viewer url <path>` prints a link that opens the document in the viewer, starting the viewer if needed. The page updates as the file changes.
 
 Whenever you hand the user a document to read, give them that link.
 
