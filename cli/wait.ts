@@ -25,7 +25,7 @@ export interface Condition {
 }
 
 function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, settings: Settings, pane: string) {
-  const state = record.step(name)?.state ?? { is: "working" };
+  const { state = { is: "working" }, stateSince } = record.step(name) ?? {};
   const key = `${name}:${state.is}`;
   if (state.is === "problem")
     return { key, line: `${name} stopped at a problem: ${state.problem}.`, next: "keylight step open" };
@@ -41,7 +41,9 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
   }
   // A held step that delivers is news: it is ready for the person to hand back.
   const delivered = state.is === "held" && state.delivered ? ":delivered" : "";
-  return { key: key + delivered, ...sessionCondition(name, step, state, pane) };
+  // So is a hold, stall or request that comes back after the supervisor heard of the last one.
+  const since = state.is !== "working" && state.is !== "waiting" && stateSince ? `:${stateSince}` : "";
+  return { key: key + delivered + since, ...sessionCondition(name, step, state, pane) };
 }
 
 /** What an open step's live session needs from the person, if anything, while it is neither delivered nor stopped. */
