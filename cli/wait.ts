@@ -49,8 +49,10 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
 /**
  * What the task needs now, worked out from its record, its workflow as
  * resolved, and whether its runner's pane is alive. Null while a runner is
- * opening a step's pane, so a hand-off is never reported as a stop. A stop
- * recorded since a runner last took the task is the latest word on it.
+ * opening a step's pane, or starting in it and yet to open the step again, so
+ * a hand-off is never reported as a stop and a replaced runner's last state is
+ * not reported as the new one's. A stop recorded since a runner last took the
+ * task is the latest word on it.
  */
 export function taskCondition(
   task: string,
@@ -63,9 +65,10 @@ export function taskCondition(
   if (!current) return { key: "finished", line: `${task}: the ${record.workflow} workflow is finished.` };
   const { name } = current;
   const open = record.step(name)?.status === "open" ? record.step(name) : undefined;
-  const pane = record.runner?.pane;
-  if (open && pane && alive(pane)) return openStepCondition(current, record, settings, pane);
-  if (runnerTaken(undefined, alive)(record.runner)) return null;
+  const runner = record.runner;
+  if (open && runner?.pane && alive(runner.pane))
+    return open.changedAt < runner.since ? null : openStepCondition(current, record, settings, runner.pane);
+  if (runnerTaken(undefined, alive)(runner)) return null;
   const why = record.stopped;
   if (open?.state?.is === "problem" && !why) return openStepCondition(current, record, settings, "");
   if (open && !why)

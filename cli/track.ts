@@ -24,7 +24,7 @@ export interface Derived {
 
 interface Launched {
   session?: string;
-  /** When it first finished: delivered, then its turn ended. */
+  /** When it last finished: the end of the turn its latest delivery was made in. */
   finishedAt?: string;
   /** How it exited, and whether that was after the person last sent its delivery back. */
   exit?: { code: number; at: string; standing: boolean };
@@ -45,12 +45,15 @@ function readLatestLaunch(events: StepEvent[], sentBack: string | undefined): La
   );
   const session = launched.find((event) => event.session)?.session;
   const result: Launched = { session };
-  let delivered = false;
+  let delivering = false;
   for (const event of launched) {
     if (session && event.session && event.session !== session) continue;
     const standing = sentBack === undefined || event.at > sentBack;
-    if (event.event === "delivery" && standing) delivered = true;
-    if (event.event === "turn-end" && delivered) result.finishedAt ??= event.at;
+    if (event.event === "delivery" && standing) delivering = true;
+    if (event.event === "turn-end" && delivering) {
+      result.finishedAt = event.at;
+      delivering = false;
+    }
     if (event.event === "exit") result.exit = { code: event.code, at: event.at, standing };
   }
   return result;
