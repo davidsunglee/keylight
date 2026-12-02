@@ -16,3 +16,11 @@ export function freePort(): Promise<number> {
     });
   });
 }
+
+/** The value of `--name value` or `--name=value` in argv, or undefined when absent. */
+export function flag(argv: string[], name: string): string | undefined {
+  const i = argv.indexOf(`--${name}`);
+  if (i !== -1) return argv[i + 1];
+  const inline = argv.find((a) => a.startsWith(`--${name}=`));
+  return inline?.slice(name.length + 3);
+}

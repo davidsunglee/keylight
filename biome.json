@@ -81,7 +81,7 @@
                 "patterns": [
                   {
                     "group": ["../viewer/**"],
-                    "message": "Only the command table and the viewer process reach the viewer."
+                    "message": "Only the command tables and the viewer process reach the viewer."
                   },
                   {
                     "group": ["./harness"],
@@ -95,7 +95,7 @@
       }
     },
     {
-      "includes": ["cli/commands.ts", "cli/viewer-process.ts"],
+      "includes": ["cli/commands.ts", "cli/commands/*.ts", "cli/viewer-process.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -104,11 +104,11 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["../viewer/**", "!../viewer/server"],
-                    "message": "The command table and the viewer process reach the viewer through viewer/server only."
+                    "group": ["../viewer/**", "!../viewer/server", "../../viewer/**", "!../../viewer/server"],
+                    "message": "The command tables and the viewer process reach the viewer through viewer/server only."
                   },
                   {
-                    "group": ["./harness"],
+                    "group": ["./harness", "../harness"],
                     "message": "Only the runner and task seeding launch a harness."
                   }
                 ]
@@ -129,7 +129,7 @@
                 "patterns": [
                   {
                     "group": ["../viewer/**"],
-                    "message": "Only the command table and the viewer process reach the viewer."
+                    "message": "Only the command tables and the viewer process reach the viewer."
                   }
                 ]
               }

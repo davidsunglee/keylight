@@ -3,7 +3,7 @@
 # Override any of it in ~/.config/keylight/workflows.yaml: the same shape, merged
 # over this file one workflow, one step field and one profile entry at a time.
 
-default: design      # workflow for `keylight start` when none is named
+default: design      # workflow for `keylight task start` when none is named
 profile: default
 
 # A workflow is an ordered list of steps. Each session step runs in a new session.

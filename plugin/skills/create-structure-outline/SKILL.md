@@ -11,7 +11,7 @@ You are creating a phased implementation plan based on research findings and des
 ## Input
 
 - Read [`../keylight/TASKS.md`](../keylight/TASKS.md): it covers finding the task folder, naming and formatting documents, and linking them for the user.
-- Run `keylight task` to find the task folder and list its files.
+- Run `keylight task show` to find the task folder and list its files.
 - If no task is linked and the user named no documents, ask the user what artifacts they would like you to create the outline from.
 
 ## Steps
@@ -91,7 +91,7 @@ These are intended to be **illustrative**. Not all work lends itself to this typ
 
 2. **Write the structure outline** to the path that `keylight task next structure-outline <slug>` prints.
 
-3. **Run the gate**: `keylight gate structure-outline review`. What it prints is a message from the user, delivered now instead of typed. Carry it out in full, exactly as if they had sent it, and fix what it turns up in the outline.
+3. **Run the gate**: `keylight step gate structure-outline review`. What it prints is a message from the user, delivered now instead of typed. Carry it out in full, exactly as if they had sent it, and fix what it turns up in the outline.
 
 4. **Respond** with your report on each point of the gate's message, then [`final-answer.md`](final-answer.md) exactly. Do not add a summary or other information.
 

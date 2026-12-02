@@ -37,11 +37,11 @@ describe.serial("the keylight executable", () => {
     using _repo = tempRepo();
     const help = await spawnKeylight(["help"]);
     expect(help.code).toBe(0);
-    expect(help.stdout).toStartWith("keylight start");
+    expect(help.stdout).toStartWith("keylight task ");
     expect(await spawnKeylight(["nope"])).toEqual({
       code: 1,
       stdout: "",
-      stderr: 'keylight: unknown command "nope".\nNext:  keylight help\n',
+      stderr: 'keylight: unknown command "keylight nope".\nNext:  keylight --help\n',
     });
   });
 
@@ -57,7 +57,7 @@ describe.serial("the keylight executable", () => {
 
   test("an unexpected error exits 1", async () => {
     using _repo = tempRepo();
-    const result = await spawnKeylight(["stop", "--port", "0"]);
+    const result = await spawnKeylight(["viewer", "stop", "--port", "0"]);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("Invalid port: 0");
   });
@@ -68,19 +68,19 @@ describe.serial("the keylight executable", () => {
     symlinkSync(ENTRY, bin);
     const child = Bun.spawnSync([process.execPath, bin, "help"], { stdout: "pipe" });
     expect(child.exitCode).toBe(0);
-    expect(child.stdout.toString()).toStartWith("keylight start");
+    expect(child.stdout.toString()).toStartWith("keylight task ");
   });
 
   test("creates the default root under the home directory when it is missing", async () => {
     using repo = tempRepo();
     const env = { HOME: repo.outside, KEYLIGHT_ROOT: undefined };
-    expect((await spawnKeylight(["url"], { env })).stdout).toBe(`http://localhost:${repo.viewer.port}/\n`);
+    expect((await spawnKeylight(["viewer", "url"], { env })).stdout).toBe(`http://localhost:${repo.viewer.port}/\n`);
     expect(existsSync(join(repo.outside, "Artifacts"))).toBe(true);
   });
 
   test("reads a scratch entry piped to it", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    const result = await spawnKeylight(["scratch"], { stdin: "Piped entry\n" });
+    const result = await spawnKeylight(["task", "scratch"], { stdin: "Piped entry\n" });
     expect(result.stdout).toBe(`http://localhost:${repo.viewer.port}/view/demo-repo/demo/scratch.md\n`);
     expect(readFileSync(join(repo.folder("demo"), "scratch.md"), "utf8")).toEndWith("\n\nPiped entry\n");
   });
@@ -95,7 +95,7 @@ describe.serial("the keylight executable", () => {
       chmodSync(join(bin, opener), 0o755);
     }
     const env = { PATH: `${bin}:${process.env.PATH}`, KEYLIGHT_PUBLIC_URL: "https://box.example.ts.net" };
-    const result = await spawnKeylight(["view", ".artifacts/tasks/demo/task.md"], { env });
+    const result = await spawnKeylight(["viewer", "open", ".artifacts/tasks/demo/task.md"], { env });
     expect(result).toEqual({ code: 0, stdout: "https://box.example.ts.net/view/demo-repo/demo/task.md\n", stderr: "" });
     await waitFor(async () => Bun.file(opened).exists(), "the browser to open");
     expect(readFileSync(opened, "utf8")).toBe(`http://localhost:${repo.viewer.port}/view/demo-repo/demo/task.md`);
@@ -106,7 +106,18 @@ describe.serial("the keylight executable", () => {
     const port = await freePort();
     // The fixture's environment, not the one this run started with.
     const child = Bun.spawn(
-      [process.execPath, ENTRY, "serve", "--root", repo.root, "--port", String(port), "--config", repo.configDir],
+      [
+        process.execPath,
+        ENTRY,
+        "viewer",
+        "serve",
+        "--root",
+        repo.root,
+        "--port",
+        String(port),
+        "--config",
+        repo.configDir,
+      ],
       { env: { ...process.env }, stdout: "pipe", stderr: "pipe" },
     );
     try {
@@ -137,7 +148,7 @@ describe.serial("the keylight executable", () => {
     // Bun splits BUN_OPTIONS at whitespace and strips quote characters without
     // honoring them as quoting; only a backslash keeps a character literal.
     const preload = slowServe.replace(/[^\w/.-]/gu, "\\$&");
-    const view = Bun.spawn([process.execPath, ENTRY, "view", "--no-open", "--port", String(port)], {
+    const view = Bun.spawn([process.execPath, ENTRY, "viewer", "open", "--no-open", "--port", String(port)], {
       env: { ...process.env, TMPDIR: repo.outside, BUN_OPTIONS: `--preload ${preload}` },
       stdio: ["ignore", "ignore", "ignore"],
     });
@@ -161,7 +172,7 @@ describe.serial("the keylight executable", () => {
   test("serve exits 1 when the root does not exist", async () => {
     using repo = tempRepo();
     const missing = join(repo.outside, "missing");
-    const result = await spawnKeylight(["serve", "--root", missing, "--port", String(await freePort())]);
+    const result = await spawnKeylight(["viewer", "serve", "--root", missing, "--port", String(await freePort())]);
     expect(result).toEqual({ code: 1, stdout: "", stderr: `keylight: artifact root does not exist: ${missing}\n` });
   });
 });

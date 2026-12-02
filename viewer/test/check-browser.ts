@@ -41,8 +41,8 @@ async function run(args: string[]): Promise<number> {
   return status;
 }
 
-function keylight(command: string, ...args: string[]): string[] {
-  return [join(repo, "cli", "keylight.ts"), command, ...args, ...viewerArgs];
+function keylight(...command: string[]): string[] {
+  return [join(repo, "cli", "keylight.ts"), ...command, ...viewerArgs];
 }
 
 const passes = [
@@ -52,7 +52,7 @@ const passes = [
 const failed: string[] = [];
 
 try {
-  if ((await run(keylight("view", "--no-open"))) !== 0) {
+  if ((await run(keylight("viewer", "open", "--no-open"))) !== 0) {
     failed.push("viewer start");
   } else {
     for (const pass of passes) {
@@ -68,7 +68,7 @@ try {
 } finally {
   // Its own process group and no forwarded signal, so a second interrupt cannot
   // cut short the stop the first one started.
-  if ((await spawn(keylight("stop"), true).exited) !== 0) failed.push("viewer stop");
+  if ((await spawn(keylight("viewer", "stop"), true).exited) !== 0) failed.push("viewer stop");
   rmSync(configDir, { recursive: true, force: true });
 }
 

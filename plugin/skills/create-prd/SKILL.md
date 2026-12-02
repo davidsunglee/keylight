@@ -34,7 +34,7 @@ You run the PRD as a guided conversation. You settle the **foundation** - the pr
 
 <instructions>
 - Read [`../keylight/TASKS.md`](../keylight/TASKS.md): it covers finding the task folder, naming and formatting documents, and linking them for the user.
-- Run `keylight task` to find the task folder and list its files.
+- Run `keylight task show` to find the task folder and list its files.
 - Read every relevant file in the task folder **fully**, excluding research-questions docs.
 - Read the PRD template: [`prd-template.md`](prd-template.md).
 </instructions>
@@ -68,7 +68,7 @@ Write the doc to the path that `keylight task next prd <slug>` prints.
 - A **Problem to Solve** section with your first-draft problem statement
 - Empty **What does business success look like, and how can we measure it?**, **Proposed Solution**, and **Solution Details** headers - built out through the interview
 
-Then respond immediately by opening the foundation with the **first question** - at most one short orienting line carrying the document's link from `keylight url <path>`, then the question. The linked page updates as you re-work the doc, so the user can keep it open beside the conversation. Quote the actual "Problem to Solve" content you drafted so the user reacts to the exact wording, not a summary. For example:
+Then respond immediately by opening the foundation with the **first question** - at most one short orienting line carrying the document's link from `keylight viewer url <path>`, then the question. The linked page updates as you re-work the doc, so the user can keep it open beside the conversation. Quote the actual "Problem to Solve" content you drafted so the user reacts to the exact wording, not a summary. For example:
 
 > I've started the PRD: http://localhost:4747/view/... First question: does this **Problem to Solve** sound right?
 >

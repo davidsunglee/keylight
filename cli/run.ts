@@ -1,4 +1,4 @@
-// keylight run: take a task through its workflow, a new session per session step.
+// keylight task run: take a task through its workflow, a new session per session step.
 //
 // The runner is a foreground loop. It starts each step's session as a child
 // process, waits for it to end, checks what the step was meant to leave
@@ -13,7 +13,7 @@ import type { Config } from "./config";
 import { findDocument } from "./documents";
 import { HARNESSES, type PreparedSession, type Problem, type SessionRequest } from "./harness";
 import { TaskRecord } from "./record";
-import { ask, choose, nextLine } from "./say";
+import { ask, choose, nextLine, shellQuote } from "./say";
 import {
   ConfigError,
   type Launch,
@@ -96,10 +96,6 @@ function openingParts(
   if (note) parts.push(noteLine(note));
   if (step.mode === "headless") parts.push(UNATTENDED);
   return parts;
-}
-
-function shellQuote(argv: string[]): string {
-  return argv.map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)).join(" ");
 }
 
 interface RunContext {
@@ -305,7 +301,7 @@ function worktreeProblem(record: TaskRecord): Problem | null {
   if (state === "present") return null;
   return {
     problem: `it runs in the task worktree, which is no longer at ${record.taskWorktree?.path}`,
-    next: "keylight worktree",
+    next: "keylight task worktree",
   };
 }
 
@@ -405,11 +401,11 @@ function entryMode(first: boolean, options: RunOptions): EntryMode {
 /** Says why the run stopped short, and returns the exit status. */
 function reportStop(step: string, outcome: Exclude<Outcome, "done">, next: string | undefined): number {
   if (outcome === "open") {
-    console.log(`${step} is left open.\n${nextLine("keylight run")}`);
+    console.log(`${step} is left open.\n${nextLine("keylight task run")}`);
     return 0;
   }
   if (outcome === "done-stop") {
-    console.log(`Stopped before ${next}.\n${nextLine("keylight run")}`);
+    console.log(`Stopped before ${next}.\n${nextLine("keylight task run")}`);
     return 0;
   }
   const why = /[.!?]$/.test(outcome.problem) ? outcome.problem : `${outcome.problem}.`;
@@ -417,7 +413,7 @@ function reportStop(step: string, outcome: Exclude<Outcome, "done">, next: strin
     [
       `\nkeylight: ${step} is not finished: ${why}`,
       ...(outcome.details ?? []),
-      nextLine(outcome.next ?? "keylight run"),
+      nextLine(outcome.next ?? "keylight task run"),
     ].join("\n"),
   );
   return 1;
@@ -425,7 +421,7 @@ function reportStop(step: string, outcome: Exclude<Outcome, "done">, next: strin
 
 /** The command that gives a task a profile the settings define, for one whose own has gone from them. */
 function profileFix(settings: Settings): string {
-  return nextLine(`keylight run --profile ${settings.profile}`);
+  return nextLine(`keylight task run --profile ${settings.profile}`);
 }
 
 /** Refuses a run with a step in its range that cannot launch, before any step starts. */
@@ -527,7 +523,7 @@ export function printStatus(config: Config, settings: Settings, named: string | 
   const record = TaskRecord.open(folder);
   console.log(`task      ${task}`);
   if (!record) {
-    console.log(`workflow  (not started)\n${nextLine("keylight run [--workflow NAME]")}`);
+    console.log(`workflow  (not started)\n${nextLine("keylight task run [--workflow NAME]")}`);
     return 0;
   }
   console.log(`workflow  ${record.workflow}  (profile ${record.profile})`);
@@ -536,7 +532,7 @@ export function printStatus(config: Config, settings: Settings, named: string | 
   const workflow = record.resolved(settings);
   const problems = printSteps(record, workflow, settings);
   console.log(`folder    ${relative(process.cwd(), folder) || "."}`);
-  if (removed && worktreeStillNeeded(record, workflow)) console.log(nextLine("keylight worktree"));
+  if (removed && worktreeStillNeeded(record, workflow)) console.log(nextLine("keylight task worktree"));
   for (const problem of problems) console.log(problem);
   if (problems.length && workflow.unknownProfile) console.log(profileFix(settings));
   return 0;

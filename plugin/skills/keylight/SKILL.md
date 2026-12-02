@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Keylight takes a piece of work from question to pull request through a series of documents, each one written in its own session and read by the next. Every skill reads and writes the task folder described in [`TASKS.md`](TASKS.md).
 
-Three workflows string the steps together, and `keylight run` takes a task through one of them, each session step in a new session:
+Three workflows string the steps together, and `keylight task run` takes a task through one of them, each session step in a new session:
 
 - **design** (the default): research questions → research → technical design → structure outline → worktree → implementation → pull request
 - **product**: the same, with product requirements before the technical design
@@ -27,4 +27,4 @@ Three workflows string the steps together, and `keylight run` takes a task throu
 
 Each document has an `iterate-` skill (`kl:iterate-tdd`, `kl:iterate-research`, …) that revises it in place. `kl:show-me` explains anything visually along the way.
 
-Start by running `keylight status` to see where the current task stands in its workflow, then tell the user which step comes next: `keylight run` starts it, or they can run the step's skill by hand.
+Start by running `keylight task status` to see where the current task stands in its workflow, then tell the user which step comes next: `keylight task run` starts it, or they can run the step's skill by hand.

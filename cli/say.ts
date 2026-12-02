@@ -10,7 +10,7 @@
 //   Task name? [Enter] retry-policy · or type another:
 //
 //   tdd is left open.
-//   Next:  keylight run
+//   Next:  keylight task run
 
 import { closeSync, openSync, readSync } from "node:fs";
 
@@ -55,4 +55,9 @@ export function choose(question: string, options: string[]): string | null {
 
 export function nextLine(command: string): string {
   return `Next:  ${command}`;
+}
+
+/** Arguments as a shell would need them typed. */
+export function shellQuote(argv: string[]): string {
+  return argv.map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)).join(" ");
 }

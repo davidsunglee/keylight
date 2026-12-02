@@ -22,13 +22,13 @@ sequenceDiagram
     participant C as check:browser
     participant V as viewer on a spare port
     participant W as headless WebKit
-    C->>V: keylight view --no-open
+    C->>V: keylight viewer open --no-open
     loop desktop, then iPhone 15
         C->>W: open each fixture document
         W->>V: GET /view/ document
         W-->>C: diagram states, logged errors, sideways overflow
     end
-    C->>V: keylight stop
+    C->>V: keylight viewer stop
     Note over C: exit 1 on any issue
 ```
 

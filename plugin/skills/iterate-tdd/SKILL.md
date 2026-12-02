@@ -66,7 +66,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
 ## Steps
 
 1. **Find and read the task directory**:
-   - Read [`../keylight/TASKS.md`](../keylight/TASKS.md), then run `keylight task` to find all related documents in the task folder
+   - Read [`../keylight/TASKS.md`](../keylight/TASKS.md), then run `keylight task show` to find all related documents in the task folder
    - Read ALL files in the task directory, including the current TDD and prior artifacts (`ticket.md` or `task.md`, research, PRD if present, etc.)
    - Read [`../create-tdd/lenses-and-gates.md`](../create-tdd/lenses-and-gates.md), then the `CODING_STANDARDS.md` it sends you to
    - **IMPORTANT**: Read entire files, never partially
@@ -111,7 +111,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Technical discoveries often reveal product implications
 
 6. **Run the gates, then stop and ask what's next**:
-   - Run the gate of each section you changed: `keylight gate tdd system-design`, then `keylight gate tdd program-design`
+   - Run the gate of each section you changed: `keylight step gate tdd system-design`, then `keylight step gate tdd program-design`
    - After incorporating the user's feedback and the gates' findings, STOP
    - Present the change you made with your report on each point of the gates' messages, and ask: "What would you like to work on next?"
    - If parts of the design are still unresolved, offer to work through them one at a time

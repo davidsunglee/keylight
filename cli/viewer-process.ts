@@ -34,7 +34,7 @@ export async function ensureViewer(config: Config): Promise<ViewerProblem | null
     if (running.root !== config.root) {
       return {
         why: `port ${config.port} already serves ${running.root}. Pass --port to use another port, or stop that viewer.`,
-        fix: "keylight stop",
+        fix: "keylight viewer stop",
       };
     }
     return null;
@@ -42,6 +42,7 @@ export async function ensureViewer(config: Config): Promise<ViewerProblem | null
   const log = join(tmpdir(), `keylight-viewer-${config.port}.log`);
   const args = [
     join(import.meta.dir, "keylight.ts"),
+    "viewer",
     "serve",
     "--root",
     config.root,
@@ -61,7 +62,7 @@ export async function ensureViewer(config: Config): Promise<ViewerProblem | null
   } finally {
     closeSync(out);
   }
-  // Until the viewer answers, no `keylight stop` can find it, so an interrupt
+  // Until the viewer answers, no `keylight viewer stop` can find it, so an interrupt
   // ends it here before this process dies by the same signal.
   const interrupted = (signal: NodeJS.Signals) => {
     child.kill();
