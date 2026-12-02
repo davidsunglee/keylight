@@ -1,0 +1,14 @@
+{
+  "session_id": "01a23528-0ddb-7c33-85e5-0805ef423411",
+  "turn_id": "01a23528-c335-7102-a009-b2138442f5f3",
+  "transcript_path": "/tmp/claude/scratchpad",
+  "cwd": "/work/demo",
+  "hook_event_name": "PermissionRequest",
+  "model": "gpt-6.1-terra",
+  "permission_mode": "default",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "curl -sI https://example.com | head -1",
+    "description": "May I run the same command with network access?"
+  }
+}

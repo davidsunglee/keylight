@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TaskRecord } from "../record";
+import type { StepState, TaskRecord } from "../record";
 import { loadSettings } from "../settings";
 import { taskCondition } from "../wait";
 import { done, readRecord, writeRecord, writeWorkflows } from "./run-support";
@@ -51,6 +51,41 @@ describe("what a task needs", () => {
     expect(conditionOf(repo, () => true)?.line).toBe(
       "tdd is delivered and awaits the person's confirmation: 03-tdd-demo.md.",
     );
+  });
+
+  test("a held, stalled, unstarted or asking step, and an interactive one waiting in its pane", () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    writeWorkflows(repo, TWO);
+    writeRecord(repo, {}, { workflow: "two" });
+    const record = readRecord(repo);
+    record.takeRunner("block:runner", () => null);
+    record.openStep("research", { harness: "claude" });
+    const condition = (state: StepState) => {
+      record.recordState("research", state);
+      return conditionOf(repo, () => true);
+    };
+    expect(condition({ is: "held", delivered: false })).toEqual({
+      key: "research:held",
+      line: "research is held in pane block:runner: the person typed into it, so it waits for them to hand it back.",
+      next: "keylight step release",
+    });
+    expect(condition({ is: "held", delivered: true })).toMatchObject({
+      key: "research:held:delivered",
+      line: expect.stringMatching(/, and it has delivered\.$/),
+    });
+    expect(condition({ is: "stalled" })).toMatchObject({ key: "research:stalled", next: "keylight step answer done" });
+    expect(condition({ is: "not-started" })).toMatchObject({ key: "research:not-started" });
+    expect(condition({ is: "permission", request: "Bash·1" })).toEqual({
+      key: "research:permission",
+      line: "research waits at a permission prompt in pane block:runner.",
+    });
+    record.finishStep("research");
+    record.openStep("tdd", { harness: "claude" });
+    record.recordState("tdd", { is: "waiting" });
+    expect(conditionOf(repo, () => true)).toEqual({
+      key: "tdd:waiting",
+      line: "tdd is open in pane block:runner for the person to work in.",
+    });
   });
 
   test("an open step whose pane is gone, a stop, and a hand-off under way", () => {
@@ -166,6 +201,13 @@ describe.serial("keylight task wait", () => {
     record.finishStep("research");
     record.openStep("tdd", { harness: "claude" });
     expect((await quiet).stdout).toBe(`tdd is open in pane ${runner} for the person to work in.\n`);
+
+    const idle = keylight("task", "wait");
+    record.recordState("tdd", { is: "waiting" });
+    expect(await stillPending(idle)).toBe(true);
+    expect(readRecord(repo).supervisor?.told).toBe("tdd:waiting");
+    record.recordState("tdd", { is: "permission", request: "Bash·1" });
+    expect((await idle).stdout).toBe(`tdd waits at a permission prompt in pane ${runner}.\n`);
   });
 
   test("queues the report to a Codex supervisor, and reports it again when the queue fails", async () => {

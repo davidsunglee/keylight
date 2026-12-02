@@ -262,6 +262,8 @@ export interface FakeRex extends Disposable {
   alive(pane: string): boolean;
   /** What the pane's terminal showed. */
   screen(pane: string): string;
+  /** The program status reports written to the pane's terminal, oldest first, with their text decoded. */
+  statuses(pane: string): Record<string, string>[];
   /** Ends the pane and everything running in it, as closing it in Rex would. */
   close(pane: string): void;
   /** A live pane running nothing keylight started, such as a supervisor's; `close` ends it. */
@@ -302,6 +304,18 @@ export function fakeRex(home: string): FakeRex {
       existsSync(paneFile(pane, "log"))
         ? Bun.stripANSI(readFileSync(paneFile(pane, "log"), "utf8")).replaceAll("\r\n", "\n")
         : "",
+    statuses: (pane) =>
+      existsSync(paneFile(pane, "log"))
+        ? [...readFileSync(paneFile(pane, "log"), "utf8").matchAll(STATUS_REPORT)].map(([, body]) =>
+            Object.fromEntries(
+              body!.split(":").map((pair) => {
+                const [key, value] = [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)];
+                const text = key === "msg" || key === "title";
+                return [key, text ? Buffer.from(value, "base64").toString() : value];
+              }),
+            ),
+          )
+        : [],
     close: (pane) => process.kill(Number(readFileSync(paneFile(pane, "pid"), "utf8")), "SIGTERM"),
     standIn: () => {
       const pane = `block:fake-standin-${++standIns}`;
@@ -324,6 +338,10 @@ export function fakeRex(home: string): FakeRex {
     },
   };
 }
+
+const [ESC, BEL] = ["\u001b", "\u0007"];
+/** Rex's program status escape sequence, up to its terminator. */
+const STATUS_REPORT = new RegExp(`${ESC}\\]7501;([^${ESC}${BEL}]*)`, "g");
 
 /** Polls until `check` returns something other than undefined or false, and returns it; fails after `ms`. */
 export async function eventually<T>(check: () => T | undefined | false, what: string, ms = 15_000): Promise<T> {

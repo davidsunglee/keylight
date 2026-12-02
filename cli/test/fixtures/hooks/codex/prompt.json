@@ -1,0 +1,10 @@
+{
+  "session_id": "01a23528-0ddb-7c33-85e5-0805ef423411",
+  "turn_id": "01a23528-c335-7102-a009-b2138442f5f3",
+  "transcript_path": "/tmp/claude/scratchpad",
+  "cwd": "/work/demo",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-6.1-terra",
+  "permission_mode": "default",
+  "prompt": "The sandbox blocked network. Run the same command again, requesting escalated permissions so I can approve it."
+}

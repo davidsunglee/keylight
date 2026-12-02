@@ -96,7 +96,7 @@ describe.serial("confirming a step from the supervisor", () => {
     await eventually(() => stepRecords(repo).tdd?.state?.is === "delivered", "the delivery");
     expect((await wait()).stdout).toBe(AWAITS + ANSWER);
     expect((await keylight("step", "answer", "open")).code).toBe(0);
-    await eventually(() => stepRecords(repo).tdd?.state?.is === "working", "the delivery to be sent back");
+    await eventually(() => stepRecords(repo).tdd?.state?.is === "waiting", "the delivery to be sent back");
 
     const reported = spawnKeylight(["task", "wait"]);
     expect(await stillPending(reported)).toBe(true);
@@ -104,7 +104,7 @@ describe.serial("confirming a step from the supervisor", () => {
     expect((await reported).stdout).toBe(AWAITS + ANSWER);
 
     expect((await keylight("step", "answer", "open")).code).toBe(0);
-    await eventually(() => stepRecords(repo).tdd?.state?.is === "working", "the delivery to be sent back again");
+    await eventually(() => stepRecords(repo).tdd?.state?.is === "waiting", "the delivery to be sent back again");
     harness.cue("third");
     await eventually(() => stepRecords(repo).tdd?.state?.is === "delivered", "the delivery made while no one waited");
     expect((await wait()).stdout).toBe(AWAITS + ANSWER);
@@ -303,7 +303,7 @@ describe.serial("a runner that stops while a step waits for the person", () => {
     await keylight("step", "open");
     await eventually(() => stepRecords(repo).tdd?.state?.is === "delivered", "the delivery");
     expect((await keylight("step", "answer", "open")).code).toBe(0);
-    await eventually(() => stepRecords(repo).tdd?.state?.is === "working", "the delivery to be sent back");
+    await eventually(() => stepRecords(repo).tdd?.state?.is === "waiting", "the delivery to be sent back");
     harness.cue("again");
     await eventually(() => stepRecords(repo).tdd?.state?.is === "delivered", "the second delivery");
     const redelivered = stepRecords(repo).tdd?.state;

@@ -11,7 +11,9 @@
 //
 // An Act with a session stays open, as an ordinary session does, and makes its
 // moves in order. It runs the hook commands it was handed in its own argv, in
-// each harness's form, with the session's id in the payload.
+// each harness's form, with the session's id in the payload: a payload
+// recorded from a live session (fixtures/hooks/<program>/<name>.json), or
+// one that names only the session and the event.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -32,8 +34,11 @@ export interface Act {
 }
 
 export type Move =
-  /** Runs the hook for the event, reporting `session` instead of the session's own id when given. */
-  | { hook: "prompt" | "turn-end"; session?: string }
+  /**
+   * Runs the hook for the event with the recorded payload `payload`, reporting
+   * `session` instead of the session's own id when given.
+   */
+  | { hook: "prompt" | "turn-end" | "permission" | "tool-end"; payload?: string; session?: string }
   | { write: Record<string, string> }
   /** A command run as the session's tool call, such as "keylight step deliver". */
   | { run: string }
@@ -113,7 +118,13 @@ function writeFiles(files: Record<string, string>) {
   }
 }
 
-const HOOK_EVENTS = { prompt: "UserPromptSubmit", "turn-end": "Stop" };
+const HOOK_EVENTS = {
+  prompt: "UserPromptSubmit",
+  "turn-end": "Stop",
+  permission: "PermissionRequest",
+  "tool-end": "PostToolUse",
+};
+const RECORDED = join(import.meta.dir, "..", "fixtures", "hooks");
 const CODEX_VALUE_FLAGS = new Set(["-m", "-c", "-s", "-a", "--add-dir"]);
 
 /** The command a hook runs for the event, read from the argv as each harness takes its hooks. */
@@ -144,7 +155,14 @@ async function play(moves: Move[]) {
     if ("hook" in move) {
       const command = hookCommand(HOOK_EVENTS[move.hook]);
       if (!command) continue;
-      const payload = JSON.stringify({ session_id: move.session ?? id, hook_event_name: HOOK_EVENTS[move.hook] });
+      const recorded = move.payload
+        ? JSON.parse(readFileSync(join(RECORDED, program, `${move.payload}.json`), "utf8"))
+        : {};
+      const payload = JSON.stringify({
+        ...recorded,
+        session_id: move.session ?? id,
+        hook_event_name: HOOK_EVENTS[move.hook],
+      });
       Bun.spawnSync(["sh", "-c", command], { stdin: new Blob([payload]), env: process.env, stdout: "ignore" });
     } else if ("write" in move) writeFiles(move.write);
     else if ("run" in move) {

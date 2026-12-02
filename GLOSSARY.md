@@ -104,6 +104,13 @@ The person's word, given through the supervisor with `keylight step answer`, on 
 **Hand-off**:
 A supervised run's runner opening the next step's pane as it exits.
 
+**Hold**:
+The state of an autonomous step the person typed into, which is not concluded until they hand it back with `keylight step release`.
+_Avoid_: pause, steer lock
+
+**Stall**:
+The state of an autonomous step whose session ended its turn with no delivery and nothing left running.
+
 **Open step**:
 A step that has begun and is not finished; its session can be resumed or its evidence is missing.
 _Avoid_: started, unfinished

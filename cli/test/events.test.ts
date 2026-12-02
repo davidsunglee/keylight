@@ -1,15 +1,13 @@
 // A step's event log, the commands a supervised session appends to it with,
-// and what the runner works out from it.
+// and how each harness's hook payloads, recorded from live sessions, read.
 
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, type Observation, readEvents, resetEvents, type StepEvent } from "../events";
-import { HARNESSES } from "../harness";
-import type { Step } from "../settings";
-import { deriveStepState } from "../track";
+import { appendEvent, eventReader, readEvents, resetEvents, type StepEvent } from "../events";
+import { HARNESSES, type HookKind } from "../harness";
 import { writeRecord, writeWorkflows } from "./run-support";
-import { keylight, pipedStdin, scopedEnv, tempDir, tempRepo } from "./support";
+import { FIXTURES, keylight, pipedStdin, scopedEnv, tempDir, tempRepo } from "./support";
 
 const kinds = (events: StepEvent[]) => events.map(({ event }) => event);
 
@@ -26,6 +24,18 @@ describe("the event log", () => {
 
     resetEvents(folder.path, "tdd");
     expect(readEvents(folder.path, "tdd")).toEqual([]);
+  });
+
+  test("is read again only once its size has changed", () => {
+    using folder = tempDir();
+    const read = eventReader(folder.path, "tdd");
+    expect(read()).toEqual([]);
+    appendEvent(folder.path, "tdd", { event: "delivery", session: "s1" });
+    const first = read();
+    expect(kinds(first)).toEqual(["delivery"]);
+    expect(read()).toBe(first);
+    appendEvent(folder.path, "tdd", { event: "turn-end", session: "s1", background: 0 });
+    expect(kinds(read())).toEqual(["delivery", "turn-end"]);
   });
 });
 
@@ -46,11 +56,17 @@ describe("keylight step event", () => {
       using _stdin = pipedStdin("not json");
       expect((await keylight("step", "event", "turn-end")).code).toBe(0);
     }
+    {
+      using _stdin = pipedStdin("not json");
+      expect((await keylight("step", "event", "tool-end")).code).toBe(0);
+    }
     const events = readEvents(folder.path, "tdd");
     expect(events.map(({ at: _, ...rest }) => rest)).toEqual([
-      { event: "prompt", session: "thread-1" },
-      { event: "turn-end" },
+      { event: "prompt", session: "thread-1", by: "person" },
+      { event: "turn-end", background: 0 },
+      { event: "tool-end", request: expect.stringMatching(/^tool·/) },
     ]);
+    expect(readFileSync(join(folder.path, ".keylight-events", "tdd.jsonl"), "utf8")).not.toContain("never kept");
   });
 
   test("is refused for an unknown event, and outside a supervised session", async () => {
@@ -58,9 +74,9 @@ describe("keylight step event", () => {
     {
       using _session = session(folder.path);
       using _stdin = pipedStdin("{}");
-      expect(await keylight("step", "event", "permission")).toMatchObject({
+      expect(await keylight("step", "event", "notification")).toMatchObject({
         code: 1,
-        stderr: 'keylight: unknown event "permission": expected prompt or turn-end\n',
+        stderr: 'keylight: unknown event "notification": expected prompt, turn-end, permission or tool-end\n',
       });
     }
     using _stdin = pipedStdin("{}");
@@ -73,11 +89,54 @@ describe("keylight step event", () => {
 
   test("both harnesses name the session in session_id", () => {
     for (const harness of Object.values(HARNESSES)) {
-      expect(harness.readHook("prompt", { session_id: "abc" })).toEqual({ session: "abc" });
-      expect(harness.readHook("turn-end", null)).toEqual({});
+      expect(harness.readHook("prompt", { session_id: "abc" })).toEqual({
+        event: "prompt",
+        session: "abc",
+        by: "person",
+      });
+      expect(harness.readHook("turn-end", null)).toEqual({ event: "turn-end", background: 0 });
     }
     expect(HARNESSES.claude.sessionId({ CLAUDE_CODE_SESSION_ID: "c1", CODEX_THREAD_ID: "t1" })).toBe("c1");
     expect(HARNESSES.codex.sessionId({ CLAUDE_CODE_SESSION_ID: "c1", CODEX_THREAD_ID: "t1" })).toBe("t1");
+  });
+});
+
+describe("hook payloads recorded from live sessions", () => {
+  const read = (harness: "claude" | "codex", kind: HookKind, name: string = kind) => {
+    const { session: _, ...observed } = HARNESSES[harness].readHook(
+      kind,
+      JSON.parse(readFileSync(join(FIXTURES, "hooks", harness, `${name}.json`), "utf8")),
+    );
+    return observed as Record<string, unknown>;
+  };
+
+  test("a Claude Code prompt is the person's unless the harness wrote it for a returning sub-agent or command", () => {
+    expect(read("claude", "prompt")).toEqual({ event: "prompt", by: "person" });
+    expect(read("claude", "prompt", "prompt-task-notification")).toEqual({ event: "prompt", by: "harness" });
+    expect(HARNESSES.claude.readHook("prompt", { prompt: '<agent-message from="a1">done' })).toMatchObject({
+      by: "harness",
+    });
+    expect(read("codex", "prompt")).toEqual({ event: "prompt", by: "person" });
+  });
+
+  test("a Claude Code turn end counts the sub-agents and background commands still running", () => {
+    expect(read("claude", "turn-end")).toEqual({ event: "turn-end", background: 0 });
+    expect(read("claude", "turn-end", "turn-end-background")).toEqual({ event: "turn-end", background: 3 });
+    expect(read("codex", "turn-end")).toEqual({ event: "turn-end", background: 0 });
+  });
+
+  test("a permission request and its finished tool call name the same request, in either harness", () => {
+    for (const harness of ["claude", "codex"] as const) {
+      const asked = read(harness, "permission");
+      expect(asked).toEqual({ event: "permission", request: expect.stringMatching(/^Bash·\w+$/) });
+      expect(read(harness, "tool-end")).toEqual({ ...asked, event: "tool-end" });
+    }
+    const subagent = read("claude", "permission", "permission-subagent");
+    expect(subagent).toMatchObject({ agent: "a3197060741b0cc6a" });
+    expect(read("claude", "tool-end", "tool-end-subagent")).toEqual({ ...subagent, event: "tool-end" });
+    const other = read("claude", "permission", "permission-subagent-denied");
+    expect(other.agent).not.toBe(subagent.agent);
+    expect(other).not.toEqual(subagent);
   });
 });
 
@@ -147,79 +206,5 @@ describe("keylight step deliver", () => {
     }
     using _session = inSession(repo.folder("demo"), "tdd", { KEYLIGHT_HARNESS: "claude" });
     expect((await keylight("step", "deliver")).stderr).toBe('keylight: "tdd" is not a step of the short workflow.\n');
-  });
-});
-
-describe("deriveStepState", () => {
-  const autonomous: Step = { mode: "headless" };
-  const interactive: Step = { mode: "interactive" };
-  let clock = 0;
-  const at = (event: Observation): StepEvent => ({ ...event, at: new Date(++clock).toISOString() });
-  const launch = (session?: string) => at({ event: "launch", session, prompted: true });
-
-  test("an autonomous step concludes once a turn ends after its delivery, and not before", () => {
-    const delivered = [launch("s"), at({ event: "prompt", session: "s" }), at({ event: "delivery", session: "s" })];
-    expect(deriveStepState(delivered, autonomous)).toEqual({ state: { is: "working" }, session: "s" });
-    const ended = [...delivered, at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(ended, autonomous)).toEqual({ state: { is: "working" }, session: "s", conclude: "done" });
-    expect(
-      deriveStepState([launch("s"), at({ event: "turn-end", session: "s" })], autonomous).conclude,
-    ).toBeUndefined();
-  });
-
-  test("an interactive step's delivery, or the person quitting it, leaves it delivered", () => {
-    const ended = [launch("s"), at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
-    const turnEnd = ended[2]!.at;
-    expect(deriveStepState(ended, interactive)).toEqual({ state: { is: "delivered", at: turnEnd }, session: "s" });
-    const quitLater = [...ended, at({ event: "exit", session: "s", code: 0 })];
-    expect(deriveStepState(quitLater, interactive).state).toEqual({ is: "delivered", at: turnEnd });
-    const talkedOn = [...ended, at({ event: "prompt", session: "s" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(talkedOn, interactive).state).toEqual({ is: "delivered", at: turnEnd });
-    const deliveredAgain = [...ended, at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(deliveredAgain, interactive).state).toEqual({ is: "delivered", at: turnEnd });
-    const quit = [launch("s"), at({ event: "exit", session: "s", code: 0 })];
-    expect(deriveStepState(quit, interactive).state).toEqual({ is: "delivered", at: quit[1]!.at });
-    expect(deriveStepState(quit, autonomous).conclude).toBe("done");
-    expect(deriveStepState(ended, { ...interactive, confirm: false }).conclude).toBe("done");
-  });
-
-  test("the person's answer concludes a step from any state, or sends back the deliveries before it", () => {
-    const working = [launch("s"), at({ event: "prompt", session: "s" })];
-    const answer = (outcome: "done" | "done-stop" | "open") => ({ outcome, at: new Date(++clock).toISOString() });
-    expect(deriveStepState(working, interactive, answer("done")).conclude).toBe("done");
-    const failed = [...working, at({ event: "exit", session: "s", code: 3 })];
-    expect(deriveStepState(failed, autonomous, answer("done-stop")).conclude).toBe("done-stop");
-
-    const delivered = [...working, at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
-    const sentBack = answer("open");
-    expect(deriveStepState(delivered, interactive, sentBack)).toEqual({ state: { is: "working" }, session: "s" });
-    const again = [...delivered, at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(again, interactive, sentBack).state).toEqual({ is: "delivered", at: again.at(-1)!.at });
-
-    const quit = [...working, at({ event: "exit", session: "s", code: 0 })];
-    expect(deriveStepState(quit, interactive, answer("open"))).toEqual({ state: { is: "working" }, session: "s" });
-  });
-
-  test("a session that fails has a problem, unless it had already finished", () => {
-    const failed = [launch("s"), at({ event: "exit", session: "s", code: 3 })];
-    expect(deriveStepState(failed, autonomous)).toEqual({
-      state: { is: "problem", problem: "the session exited with status 3" },
-      session: "s",
-    });
-    const ended = [launch("s"), at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState([...ended, at({ event: "exit", session: "s", code: 143 })], autonomous).conclude).toBe(
-      "done",
-    );
-  });
-
-  test("only the latest launch counts, another session's lines are left out, and a new session is named by its first line", () => {
-    const earlier = [launch("s"), at({ event: "delivery", session: "s" })];
-    expect(
-      deriveStepState([...earlier, launch("s"), at({ event: "turn-end", session: "s" })], autonomous).conclude,
-    ).toBeUndefined();
-    const stale = [launch("s"), at({ event: "delivery", session: "old" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(stale, autonomous).conclude).toBeUndefined();
-    const codex = [launch(), at({ event: "prompt", session: "t1" }), at({ event: "exit", code: 0 })];
-    expect(deriveStepState(codex, autonomous)).toMatchObject({ session: "t1", conclude: "done" });
   });
 });

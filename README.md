@@ -135,6 +135,11 @@ which you can watch and type into.
 - **An autonomous step** (`mode: headless`) is done once the turn that
   delivered it ends. Its runner opens the next step's pane below its own and
   exits, and its pane closes.
+- **Typing in an autonomous step's pane holds it**: it is not concluded, even
+  once delivered, until you hand it back with `keylight step release`. A
+  release while the session still works lets it go on as if untouched; after
+  it has delivered and ended its turn, the step concludes at once. Typing
+  again holds it again.
 - **An interactive step is confirmed from the supervisor.** Once its session
   delivers it, or you quit the session, it waits for your answer, given with
   `keylight step answer`: `done` concludes it and opens the next step,
@@ -147,7 +152,9 @@ which you can watch and type into.
   autonomous step.
 - **`keylight task wait`** is the supervisor's background command. It waits
   until the task needs something the supervisor has not been told (a step
-  began, a delivery awaits an answer, the run stopped, the workflow finished),
+  began, a delivery awaits an answer, a step is held or stalled, a session has
+  not started or waits at a permission prompt, the run stopped, the workflow
+  finished),
   prints it and wakes the supervisor's session: Claude Code by exiting, Codex
   by queueing the line to its own session with `codex queue`. The task record
   keeps what was last reported, so each condition is reported once and a new
@@ -165,8 +172,14 @@ which you can watch and type into.
   step's session, concludes the step if its session had finished or you
   answered `done`, or keeps a delivery waiting for your answer. A split or
   startup failure is kept for `keylight task status` to show.
+- **Rex marks the task's tab and session** while a step needs you: each
+  step's runner reports its state as Rex program status (OSC 7501), as
+  working, as blocked on a question or a permission, as done once the last
+  step concludes, or as an error.
 - **Codex asks once to trust keylight's hooks** ("Hooks need review"), in the
-  first supervised step's pane; Claude Code needs nothing.
+  first supervised step's pane; Claude Code needs nothing. A session no hook
+  has reported from 15 seconds after its launch counts as not started, which
+  is how a session waiting at that dialog shows.
 
 ### Workflows, steps and profiles
 

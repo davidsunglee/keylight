@@ -1,0 +1,38 @@
+{
+  "session_id": "066fec9c-0804-46e3-9cec-cac8396afcad",
+  "transcript_path": "/home/me/.claude/projects/-work-demo/066fec9c-0804-46e3-9cec-cac8396afcad.jsonl",
+  "cwd": "/work/demo",
+  "scratchpad_dir": "/tmp/claude/scratchpad",
+  "prompt_id": "40df8d58-65cc-4da6-a62f-d9a0688c055c",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "Done.",
+  "background_tasks": [
+    {
+      "id": "a3197060741b0cc6a",
+      "type": "subagent",
+      "status": "running",
+      "description": "Fetch example.org status",
+      "agent_type": "general-purpose"
+    },
+    {
+      "id": "a22d929151d9cf19f",
+      "type": "subagent",
+      "status": "running",
+      "description": "Fetch example.net status",
+      "agent_type": "general-purpose"
+    },
+    {
+      "id": "b72nz9sxj",
+      "type": "shell",
+      "status": "running",
+      "description": "Sleep 25 seconds then echo",
+      "command": "sleep 25 && echo slept"
+    }
+  ],
+  "session_crons": []
+}
