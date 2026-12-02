@@ -169,9 +169,12 @@ describe("deriveStepState", () => {
 
   test("an interactive step's delivery, or the person quitting it, leaves it delivered", () => {
     const ended = [launch("s"), at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(ended, interactive)).toEqual({ state: { is: "delivered" }, session: "s" });
+    const turnEnd = ended[2]!.at;
+    expect(deriveStepState(ended, interactive)).toEqual({ state: { is: "delivered", at: turnEnd }, session: "s" });
+    const quitLater = [...ended, at({ event: "exit", session: "s", code: 0 })];
+    expect(deriveStepState(quitLater, interactive).state).toEqual({ is: "delivered", at: turnEnd });
     const quit = [launch("s"), at({ event: "exit", session: "s", code: 0 })];
-    expect(deriveStepState(quit, interactive).state).toEqual({ is: "delivered" });
+    expect(deriveStepState(quit, interactive).state).toEqual({ is: "delivered", at: quit[1]!.at });
     expect(deriveStepState(quit, autonomous).conclude).toBe("done");
     expect(deriveStepState(ended, { ...interactive, confirm: false }).conclude).toBe("done");
   });
@@ -187,7 +190,7 @@ describe("deriveStepState", () => {
     const sentBack = answer("open");
     expect(deriveStepState(delivered, interactive, sentBack)).toEqual({ state: { is: "working" }, session: "s" });
     const again = [...delivered, at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(again, interactive, sentBack).state).toEqual({ is: "delivered" });
+    expect(deriveStepState(again, interactive, sentBack).state).toEqual({ is: "delivered", at: again.at(-1)!.at });
 
     const quit = [...working, at({ event: "exit", session: "s", code: 0 })];
     expect(deriveStepState(quit, interactive, answer("open"))).toEqual({ state: { is: "working" }, session: "s" });

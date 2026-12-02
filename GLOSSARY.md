@@ -55,7 +55,7 @@ A session step with `mode: headless`, which a manual run runs unattended to the 
 A headless step as a supervised run runs it: an ordinary session that advances without the person's confirmation once it delivers.
 
 **Interactive step**:
-A session step a person works in, which ends on their answer: a manual run asks for it when they quit the session, and a supervised run once its session delivers the step or they quit it.
+A session step a person works in, which ends on their answer unless it sets `confirm: false`: a manual run asks for it when they quit the session, and a supervised run once its session delivers the step or they quit it.
 
 **Evidence**:
 What a step must leave behind to count as finished: its document, all its phases marked done, or its check passing.

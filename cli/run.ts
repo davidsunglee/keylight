@@ -19,6 +19,7 @@ import { HARNESSES, type PreparedSession, type Problem, type SessionRequest } fr
 import { type AnswerOutcome, TaskRecord } from "./record";
 import { ask, choose, nextLine, shellQuote } from "./say";
 import {
+  asksPerson,
   type Launch,
   loadSettings,
   type ResolvedStep,
@@ -310,14 +311,15 @@ function concludeStep(
 ): Outcome {
   const problem = missingEvidence(name, step, ctx, cwd);
   if (problem) return { problem };
-  const asks = step.mode === "interactive" && step.confirm !== false;
   const noteFor = next && noteTarget(name, ctx);
-  const answer: Answer = given ?? (asks ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" });
+  const answer: Answer =
+    given ?? (asksPerson(step) ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" });
   // Left as started, so the next run resumes this session instead of moving on.
   if (answer.outcome === "open") return "open";
   if (answer.note && noteFor) ctx.record.keepNote(noteFor, answer.note);
   ctx.record.finishStep(name);
-  return answer.outcome;
+  // Stopping after the run's last step is where the run ends anyway.
+  return answer.outcome === "done-stop" && !next ? "done" : answer.outcome;
 }
 
 /** Why a step that runs in the task worktree cannot start. */
@@ -419,7 +421,7 @@ function stepRange(ctx: RunContext, options: RunOptions): StepRange | null {
     if (flagged && !steps.includes(flagged))
       throw new TaskError(`"${flagged}" is not a step of the ${ctx.record.workflow} workflow (${steps.join(", ")})`);
   }
-  const first = options.from ?? ctx.record.nextStep(ctx.settings);
+  const first = options.from ?? ctx.record.nextStep(ctx.workflow)?.name;
   if (first === undefined) return null;
   const start = steps.indexOf(first);
   const end = options.until ? steps.indexOf(options.until) : steps.length - 1;

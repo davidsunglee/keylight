@@ -22,7 +22,7 @@ import { type AnswerOutcome, type Runner, type StepRecord, TaskRecord } from "./
 import { currentPane, isPaneAlive, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
 import { nextLine } from "./say";
-import type { Settings, Step } from "./settings";
+import { asksPerson, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { type Derived, deriveStepState, scaled, trackStep } from "./track";
 
@@ -143,7 +143,7 @@ ${nextLine("keylight task run")}`);
   const task = currentTask(repo, named);
   const record = TaskRecord.openOrCreate(taskFolder(repo, config, task), { checkout: repo.checkout }, settings);
   supervise(record, task, pane, takeOver);
-  const next = record.resolved(settings).steps.find(({ name }) => !record.isDone(name));
+  const next = record.nextStep(record.resolved(settings));
   if (!next) {
     console.log(`Every step of ${record.workflow} is done for ${task}.`);
     return 0;
@@ -191,9 +191,6 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
   return 0;
 }
 
-/** Whether a delivery of the step waits for the person's answer. */
-const asksPerson = (step: Step) => step.mode === "interactive" && step.confirm !== false;
-
 const isAnswer = (word: string): word is AnswerOutcome => ["done", "done-stop", "open"].includes(word);
 
 /**
@@ -209,12 +206,9 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
   const record = TaskRecord.open(folder);
-  const name = record?.nextStep(settings);
-  const step =
-    name && record?.step(name)?.status === "open"
-      ? record.resolved(settings).steps.find((s) => s.name === name)
-      : undefined;
-  if (!record || !step) throw new TaskError(`${task} has no open step to answer.`);
+  const step = record?.nextStep(record.resolved(settings));
+  if (!record || !step || record.step(step.name)?.status !== "open")
+    throw new TaskError(`${task} has no open step to answer.`);
   if (word !== "open") {
     const problem = missingEvidence(
       step.name,
@@ -246,16 +240,20 @@ async function finish(run: SessionRun, live: LiveSession | undefined, answer: "d
 }
 
 /**
- * What the session this runner resumes did under the runner it replaces,
- * when that runner died with the step open: the person's affirmative answer
- * concludes it, and so does a finished session, without a second launch. A
- * step that stopped at a problem relaunches.
+ * What the step's session did under the runner this one replaces, when that
+ * runner died with the step open: the person's affirmative answer concludes
+ * it, whether or not there is a session to resume, and so does a finished
+ * session it resumes, without a second launch. A step that stopped at a
+ * problem relaunches.
  */
-function replay({ name, step, session, ctx }: SessionRun, previous: StepRecord | undefined): Derived | undefined {
+function replay(
+  { name, step, session, resumed, ctx }: SessionRun,
+  previous: StepRecord | undefined,
+): Derived | undefined {
   if (previous?.status !== "open") return undefined;
   const answer = previous.answer?.outcome;
   if (answer === "done" || answer === "done-stop") return { state: { is: "working" }, conclude: answer };
-  if (previous.state?.is === "problem") return undefined;
+  if (!resumed || previous.state?.is === "problem") return undefined;
   const replayed = deriveStepState(readEvents(ctx.folder, name), step, previous.answer);
   return replayed.session === session.id ? replayed : undefined;
 }
@@ -299,15 +297,25 @@ function endedByPerson(ctx: RunContext, ended: string): boolean {
   return last !== undefined && ctx.record.step(last.name)?.answer?.outcome === "done";
 }
 
+/** The session a runner starts the step with, if any, given what the runner it replaces left. */
+function firstLaunch(run: SessionRun, previous: StepRecord | undefined, replayed: Derived | undefined) {
+  // A delivery that waits for the person's answer needs no session unless the answer sends it back.
+  if (replayed?.state.is === "delivered") return undefined;
+  // A session the person sent back while no runner ran is told so as it resumes.
+  const sentBack = replayed && previous?.answer?.outcome === "open" ? run.session.id : undefined;
+  return sentBack ? run.resumption(sentBack, SENT_BACK) : run.session;
+}
+
 async function runSession(run: SessionRun): Promise<Outcome> {
   const { name, step, launch, session, ctx } = run;
   const { record, folder } = ctx;
-  const replayed = run.resumed ? replay(run, record.step(name)) : undefined;
+  const previous = record.step(name);
+  const replayed = replay(run, previous);
   if (replayed?.conclude) return finish(run, undefined, replayed.conclude);
   record.openStep(name, { harness: launch.harness, id: session.id });
   if (!run.resumed) resetEvents(folder, name);
-  // A delivery that waits for the person's answer needs no session unless the answer sends it back.
-  let live = replayed?.state.is === "delivered" ? undefined : launchSession(run, session);
+  const first = firstLaunch(run, previous, replayed);
+  let live = first && launchSession(run, first);
   for (;;) {
     const tracked = await trackStep(folder, name, step, record, () => live?.running ?? false);
     if (tracked.state.is === "problem") {

@@ -15,7 +15,9 @@ const TWO = "default: two\nworkflows:\n  two: [research, tdd]\n";
 const SUPERVISOR = "block:me";
 
 function conditionOf(repo: TempRepo, alive: (pane: string) => boolean) {
-  return taskCondition("demo", readRecord(repo), loadSettings(repo.configDir), alive);
+  const record = readRecord(repo);
+  const settings = loadSettings(repo.configDir);
+  return taskCondition("demo", record, record.resolved(settings), settings, alive);
 }
 
 describe("what a task needs", () => {
@@ -38,11 +40,11 @@ describe("what a task needs", () => {
       key: "tdd:working",
       line: "tdd is open in pane block:runner for the person to work in.",
     });
-    record.recordState("tdd", { is: "delivered" });
+    record.recordState("tdd", { is: "delivered", at: "2026-12-01T10:00:00.000Z" });
     expect(conditionOf(repo, () => true)).toEqual({
-      key: "tdd:delivered",
+      key: "tdd:delivered:2026-12-01T10:00:00.000Z",
       line: "tdd is delivered and awaits the person's confirmation.",
-      next: "keylight step answer done | done-stop | open",
+      next: "keylight step answer <done | done-stop | open>",
     });
     writeFileSync(join(repo.folder("demo"), "03-tdd-demo.md"), "");
     expect(conditionOf(repo, () => true)?.line).toBe(
@@ -81,6 +83,23 @@ describe("what a task needs", () => {
     expect(conditionOf(repo, () => false)?.line).toBe(
       "Stopped before tdd: tdd could not start: no pane could be opened: rex: the window is gone.",
     );
+  });
+
+  test("an open step whose pane is being opened again, and one whose pane could not be", () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    writeWorkflows(repo, TWO);
+    writeRecord(repo, { research: { status: "open" } }, { workflow: "two" });
+    const record = readRecord(repo);
+    record.recordState("research", { is: "problem", problem: "the session exited with status 3" });
+    record.takeRunner(undefined, () => null);
+    expect(conditionOf(repo, () => false)).toBeNull();
+
+    record.recordStop("research could not start: no pane could be opened: rex: the window is gone");
+    expect(conditionOf(repo, () => false)).toEqual({
+      key: "stopped-before:research",
+      line: "Stopped before research: research could not start: no pane could be opened: rex: the window is gone.",
+      next: "keylight step open",
+    });
   });
 });
 

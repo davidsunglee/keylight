@@ -4,7 +4,7 @@
 
 import { readEvents, type StepEvent } from "./events";
 import type { StepAnswer, StepState, TaskRecord } from "./record";
-import type { Step } from "./settings";
+import { asksPerson, type Step } from "./settings";
 
 /** How often the runner and `keylight task wait` look again. */
 export const PASS_INTERVAL_MS = 250;
@@ -24,11 +24,10 @@ export interface Derived {
 
 interface Launched {
   session?: string;
-  /** Delivered, then its turn ended. */
-  finished: boolean;
-  exit?: number;
-  /** The session exited before the person sent its delivery back. */
-  quitBeforeSentBack: boolean;
+  /** When it first finished: delivered, then its turn ended. */
+  finishedAt?: string;
+  /** How it exited, and whether that was after the person last sent its delivery back. */
+  exit?: { code: number; at: string; standing: boolean };
 }
 
 /**
@@ -45,17 +44,14 @@ function readLatestLaunch(events: StepEvent[], sentBack: string | undefined): La
     ),
   );
   const session = launched.find((event) => event.session)?.session;
-  const result: Launched = { session, finished: false, quitBeforeSentBack: false };
+  const result: Launched = { session };
   let delivered = false;
   for (const event of launched) {
     if (session && event.session && event.session !== session) continue;
     const standing = sentBack === undefined || event.at > sentBack;
     if (event.event === "delivery" && standing) delivered = true;
-    if (event.event === "turn-end" && delivered) result.finished = true;
-    if (event.event === "exit") {
-      result.exit = event.code;
-      result.quitBeforeSentBack = !standing;
-    }
+    if (event.event === "turn-end" && delivered) result.finishedAt ??= event.at;
+    if (event.event === "exit") result.exit = { code: event.code, at: event.at, standing };
   }
   return result;
 }
@@ -68,13 +64,16 @@ function readLatestLaunch(events: StepEvent[], sentBack: string | undefined): La
  */
 export function deriveStepState(events: StepEvent[], step: Step, answer?: StepAnswer): Derived {
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
-  const { session, finished, exit, quitBeforeSentBack } = readLatestLaunch(events, sentBack);
-  const ended = finished || (exit === 0 && !quitBeforeSentBack);
-  const asks = step.mode === "interactive" && step.confirm !== false;
-  const state: StepState = ended && asks ? { is: "delivered" } : { is: "working" };
+  const { session, finishedAt, exit } = readLatestLaunch(events, sentBack);
+  // A session that quit before the person sent its delivery back has not delivered again.
+  const quitAt = exit?.code === 0 && exit.standing ? exit.at : undefined;
+  const endedAt = finishedAt ?? quitAt;
+  const ended = endedAt !== undefined;
+  const asks = asksPerson(step);
+  const state: StepState = endedAt !== undefined && asks ? { is: "delivered", at: endedAt } : { is: "working" };
   if (answer && answer.outcome !== "open") return { state, session, conclude: answer.outcome };
-  if (exit !== undefined && exit !== 0 && !finished) {
-    return { state: { is: "problem", problem: `the session exited with status ${exit}` }, session };
+  if (exit && exit.code !== 0 && !finishedAt) {
+    return { state: { is: "problem", problem: `the session exited with status ${exit.code}` }, session };
   }
   return { state, session, ...(ended && !asks && { conclude: "done" as const }) };
 }
