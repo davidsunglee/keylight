@@ -186,7 +186,9 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
   appendEvent(folder, name, { event: "delivery", session: harness.sessionId(env) });
   const then = asksPerson(step)
     ? "Once this turn ends, it waits for the person to confirm it in the supervisor."
-    : "keylight concludes it once this turn ends, or, if the person has typed into this session, once they have also handed it back with keylight step release.";
+    : step.mode === "interactive"
+      ? "keylight concludes it once this turn ends."
+      : "keylight concludes it once this turn ends, or, if the person has typed into this session, once they have also handed it back with keylight step release.";
   console.log(`${name} is delivered. ${then}`);
   return 0;
 }
