@@ -6,9 +6,8 @@ import { step } from "./commands/step";
 import { task } from "./commands/task";
 import { viewer } from "./commands/viewer";
 import { type Config, type ConfigFlags, loadConfig } from "./config";
+import { ConfigError, TaskError } from "./errors";
 import { nextLine, shellQuote } from "./say";
-import { ConfigError } from "./settings";
-import { TaskError } from "./task";
 
 export interface Option {
   /** What the option's value stands for, e.g. "STEP". Without one, the option is a switch. */

@@ -1,0 +1,47 @@
+// What keylight knows about Rex, and the only place a `rex` command is
+// spelled. The task record keeps a pane's id as Rex gives it and never
+// interprets it.
+
+import { TaskError } from "./errors";
+
+/** What would point a step's session at the pane its runner runs in, where it could act on that pane. */
+export const REX_SESSION_VARS = ["REX_SERVER", "REX_BLOCK", "REX_SESSION"];
+
+/** The pane this process runs in, or undefined outside Rex. */
+export function currentPane(env: Record<string, string | undefined> = process.env): string | undefined {
+  return env.REX_BLOCK || undefined;
+}
+
+export interface Split {
+  side: "right" | "below";
+  cwd: string;
+  label: string;
+  focus: boolean;
+  command: string[];
+}
+
+function rex(args: string[]) {
+  return Bun.spawnSync(["rex", ...args], { env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+}
+
+/** Opens a pane beside `anchor` in the same tab, running `command`, and returns the new pane's id. */
+export function splitPane(anchor: string, { side, cwd, label, focus, command }: Split): string {
+  const args = ["split", "-b", anchor, "--split", side, `--focus=${focus}`, "-c", cwd, "--label", label, "--json"];
+  const result = rex([...args, "--", ...command]);
+  const why = result.stderr
+    .toString()
+    .trim()
+    .split("\n")
+    .at(-1)
+    ?.replace(/^Error: /, "");
+  if (result.exitCode !== 0) throw new TaskError(`rex: ${why || `exited with status ${result.exitCode}`}`);
+  const pane = (JSON.parse(result.stdout.toString()) as { block_ids?: string[] }).block_ids?.[0];
+  if (!pane) throw new TaskError("rex: the split returned no pane");
+  return pane;
+}
+
+/** Whether the pane is still open with its program running. A pane Rex keeps after its program failed is not. */
+export function isPaneAlive(pane: string): boolean {
+  const result = rex(["block", "call", "-b", pane, "process"]);
+  return result.exitCode === 0 && (JSON.parse(result.stdout.toString()) as { last_exit?: unknown }).last_exit === null;
+}

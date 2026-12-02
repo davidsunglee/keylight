@@ -120,6 +120,30 @@ keylight task status                            # the steps and how far they are
 
 Run it in a Rex tab per task: `rex run -- keylight task run`.
 
+### A supervised run in Rex panes
+
+`keylight step open`, from a Rex pane, opens the first unfinished step in a
+pane to its right and runs the workflow from there with
+`keylight task run --supervised`. Every session step, headless ones included,
+is an ordinary session in its pane, which you can watch and type into.
+
+- **A session delivers its step** by running `keylight step deliver` as its
+  last act; the runner asks for that in the opening message. The command is
+  refused while the step's evidence is missing, with what is missing, so the
+  session can put it right.
+- **An autonomous step** (`mode: headless`) is done once the turn that
+  delivered it ends. Its runner opens the next step's pane below its own and
+  exits, and its pane closes. **An interactive step**'s delivery waits for the
+  person's answer. Quitting a session counts as delivering it.
+- **The last step's session stays open** for follow-up work until you quit it.
+- **The runner records each step's pane and progress in the task record**, and
+  each session's hooks report to an event log in the task folder, so a runner
+  that dies is replaced by running `keylight step open` again: it resumes the
+  step's session, or concludes the step if its session had finished. A split
+  or startup failure is kept for `keylight task status` to show.
+- **Codex asks once to trust keylight's hooks** ("Hooks need review"), in the
+  first supervised step's pane; Claude Code needs nothing.
+
 ### Workflows, steps and profiles
 
 The built-in definitions are in [`cli/workflows.yaml`](cli/workflows.yaml),

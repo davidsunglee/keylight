@@ -4,12 +4,16 @@
 // It holds no settings: a caller passes the settings it has, so a run that
 // reloads them between steps only resolves the workflow again.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findDocument } from "./documents";
-import { ConfigError, type Launch, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
+import { ConfigError, TaskError } from "./errors";
+import { type Launch, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 
 const RECORD_FILE = ".keylight.json";
+const LOCK_FILE = ".keylight.lock";
+/** A lock is held for one read and write. One this old belongs to a process that died holding it. */
+const LOCK_ABANDONED_MS = 1000;
 
 export interface StepSession {
   harness: Launch["harness"];
@@ -17,10 +21,24 @@ export interface StepSession {
   id?: string;
 }
 
+/** What an open step's supervised run is waiting for. Written only by the step's runner. */
+export type StepState =
+  | { is: "working" }
+  /** An interactive step its session delivered, awaiting the person's answer. */
+  | { is: "delivered" }
+  | { is: "problem"; problem: string };
+
 export interface StepRecord {
   status: "open" | "done";
   changedAt: string;
   session?: StepSession;
+  state?: StepState;
+}
+
+/** The pane whose supervised runner drives the task, or, without a pane, one being opened since `since`. */
+export interface Runner {
+  pane?: string;
+  since: string;
 }
 
 export interface TaskWorktree {
@@ -35,6 +53,9 @@ interface Stored {
   taskWorktree?: TaskWorktree;
   steps: Record<string, StepRecord>;
   notes?: Record<string, string>;
+  runner?: Runner;
+  /** Why a supervised run could not start the next step. */
+  stopped?: { problem: string; at: string };
 }
 
 /** Whether the worktree step has created the task worktree, and whether it is still on disk. */
@@ -64,6 +85,35 @@ function writeStored(folder: string, stored: Stored) {
 }
 
 const now = () => new Date().toISOString();
+
+/** Runs `action` holding the folder's lock, which every change to the record takes for its read and write. */
+function withRecordLock<T>(folder: string, action: () => T): T {
+  const lock = join(folder, LOCK_FILE);
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx"));
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      if (lockAge(lock) > LOCK_ABANDONED_MS) rmSync(lock, { force: true });
+      else Bun.sleepSync(2);
+    }
+  }
+  try {
+    return action();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+/** How long ago the lock was taken; 0 when it has just been released. */
+function lockAge(lock: string): number {
+  try {
+    return Date.now() - statSync(lock).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
 
 /** Throws a ConfigError naming the workflow or profile the settings do not define. */
 export function checkTarget(settings: Settings, { workflow, profile }: Target): ResolvedWorkflow {
@@ -95,14 +145,18 @@ export class TaskRecord {
     { dryRun = false }: OpenOptions = {},
   ): TaskRecord | null {
     const resolved = checkTarget(settings, target);
-    if (readStored(folder)) return null;
     const stored: Stored = { workflow: target.workflow, profile: target.profile, checkout: target.checkout, steps: {} };
     for (const { name, step } of resolved.steps) {
       if (!step.produces || !findDocument(folder, step.produces, settings)) break;
       stored.steps[name] = { status: "done", changedAt: now() };
     }
-    if (!dryRun) writeStored(folder, stored);
-    return new TaskRecord(folder, stored, dryRun);
+    if (dryRun) return readStored(folder) ? null : new TaskRecord(folder, stored, dryRun);
+    const created = withRecordLock(folder, () => {
+      if (readStored(folder)) return false;
+      writeStored(folder, stored);
+      return true;
+    });
+    return created ? new TaskRecord(folder, stored, dryRun) : null;
   }
 
   /** The task's record, created with the settings' defaults for whatever `target` leaves out, then retargeted to it. */
@@ -116,7 +170,11 @@ export class TaskRecord {
     if (!record) {
       const workflow = target.workflow ?? settings.default;
       const profile = target.profile ?? settings.profile;
-      return TaskRecord.create(folder, { ...target, workflow, profile }, settings, options)!;
+      // Another process may create it first.
+      return (
+        TaskRecord.create(folder, { ...target, workflow, profile }, settings, options) ??
+        TaskRecord.openOrCreate(folder, target, settings, options)
+      );
     }
     if (target.workflow || target.profile) record.retarget(target, settings);
     return record;
@@ -147,6 +205,14 @@ export class TaskRecord {
 
   step(name: string): StepRecord | undefined {
     return this.stored.steps[name];
+  }
+
+  get runner(): Runner | undefined {
+    return this.stored.runner;
+  }
+
+  get stopped(): string | undefined {
+    return this.stored.stopped?.problem;
   }
 
   isDone(name: string): boolean {
@@ -186,16 +252,51 @@ export class TaskRecord {
       stored.steps[name] = { status: "open", changedAt: now(), session };
       const { [name]: _taken, ...notes } = stored.notes ?? {};
       stored.notes = Object.keys(notes).length ? notes : undefined;
+      stored.stopped = undefined;
     });
   }
 
   /** The id of the session `openStep` started, once its harness reports it. */
   recordSession(name: string, id: string) {
-    this.changeStep(name, "open", (step) => ({ ...step, ...(step.session && { session: { ...step.session, id } }) }));
+    this.changeStep(name, (step) => ({
+      ...step,
+      status: "open",
+      changedAt: now(),
+      ...(step?.session && { session: { ...step.session, id } }),
+    }));
+  }
+
+  recordState(name: string, state: StepState) {
+    this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, state }));
   }
 
   finishStep(name: string) {
-    this.changeStep(name, "done");
+    this.changeStep(name, (step) => ({
+      status: "done",
+      changedAt: now(),
+      ...(step?.session && { session: step.session }),
+    }));
+  }
+
+  /**
+   * Makes `pane` the task's runner, or with none claims the runner's place for
+   * a pane about to be opened. `blocked` sees the runner as it is under the
+   * lock and returns why the place is taken, which is thrown as a TaskError.
+   */
+  takeRunner(pane: string | undefined, blocked: (runner: Runner | undefined) => string | null) {
+    this.change((stored) => {
+      const why = blocked(stored.runner);
+      if (why) throw new TaskError(why);
+      stored.runner = { ...(pane && { pane }), since: now() };
+    });
+  }
+
+  /** Records why a supervised run could not start the next step, and gives up a claim no pane took. */
+  recordStop(problem: string) {
+    this.change((stored) => {
+      stored.stopped = { problem, at: now() };
+      if (!stored.runner?.pane) stored.runner = undefined;
+    });
   }
 
   /** Records the task worktree, and marks every step of the workflow that creates it done. */
@@ -214,21 +315,24 @@ export class TaskRecord {
     });
   }
 
-  private changeStep(
-    name: string,
-    status: StepRecord["status"],
-    update: (step: Partial<StepRecord>) => Partial<StepRecord> = (step) => step,
-  ) {
+  private changeStep(name: string, update: (step: StepRecord | undefined) => StepRecord) {
     this.change((stored) => {
-      const { session } = update(stored.steps[name] ?? {});
-      stored.steps[name] = { status, changedAt: now(), ...(session && { session }) };
+      stored.steps[name] = update(stored.steps[name]);
     });
   }
 
-  /** Applies one change to the record as it is on disk, so a change another process made meanwhile is kept. */
+  /**
+   * Applies one change to the record as it is on disk, holding the lock, so a
+   * change another process made meanwhile is kept. A change that throws writes
+   * nothing.
+   */
   private change(apply: (stored: Stored) => void) {
-    if (!this.dryRun) this.stored = readStored(this.folder) ?? this.stored;
-    apply(this.stored);
-    if (!this.dryRun) writeStored(this.folder, this.stored);
+    if (this.dryRun) return apply(this.stored);
+    withRecordLock(this.folder, () => {
+      const stored = structuredClone(readStored(this.folder) ?? this.stored);
+      apply(stored);
+      writeStored(this.folder, stored);
+      this.stored = stored;
+    });
   }
 }

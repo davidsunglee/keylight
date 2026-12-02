@@ -7,7 +7,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Config } from "./config";
-import { currentRepo, currentTask, linkedTasks, type Repo, TaskError, taskFolder } from "./task";
+import { TaskError } from "./errors";
+import { currentRepo, currentTask, linkedTasks, type Repo, taskFolder } from "./task";
 
 const SCRATCH_FILE = "scratch.md";
 

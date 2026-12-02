@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ConfigError, loadSettings, type ResolvedWorkflow, resolveWorkflow } from "../settings";
+import { ConfigError } from "../errors";
+import { loadSettings, type ResolvedWorkflow, resolveWorkflow } from "../settings";
 import { tempDir } from "./support";
 
 /** Loads the built-in settings under `yaml` as the user's file. */

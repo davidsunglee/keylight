@@ -5,6 +5,12 @@
 //   $FAKE_HARNESS_DIR/launches.jsonl         one Launch per line, appended
 //   $FAKE_HARNESS_DIR/plan.json              { [step]: Act[] }, one Act taken per launch
 //   $FAKE_HARNESS_DIR/help/<command>.txt     what `<command> --help` prints, e.g. "codex exec"
+//   $FAKE_HARNESS_DIR/runs.jsonl             one Run per command a session ran, appended
+//   $FAKE_HARNESS_DIR/cues/<name>            written by the test to let a waiting session go on
+//
+// An Act with a session stays open, as an ordinary session does, and makes its
+// moves in order. It runs the hook commands it was handed in its own argv, in
+// each harness's form, with the session's id in the payload.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -18,6 +24,27 @@ export interface Act {
   /** Interactive Codex sessions to file under CODEX_HOME, each started after the last, with a helper thread before them. */
   codexSessions?: string[];
   exit?: number;
+  /** A session that stays open, and what happens in it, in order. It stays until ended unless it exits. */
+  session?: Move[];
+  /** The thread id a new Codex session reports. */
+  thread?: string;
+}
+
+export type Move =
+  /** Runs the hook for the event, reporting `session` instead of the session's own id when given. */
+  | { hook: "prompt" | "turn-end"; session?: string }
+  | { write: Record<string, string> }
+  /** A command run as the session's tool call, such as "keylight step deliver". */
+  | { run: string }
+  | { awaitCue: string }
+  /** The person quits the session. */
+  | { exit: number };
+
+export interface Run {
+  command: string;
+  code: number;
+  stdout: string;
+  stderr: string;
 }
 
 export interface Launch {
@@ -76,12 +103,68 @@ const plan = existsSync(planFile) ? (JSON.parse(readFileSync(planFile, "utf8")) 
 const act = plan[step]?.shift() ?? {};
 writeFileSync(planFile, JSON.stringify(plan));
 
-for (const [path, content] of Object.entries(act.write ?? {})) {
-  const target = resolve(process.env.KEYLIGHT_TASK_FOLDER ?? process.cwd(), path);
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, content);
+function writeFiles(files: Record<string, string>) {
+  for (const [path, content] of Object.entries(files)) {
+    const target = resolve(process.env.KEYLIGHT_TASK_FOLDER ?? process.cwd(), path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
 }
+
+const HOOK_EVENTS = { prompt: "UserPromptSubmit", "turn-end": "Stop" };
+const CODEX_VALUE_FLAGS = new Set(["-m", "-c", "-s", "-a", "--add-dir"]);
+
+/** The command a hook runs for the event, read from the argv as each harness takes its hooks. */
+function hookCommand(event: string): string | undefined {
+  if (program === "claude") {
+    const settings = argv[argv.indexOf("--settings") + 1];
+    if (!argv.includes("--settings") || !settings) return undefined;
+    return JSON.parse(settings).hooks?.[event]?.[0]?.hooks?.[0]?.command;
+  }
+  const override = argv.find((arg) => arg.startsWith(`hooks.${event}=`));
+  return override && /command="([^"]*)"/.exec(override)?.[1];
+}
+
+/** The session's id as the harness would know it: given on the command line, or for a new Codex thread, its own. */
+function sessionId(): string {
+  if (program === "claude") return argv[argv.indexOf(argv.includes("--resume") ? "--resume" : "--session-id") + 1]!;
+  if (argv[0] !== "resume") return act.thread ?? "codex-thread";
+  const positionals = argv
+    .slice(1)
+    .filter((arg, i, rest) => !arg.startsWith("-") && !CODEX_VALUE_FLAGS.has(rest[i - 1]!));
+  return positionals[0]!;
+}
+
+async function play(moves: Move[]) {
+  const id = sessionId();
+  const toolEnv = { ...process.env, [program === "claude" ? "CLAUDE_CODE_SESSION_ID" : "CODEX_THREAD_ID"]: id };
+  for (const move of moves) {
+    if ("hook" in move) {
+      const command = hookCommand(HOOK_EVENTS[move.hook]);
+      if (!command) continue;
+      const payload = JSON.stringify({ session_id: move.session ?? id, hook_event_name: HOOK_EVENTS[move.hook] });
+      Bun.spawnSync(["sh", "-c", command], { stdin: new Blob([payload]), env: process.env, stdout: "ignore" });
+    } else if ("write" in move) writeFiles(move.write);
+    else if ("run" in move) {
+      const ran = Bun.spawnSync(["sh", "-c", move.run], { env: toolEnv, stdout: "pipe", stderr: "pipe" });
+      const run: Run = {
+        command: move.run,
+        code: ran.exitCode,
+        stdout: ran.stdout.toString(),
+        stderr: ran.stderr.toString(),
+      };
+      appendFileSync(join(dir as string, "runs.jsonl"), `${JSON.stringify(run)}\n`);
+    } else if ("awaitCue" in move) {
+      while (!existsSync(join(dir as string, "cues", move.awaitCue))) await Bun.sleep(20);
+    } else process.exit(move.exit);
+  }
+  // Open until the runner ends it, as a session waiting at its prompt is.
+  setInterval(() => {}, 1 << 30);
+}
+
+writeFiles(act.write ?? {});
 if (act.codexSessions) fileCodexSessions(act.codexSessions);
 if (act.replay) process.stdout.write(readFileSync(act.replay));
 if (act.stdout) process.stdout.write(act.stdout);
-process.exit(act.exit ?? 0);
+if (act.session) await play(act.session);
+else process.exit(act.exit ?? 0);

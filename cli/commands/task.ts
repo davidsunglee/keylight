@@ -1,19 +1,11 @@
 import type { Command, Entity, Invocation } from "../commands";
 import type { Config } from "../config";
+import { TaskError } from "../errors";
 import type { RunOptions } from "../run";
 import { nextLine } from "../say";
-import { loadSettings, type Settings } from "../settings";
-import {
-  currentRepo,
-  currentTask,
-  ensureTask,
-  linkTask,
-  listTasks,
-  nextDocument,
-  printTask,
-  TaskError,
-  taskFolder,
-} from "../task";
+import type { Settings } from "../settings";
+
+const settingsIn = async (config: Config) => (await import("../settings")).loadSettings(config.configDir);
 
 const TASK = { task: { value: "TASK", about: "the task, when several are linked here; KEYLIGHT_TASK" } };
 
@@ -41,16 +33,18 @@ function runOptions(invocation: Invocation, named = invocation.task): RunOptions
     dryRun: invocation.has("dry-run"),
     fresh: invocation.has("fresh"),
     note: invocation.value("note"),
+    supervised: invocation.has("supervised"),
   };
 }
 
 async function start(invocation: Invocation): Promise<number> {
-  const [{ checkTarget, TaskRecord }, { seed, taskDescription }] = await Promise.all([
+  const [{ checkTarget, TaskRecord }, { seed, taskDescription }, { currentRepo, ensureTask }] = await Promise.all([
     import("../record"),
     import("../start"),
+    import("../task"),
   ]);
   const { config } = invocation;
-  const settings = loadSettings(config.configDir);
+  const settings = await settingsIn(config);
   const repo = currentRepo();
   const workflow = invocation.value("workflow") ?? settings.default;
   const target = { workflow, profile: invocation.value("profile") ?? settings.profile };
@@ -66,15 +60,16 @@ async function start(invocation: Invocation): Promise<number> {
   return continueWorkflow(config, settings, runOptions(invocation, seeded.task));
 }
 
-function run(invocation: Invocation): Promise<number> {
+async function run(invocation: Invocation): Promise<number> {
   const { config } = invocation;
-  return continueWorkflow(config, loadSettings(config.configDir), runOptions(invocation));
+  return continueWorkflow(config, await settingsIn(config), runOptions(invocation));
 }
 
 async function continueWorkflow(config: Config, settings: Settings, options: RunOptions): Promise<number> {
-  const [{ runWorkflow }, { ensureViewer, viewerLink }] = await Promise.all([
+  const [{ runWorkflow }, { ensureViewer, viewerLink }, { currentRepo, currentTask, taskFolder }] = await Promise.all([
     import("../run"),
     import("../viewer-process"),
+    import("../task"),
   ]);
   // Sessions print viewer links; an agent's sandbox may not be able to start the viewer itself.
   if (!options.dryRun && !(await ensureViewer(config))) {
@@ -86,12 +81,16 @@ async function continueWorkflow(config: Config, settings: Settings, options: Run
 
 async function status({ config, task }: Invocation): Promise<number> {
   const { printStatus } = await import("../run");
-  return printStatus(config, loadSettings(config.configDir), task);
+  return printStatus(config, await settingsIn(config), task);
 }
 
 async function worktree({ config, task }: Invocation): Promise<number> {
-  const [{ TaskRecord }, { setupWorktree }] = await Promise.all([import("../record"), import("../worktree")]);
-  const settings = loadSettings(config.configDir);
+  const [{ TaskRecord }, { setupWorktree }, { currentRepo, currentTask, taskFolder }] = await Promise.all([
+    import("../record"),
+    import("../worktree"),
+    import("../task"),
+  ]);
+  const settings = await settingsIn(config);
   const repo = currentRepo();
   const named = currentTask(repo, task);
   const created = setupWorktree(repo, config, named);
@@ -126,7 +125,8 @@ const commands: Record<string, Command> = {
   show: {
     summary: "the task linked to this checkout and its files",
     options: TASK,
-    run: ({ config, task }) => {
+    run: async ({ config, task }) => {
+      const { currentRepo, currentTask, printTask } = await import("../task");
       const repo = currentRepo();
       printTask(repo, config, currentTask(repo, task));
       return 0;
@@ -134,7 +134,8 @@ const commands: Record<string, Command> = {
   },
   list: {
     summary: "tasks stored for this repository",
-    run: ({ config }) => {
+    run: async ({ config }) => {
+      const { currentRepo, listTasks } = await import("../task");
       listTasks(currentRepo(), config);
       return 0;
     },
@@ -142,7 +143,8 @@ const commands: Record<string, Command> = {
   link: {
     summary: "create the task folder (or reuse it) and link it here",
     args: "<task>",
-    run: ({ config, positionals }) => {
+    run: async ({ config, positionals }) => {
+      const { currentRepo, linkTask } = await import("../task");
       linkTask(currentRepo(), config, positionals[0]);
       return 0;
     },
@@ -151,7 +153,8 @@ const commands: Record<string, Command> = {
     summary: "path for the next numbered document, e.g. next tdd retry-policy",
     args: "<kind> <slug>",
     options: TASK,
-    run: ({ task, positionals }) => {
+    run: async ({ task, positionals }) => {
+      const { currentRepo, nextDocument } = await import("../task");
       nextDocument(currentRepo(), task, positionals[0], positionals[1]);
       return 0;
     },
@@ -176,6 +179,7 @@ const commands: Record<string, Command> = {
       ...RUN_OPTIONS,
       ...TARGET_OPTIONS,
       ...TASK,
+      supervised: { about: "run one step in this Rex pane and open the next below it; passed by `keylight step open`" },
     },
     run,
   },

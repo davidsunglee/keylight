@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { HARNESSES, namingCommand, type Resumption, type SessionRequest } from "../harness";
+import { HARNESSES, namingCommand, type Resumption, type SessionRequest, stepHarness } from "../harness";
 import type { Launch, Step } from "../settings";
 import { fakeHarness, tempDir } from "./support";
 
@@ -42,7 +42,7 @@ describe("preparing a session", () => {
       "/s",
     ]);
     expect(headless.id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(headless).toMatchObject({ headless: true, label: "claude · opus · high · headless", env: {} });
+    expect(headless).toMatchObject({ oneShot: true, label: "claude · opus · high · headless", env: {} });
     const interactive = claude.prepare(request({ harness: "claude" }, "interactive"));
     expect(interactive.argv).toEqual([
       "claude",
@@ -60,7 +60,7 @@ describe("preparing a session", () => {
       env: {},
       id: "abc",
       label: "claude · interactive · resuming",
-      headless: false,
+      oneShot: false,
     });
     const told = claude.prepare(
       request({ harness: "claude" }, "interactive", { id: "abc", message: "Mind the cache" }),
@@ -90,7 +90,7 @@ describe("preparing a session", () => {
       env: {},
       id: undefined,
       label: "codex · gpt-x · low · headless",
-      headless: true,
+      oneShot: true,
     });
     expect(codex.prepare(request({ harness: "codex", permissions: "read-only" }, "interactive")).argv).toEqual([
       "codex",
@@ -129,12 +129,109 @@ describe("preparing a session", () => {
   });
 });
 
+describe("preparing a supervised session", () => {
+  const supervised = (launch: Launch, mode: Step["mode"], resume?: Resumption) => ({
+    ...request(launch, mode, resume),
+    supervised: true,
+  });
+  const CLAUDE_HOOKS = JSON.stringify({
+    hooks: {
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: "keylight step event prompt" }] }],
+      Stop: [{ hooks: [{ type: "command", command: "keylight step event turn-end" }] }],
+    },
+  });
+  const CODEX_HOOKS = [
+    "-c",
+    'hooks.UserPromptSubmit=[{hooks=[{type="command",command="keylight step event prompt",timeout=30}]}]',
+    "-c",
+    'hooks.Stop=[{hooks=[{type="command",command="keylight step event turn-end",timeout=30}]}]',
+  ];
+
+  test("Claude Code: an ordinary session with the hooks, autonomous ones permitted as headless ones are", () => {
+    const launch: Launch = { harness: "claude", model: "opus" };
+    const autonomous = HARNESSES.claude.prepare(supervised(launch, "headless"));
+    expect(autonomous).toEqual({
+      argv: [
+        "claude",
+        "/kl:create-tdd\n\nGo.",
+        "--session-id",
+        autonomous.id as string,
+        "--settings",
+        CLAUDE_HOOKS,
+        "--permission-mode",
+        "auto",
+        "--model",
+        "opus",
+        "--name",
+        "demo · tdd",
+        "--add-dir",
+        "/s",
+      ],
+      env: { KEYLIGHT_HARNESS: "claude" },
+      id: autonomous.id,
+      label: "claude · opus · autonomous",
+      oneShot: false,
+    });
+    const resumed = HARNESSES.claude.prepare(supervised(launch, "interactive", { id: "s1", message: "Go on." }));
+    expect(resumed.argv).toEqual([
+      "claude",
+      "--resume",
+      "s1",
+      "Go on.",
+      "--settings",
+      CLAUDE_HOOKS,
+      "--model",
+      "opus",
+      "--add-dir",
+      "/s",
+    ]);
+    expect(resumed.label).toBe("claude · opus · interactive · resuming");
+  });
+
+  test("Codex: the same hooks in every launch, and nobody asked for approval in an autonomous one", () => {
+    const launch: Launch = { harness: "codex" };
+    expect(HARNESSES.codex.prepare(supervised(launch, "headless"))).toEqual({
+      argv: [
+        "codex",
+        "-s",
+        "workspace-write",
+        "-a",
+        "never",
+        ...CODEX_HOOKS,
+        "--add-dir",
+        "/s",
+        "Run the `kl:create-tdd` skill.\n\nGo.",
+      ],
+      env: { KEYLIGHT_HARNESS: "codex" },
+      id: undefined,
+      label: "codex · autonomous",
+      oneShot: false,
+    });
+    expect(HARNESSES.codex.prepare(supervised(launch, "interactive", { id: "t1" })).argv).toEqual([
+      "codex",
+      "resume",
+      "-s",
+      "workspace-write",
+      ...CODEX_HOOKS,
+      "--add-dir",
+      "/s",
+      "t1",
+    ]);
+  });
+
+  test("a supervised session's commands find its harness in the environment", () => {
+    expect(stepHarness({ KEYLIGHT_HARNESS: "codex" })).toBe(HARNESSES.codex);
+    expect(stepHarness({ KEYLIGHT_HARNESS: "toString" })).toBeUndefined();
+    expect(stepHarness({})).toBeUndefined();
+  });
+});
+
 describe.serial("an interactive Codex session", () => {
   test("whose checkout is removed while it runs ends with nothing to resume", async () => {
     using harness = fakeHarness();
     using checkout = tempDir();
     harness.plan({ tdd: [{ codexSessions: ["thread-1"] }] });
-    const session = { argv: ["sh", "-c", 'codex && rm -rf "$0"', checkout.path], env: {}, label: "", headless: false };
+    const session = { argv: ["sh", "-c", 'codex && rm -rf "$0"', checkout.path], env: {}, label: "", oneShot: false };
     const result = await HARNESSES.codex.run(session, {
       cwd: checkout.path,
       env: { ...(process.env as Record<string, string>), KEYLIGHT_STEP: "tdd" },
@@ -168,12 +265,14 @@ const CLAUDE_OPTIONS = [
   "-n, --name <name>",
   "--add-dir <directories...>",
   "-r, --resume [value]",
+  "--settings <file-or-json>",
 ];
 const CODEX_OPTIONS = [
   "-c, --config <key=value>",
   "-m, --model <MODEL>",
   "-s, --sandbox <SANDBOX_MODE>",
   "    --add-dir <DIR>",
+  "-a, --ask-for-approval <APPROVAL_POLICY>",
 ];
 
 async function checkHarness(): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -201,7 +300,7 @@ describe.serial("check:harness", () => {
       "ok    claude headless: -p --session-id --output-format --verbose --permission-mode",
     );
     expect(result.stdout).toContain("ok    codex headless: -m -c -s --add-dir  (`codex exec --help`)");
-    expect(result.stdout.trim().split("\n")).toHaveLength(9);
+    expect(result.stdout.trim().split("\n")).toHaveLength(17);
     expect(harness.launches()).toEqual([]);
   });
 

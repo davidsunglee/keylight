@@ -1,3 +1,0 @@
-# An orchestrator drives the runner, never a harness
-
-A session that orchestrates a workflow, handing steps to panes it opens, runs `keylight task run` in each pane rather than building a harness command itself. Building the commands itself was the alternative. It would have needed a second copy of everything that finishes a step: the task record, evidence checks, confirmation, notes and the resume rule. Driving the runner keeps that work in one place, keeps the order of steps decided by code, and leaves the orchestrator a skill plus `rex` and `keylight` commands. Anything the orchestrator needs to know or decide arrives as runner commands, such as a machine-readable status or a way to confirm a step from outside its pane, so the harnesses keep serving the runner alone.

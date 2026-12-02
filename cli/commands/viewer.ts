@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync } from "node:fs";
 import type { Entity, Invocation } from "../commands";
 import { type Config, localUrl } from "../config";
+import { TaskError } from "../errors";
 import { nextLine } from "../say";
-import { TaskError } from "../task";
 
 async function serve({ config }: Invocation): Promise<number> {
   const { startViewer } = await import("../../viewer/server");

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ConfigError, TaskError } from "../errors";
 import { TaskRecord } from "../record";
-import { ConfigError, loadSettings } from "../settings";
+import { loadSettings } from "../settings";
 import { tempDir } from "./support";
 
 const settings = loadSettings(join(import.meta.dir, "no-such-config"));
@@ -93,5 +94,56 @@ describe("TaskRecord", () => {
 
     record.recordTaskWorktree({ path: join(folder.path, "gone"), baseCommit: "abc" }, settings);
     expect(record.taskWorktreeState()).toBe("removed");
+  });
+
+  test("a change waits for the lock another process holds, and breaks one abandoned by a process that died", async () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    const lock = join(folder.path, ".keylight.lock");
+    writeFileSync(lock, "");
+    const holder = Bun.spawn(["sh", "-c", `sleep 0.2; rm "${lock}"`]);
+    const started = Date.now();
+    record.keepNote("tdd", "waited");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(150);
+    await holder.exited;
+
+    writeFileSync(lock, "");
+    utimesSync(lock, new Date(Date.now() - 5000), new Date(Date.now() - 5000));
+    record.keepNote("prd", "broke in");
+    expect(TaskRecord.open(folder.path)?.note("prd")).toBe("broke in");
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  test("changes from processes writing at once are all kept", async () => {
+    using folder = tempDir();
+    TaskRecord.create(folder.path, TARGET, settings);
+    const script = `
+      const { TaskRecord } = await import(${JSON.stringify(join(import.meta.dir, "../record.ts"))});
+      const record = TaskRecord.open(process.argv[1]);
+      for (let i = 0; i < 20; i++) record.keepNote(process.argv[2] + "-" + i, "kept");
+    `;
+    const writers = ["a", "b", "c", "d"].map((name) =>
+      Bun.spawn([process.execPath, "-e", script, folder.path, name], { stderr: "inherit" }),
+    );
+    expect(await Promise.all(writers.map((writer) => writer.exited))).toEqual([0, 0, 0, 0]);
+    const notes = JSON.parse(readFileSync(join(folder.path, ".keylight.json"), "utf8")).notes;
+    expect(Object.keys(notes)).toHaveLength(80);
+  });
+
+  test("the runner is taken unless the check says why not, and a stop gives up a claim no pane took", () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    record.takeRunner(undefined, (runner) => (runner ? "taken" : null));
+    expect(record.runner).toEqual({ since: expect.any(String) });
+    expect(() => record.takeRunner(undefined, (runner) => (runner ? "taken" : null))).toThrow(new TaskError("taken"));
+
+    record.recordStop("no pane");
+    expect([record.runner, record.stopped]).toEqual([undefined, "no pane"]);
+    record.takeRunner("block:1", () => null);
+    record.recordStop("it failed");
+    expect(record.runner?.pane).toBe("block:1");
+
+    record.openStep("tdd", { harness: "claude" });
+    expect(TaskRecord.open(folder.path)?.stopped).toBeUndefined();
   });
 });

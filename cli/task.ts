@@ -22,13 +22,12 @@ import {
 import { basename, dirname, join, relative } from "node:path";
 import { builtInKind, nextDocumentName } from "../core/documents";
 import type { Config } from "./config";
+import { TaskError } from "./errors";
 import { nextLine } from "./say";
 
 export const LINK_DIR = join(".artifacts", "tasks");
 const EXCLUDE_LINE = "/.artifacts/";
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/;
-
-export class TaskError extends Error {}
 
 export function git(args: string[], cwd?: string): string | null {
   const result = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "ignore", cwd });

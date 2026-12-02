@@ -4,6 +4,10 @@
 // process, waits for it to end, checks what the step was meant to leave
 // behind, and starts the next. Headless steps chain on their own; an
 // interactive step hands back when you quit its session.
+//
+// That is a manual run. A supervised run (--supervised, cli/supervised.ts)
+// runs the same loop through another RunMode: every session is an ordinary
+// one in a Rex pane, and the runner hands the next step to a new pane.
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -11,11 +15,12 @@ import { join, relative } from "node:path";
 import { phaseProgress } from "../core/documents";
 import type { Config } from "./config";
 import { findDocument } from "./documents";
+import { ConfigError, TaskError } from "./errors";
+import { type EvidenceContext, missingEvidence, stepCwd, stepEnv } from "./evidence";
 import { HARNESSES, type PreparedSession, type Problem, type SessionRequest } from "./harness";
 import { TaskRecord } from "./record";
 import { ask, choose, nextLine, shellQuote } from "./say";
 import {
-  ConfigError,
   type Launch,
   loadSettings,
   type ResolvedStep,
@@ -25,7 +30,8 @@ import {
   SKILLS_DIR,
   type Step,
 } from "./settings";
-import { currentRepo, currentTask, LINK_DIR, type Repo, TaskError, taskFolder } from "./task";
+import { supervisedRun } from "./supervised";
+import { currentRepo, currentTask, LINK_DIR, type Repo, taskFolder } from "./task";
 import { setupWorktree } from "./worktree";
 
 export interface RunOptions {
@@ -39,6 +45,8 @@ export interface RunOptions {
   fresh?: boolean;
   /** A note for the first session the run starts. */
   note?: string;
+  /** Run one step in this Rex pane and hand the next to a new one. */
+  supervised?: boolean;
 }
 
 const dim = (text: string) => (process.stdout.isTTY ? `\x1b[2m${text}\x1b[0m` : text);
@@ -98,59 +106,11 @@ function openingParts(
   return parts;
 }
 
-interface RunContext {
+export interface RunContext extends EvidenceContext {
   repo: Repo;
-  task: string;
-  folder: string;
   config: Config;
-  settings: Settings;
   /** The record's workflow resolved by `settings`, again whenever the settings are reloaded. */
   workflow: ResolvedWorkflow;
-  record: TaskRecord;
-}
-
-/** What a step should have left behind. Returns the problem, or null when it is all there. */
-function missingEvidence(step: Step, ctx: RunContext, cwd: string): string | null {
-  if (step.produces && !findDocument(ctx.folder, step.produces, ctx.settings)) {
-    return `no ${step.produces} document was written to the task folder`;
-  }
-  if (step.phases) {
-    const doc = findDocument(ctx.folder, step.phases, ctx.settings);
-    if (!doc) return `there is no ${step.phases} document`;
-    const { total, done } = phaseProgress(readFileSync(join(ctx.folder, doc), "utf8"));
-    if (!total) return `${doc} has no phases`;
-    if (done < total) return `${done} of ${total} phases are marked done in ${doc}`;
-  }
-  if (step.check) {
-    const result = Bun.spawnSync(["sh", "-c", step.check], {
-      cwd,
-      env: stepEnv(ctx),
-      stdout: "ignore",
-      stderr: "pipe",
-    });
-    if (result.exitCode !== 0)
-      return `its check did not pass${result.stderr.length ? `: ${result.stderr.toString().trim().split("\n").at(-1)}` : ""}`;
-  }
-  return null;
-}
-
-/** What would point a session at the Rex pane keylight runs in, where it could act on keylight's own session. */
-const REX_PANE = ["REX_SERVER", "REX_BLOCK", "REX_SESSION"];
-
-function stepEnv(ctx: RunContext, name?: string): Record<string, string> {
-  const inherited = Object.entries(process.env).filter(([key]) => !REX_PANE.includes(key));
-  const env: Record<string, string> = {
-    ...(Object.fromEntries(inherited) as Record<string, string>),
-    KEYLIGHT_TASK: ctx.task,
-    KEYLIGHT_TASK_FOLDER: ctx.folder,
-  };
-  if (name) env.KEYLIGHT_STEP = name;
-  const worktree = ctx.record.taskWorktree;
-  if (worktree) {
-    env.KEYLIGHT_TASK_WORKTREE = worktree.path;
-    env.KEYLIGHT_BASE_COMMIT = worktree.baseCommit;
-  }
-  return env;
 }
 
 function logFile(ctx: RunContext, name: string): string {
@@ -159,10 +119,48 @@ function logFile(ctx: RunContext, name: string): string {
   return join(dir, `${name}-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
 }
 
-type Outcome = "done" | "done-stop" | "open" | Problem;
+export type Outcome = "done" | "done-stop" | "open" | Problem;
 
 /** How a run enters a step: where it left off, back into a finished step's session, or in a new session. */
-type EntryMode = "resume" | "reopen" | "fresh";
+type EntryMode = "resume" | "revisit" | "fresh";
+
+/** A session step about to run, as a RunMode sees it. */
+export interface SessionRun {
+  name: string;
+  step: Step;
+  launch: Launch;
+  cwd: string;
+  session: PreparedSession;
+  /** Whether the session resumes the step's recorded one. */
+  resumed: boolean;
+  /** The step's environment, with what the harness reads on top. */
+  env: Record<string, string>;
+  /** The run's next step, if any. */
+  next: string | undefined;
+  ctx: RunContext;
+  /**
+   * Checks the evidence, then settles the step by the answer: done, done and
+   * stopping, or left open. Without one, a manual run's interactive step asks
+   * at the terminal.
+   */
+  conclude(answer?: Answer): Outcome;
+}
+
+/** What differs between a manual run and a supervised one. The loop and its steps never ask which it is. */
+export interface RunMode {
+  /** Refuses a run this mode cannot carry out, before any step opens. */
+  begin(ctx: RunContext): void;
+  /** Whether a step's open session is resumed, rather than a new one started. */
+  resumes(step: Step): boolean;
+  /** The request with what this mode tells a session on top of the step's own message. */
+  request(request: SessionRequest, step: Step): SessionRequest;
+  /** From the session's launch until the step is concluded or left open. */
+  runSession(run: SessionRun): Promise<Outcome>;
+  /** After a step is done, before `next`: carry on in this process, hand the run to another, or stop with why not. */
+  afterStep(ctx: RunContext, next: string): Promise<"continue" | "handed-off" | Problem>;
+  /** The run stops at `step` with a problem, or with none named before a step began. */
+  stopped(ctx: RunContext, step: string | undefined, problem: string): void;
+}
 
 interface StepRun {
   dryRun: boolean;
@@ -219,7 +217,7 @@ function finishedOptions(following: string | undefined, takesNote: boolean): [la
   return [[`Yes, proceed to ${following}`, "done"], ["Yes, stop for now", "done-stop"], ...note, ["No", "open"]];
 }
 
-interface Answer {
+export interface Answer {
   outcome: "done" | "done-stop" | "open";
   note?: string;
 }
@@ -239,12 +237,17 @@ function runWorktreeStep(name: string, ctx: RunContext, dryRun: boolean): Outcom
   return "done";
 }
 
-function resumedSession({ name, step }: ResolvedStep, launch: Launch, ctx: RunContext, entry: EntryMode) {
+function resumedSession(
+  { name, step }: ResolvedStep,
+  launch: Launch,
+  ctx: RunContext,
+  entry: EntryMode,
+  mode: RunMode,
+) {
   const previous = ctx.record.step(name);
   // Going back to a finished step means resuming its session: a new one would write a second document.
-  const open = previous?.status === "open" || entry === "reopen";
-  const resumes =
-    step.mode === "interactive" && open && entry !== "fresh" && previous?.session?.harness === launch.harness;
+  const open = previous?.status === "open" || entry === "revisit";
+  const resumes = mode.resumes(step) && open && entry !== "fresh" && previous?.session?.harness === launch.harness;
   return resumes ? previous.session?.id : undefined;
 }
 
@@ -254,13 +257,15 @@ function sessionRequest(
   cwd: string,
   ctx: RunContext,
   entry: EntryMode,
+  mode: RunMode,
 ): SessionRequest {
   const { name, step } = resolved;
   const { record } = ctx;
   const note = record.note(name);
   const target = { step: name, task: ctx.task, folder: ctx.folder, mode: step.mode!, launch };
-  const resume = resumedSession(resolved, launch, ctx, entry);
-  if (resume) return { ...target, resume: { id: resume, ...(note && { message: noteLine(note) }) } };
+  const resume = resumedSession(resolved, launch, ctx, entry, mode);
+  if (resume)
+    return mode.request({ ...target, resume: { id: resume, ...(note && { message: noteLine(note) }) } }, step);
   const values = {
     task: ctx.task,
     link: join(LINK_DIR, ctx.task),
@@ -270,7 +275,7 @@ function sessionRequest(
     skills: SKILLS_DIR,
   };
   const parts = openingParts(name, step, existsSync(cwd) ? cwd : record.checkout, ctx.config, values, note);
-  return { ...target, start: { skill: step.skill!, parts } };
+  return mode.request({ ...target, start: { skill: step.skill!, parts } }, step);
 }
 
 function printDryRun(cwd: string, session: PreparedSession) {
@@ -281,12 +286,19 @@ function printDryRun(cwd: string, session: PreparedSession) {
   console.log(`  ${prefix}${shellQuote(session.argv)}`);
 }
 
-function concludeStep(name: string, step: Step, ctx: RunContext, cwd: string, next: string | undefined): Outcome {
+function concludeStep(
+  name: string,
+  step: Step,
+  ctx: RunContext,
+  cwd: string,
+  next: string | undefined,
+  given: Answer | undefined,
+): Outcome {
   const problem = missingEvidence(step, ctx, cwd);
   if (problem) return { problem };
   const asks = step.mode === "interactive" && step.confirm !== false;
   const noteFor = next && noteTarget(name, ctx);
-  const answer: Answer = asks ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" };
+  const answer: Answer = given ?? (asks ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" });
   // Left as started, so the next run resumes this session instead of moving on.
   if (answer.outcome === "open") return "open";
   if (answer.note && noteFor) ctx.record.keepNote(noteFor, answer.note);
@@ -305,17 +317,34 @@ function worktreeProblem(record: TaskRecord): Problem | null {
   };
 }
 
-async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun): Promise<Outcome> {
+/** A run typed at a terminal: each session in the foreground, and an interactive step confirmed there. */
+const manualRun: RunMode = {
+  begin() {},
+  resumes: (step) => step.mode === "interactive",
+  request: (request) => request,
+  async runSession({ name, step, launch, cwd, session, env, ctx, conclude }) {
+    // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
+    if (step.mode === "interactive" && !(process.stdin.isTTY && process.stdout.isTTY))
+      return { problem: "it is interactive, and there is no terminal for its session" };
+    ctx.record.openStep(name, { harness: launch.harness, id: session.id });
+    const result = await HARNESSES[launch.harness].run(session, { cwd, env, log: () => logFile(ctx, name) });
+    if (result.id) ctx.record.recordSession(name, result.id);
+    return result.problem ?? conclude();
+  },
+  afterStep: async () => "continue",
+  stopped() {},
+};
+
+async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mode: RunMode): Promise<Outcome> {
   const { name, step, launch } = resolved;
   if (step.code === "worktree") return runWorktreeStep(name, ctx, run.dryRun);
   if (!launch) return { problem: resolved.problem ?? "it has no launch" };
 
-  const inWorktree = step.in === "worktree";
-  const missing = inWorktree && !run.dryRun ? worktreeProblem(ctx.record) : null;
+  const missing = step.in === "worktree" && !run.dryRun ? worktreeProblem(ctx.record) : null;
   if (missing) return missing;
-  const cwd = inWorktree ? (ctx.record.taskWorktree?.path ?? "<task worktree>") : ctx.record.checkout;
-  const harness = HARNESSES[launch.harness];
-  const session = harness.prepare(sessionRequest(resolved, launch, cwd, ctx, run.entry));
+  const cwd = stepCwd(step, ctx.record);
+  const request = sessionRequest(resolved, launch, cwd, ctx, run.entry, mode);
+  const session = HARNESSES[launch.harness].prepare(request);
 
   console.log(`\n${bold(`▸ ${name}`)}  ${dim(session.label)}`);
   const note = ctx.record.note(name);
@@ -324,18 +353,18 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun): P
     printDryRun(cwd, session);
     return "done";
   }
-  // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
-  if (step.mode === "interactive" && !(process.stdin.isTTY && process.stdout.isTTY))
-    return { problem: "it is interactive, and there is no terminal for its session" };
-
-  ctx.record.openStep(name, { harness: launch.harness, id: session.id });
-  const result = await harness.run(session, {
+  return mode.runSession({
+    name,
+    step,
+    launch,
     cwd,
+    session,
+    resumed: request.resume !== undefined,
     env: { ...stepEnv(ctx, name), ...session.env },
-    log: () => logFile(ctx, name),
+    next: run.next,
+    ctx,
+    conclude: (answer) => concludeStep(name, step, ctx, cwd, run.next, answer),
   });
-  if (result.id) ctx.record.recordSession(name, result.id);
-  return result.problem ?? concludeStep(name, step, ctx, cwd, run.next);
 }
 
 function runContext(config: Config, settings: Settings, options: RunOptions): RunContext {
@@ -395,7 +424,12 @@ function reloadSettings(ctx: RunContext, name: string): ResolvedStep {
 
 function entryMode(first: boolean, options: RunOptions): EntryMode {
   if (first && options.fresh) return "fresh";
-  return first && options.from ? "reopen" : "resume";
+  return first && options.from ? "revisit" : "resume";
+}
+
+function stop(ctx: RunContext, mode: RunMode, step: string, outcome: Exclude<Outcome, "done">, next?: string): number {
+  if (typeof outcome === "object") mode.stopped(ctx, step, outcome.problem);
+  return reportStop(step, outcome, next);
 }
 
 /** Says why the run stopped short, and returns the exit status. */
@@ -440,7 +474,18 @@ function takeNote(ctx: RunContext, range: StepRange, note: string) {
 }
 
 export async function runWorkflow(config: Config, settings: Settings, options: RunOptions): Promise<number> {
+  const mode = options.supervised ? supervisedRun : manualRun;
   const ctx = runContext(config, settings, options);
+  mode.begin(ctx);
+  try {
+    return await runRange(ctx, mode, options);
+  } catch (err) {
+    if (err instanceof TaskError || err instanceof ConfigError) mode.stopped(ctx, undefined, err.message);
+    throw err;
+  }
+}
+
+async function runRange(ctx: RunContext, mode: RunMode, options: RunOptions): Promise<number> {
   const range = stepRange(ctx, options);
   if (!range) {
     console.log(`Every step of ${ctx.record.workflow} is done for ${ctx.task}.`);
@@ -452,12 +497,16 @@ export async function runWorkflow(config: Config, settings: Settings, options: R
   for (const [index, name] of range.steps.entries()) {
     const resolved = reloadSettings(ctx, name);
     const next = range.steps[index + 1];
-    const outcome = await runStep(resolved, ctx, {
-      dryRun: options.dryRun ?? false,
-      next,
-      entry: entryMode(index === 0, options),
-    });
-    if (outcome !== "done") return reportStop(name, outcome, next);
+    const outcome = await runStep(
+      resolved,
+      ctx,
+      { dryRun: options.dryRun ?? false, next, entry: entryMode(index === 0, options) },
+      mode,
+    );
+    if (outcome !== "done") return stop(ctx, mode, name, outcome, next);
+    const after = next ? await mode.afterStep(ctx, next) : "continue";
+    if (after === "handed-off") return 0;
+    if (after !== "continue") return stop(ctx, mode, next!, after, range.steps[index + 2]);
   }
   if (!options.dryRun)
     console.log(
@@ -484,7 +533,12 @@ function stepSummary(
   settings: Settings,
   problems: Set<string>,
 ): string {
-  if (record.step(name)) return documentNote(step, record.folder, settings);
+  const recorded = record.step(name);
+  if (recorded) {
+    const state = recorded.status === "open" ? recorded.state : undefined;
+    const said = state?.is === "problem" ? `problem: ${state.problem}` : state?.is === "delivered" ? "delivered" : "";
+    return [documentNote(step, record.folder, settings), said && dim(said)].filter(Boolean).join("  ");
+  }
   if (step.code) return dim("code");
   if (!launch) {
     if (problem) problems.add(problem);
@@ -532,6 +586,7 @@ export function printStatus(config: Config, settings: Settings, named: string | 
   const workflow = record.resolved(settings);
   const problems = printSteps(record, workflow, settings);
   console.log(`folder    ${relative(process.cwd(), folder) || "."}`);
+  if (record.stopped) console.log(`stopped   ${record.stopped}\n${nextLine("keylight step open")}`);
   if (removed && worktreeStillNeeded(record, workflow)) console.log(nextLine("keylight task worktree"));
   for (const problem of problems) console.log(problem);
   if (problems.length && workflow.unknownProfile) console.log(profileFix(settings));

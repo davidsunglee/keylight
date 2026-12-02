@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ConfigError } from "./errors";
 
 export interface Step {
   /** How a question to the user names the step, e.g. "the technical design". Without one, the step's name. */
@@ -36,8 +37,6 @@ export interface Settings {
   steps: Record<string, Step>;
   profiles: Record<string, Record<string, Partial<Launch>>>;
 }
-
-export class ConfigError extends Error {}
 
 /** The skills shipped with keylight, for prompts that point at one of their files. */
 export const SKILLS_DIR = join(import.meta.dir, "..", "plugin", "skills");

@@ -15,13 +15,19 @@ interface Command {
   argv: string[];
 }
 
-function sessionArgv(harness: Launch["harness"], mode: Step["mode"], resume?: Resumption): string[] {
+function sessionArgv(
+  harness: Launch["harness"],
+  mode: Step["mode"],
+  resume?: Resumption,
+  supervised = false,
+): string[] {
   const target = {
     step: "STEP",
     task: "TASK",
     folder: "/FOLDER",
     mode,
     launch: { harness, model: "MODEL", effort: "EFFORT", permissions: "PERMISSIONS" },
+    supervised,
   };
   const request: SessionRequest = resume ? { ...target, resume } : { ...target, start: { skill: MESSAGE, parts: [] } };
   return HARNESSES[harness].prepare(request).argv;
@@ -37,6 +43,13 @@ const COMMANDS: Command[] = [
       mode: `${harness} interactive, resumed with a message`,
       argv: sessionArgv(harness, "interactive", { id: SESSION, message: MESSAGE }),
     },
+    ...(["headless", "interactive"] as const).flatMap((mode) => [
+      { mode: `${harness} supervised ${mode}`, argv: sessionArgv(harness, mode, undefined, true) },
+      {
+        mode: `${harness} supervised ${mode}, resumed with a message`,
+        argv: sessionArgv(harness, mode, { id: SESSION, message: MESSAGE }, true),
+      },
+    ]),
   ]),
 ];
 

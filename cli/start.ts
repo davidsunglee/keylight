@@ -3,9 +3,9 @@
 // A ticket is fetched by code. A description gets one small model call to
 // propose a title and a task name; pass --name to skip it.
 
+import { TaskError } from "./errors";
 import { namingCommand } from "./harness";
 import { ask, nextLine } from "./say";
-import { TaskError } from "./task";
 
 export interface Seed {
   /** Task name: the folder, the branch and the worktree are named after it. */
