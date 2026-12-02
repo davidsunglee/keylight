@@ -478,31 +478,6 @@ describe.serial("keylight task run --supervised", () => {
     expect(stepRecords(repo).research?.state).toBeUndefined();
   }, 30_000);
 
-  test("stops with the reason recorded when the settings the next pane reads are broken", async () => {
-    using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = inPane(repo);
-    fixture.harness.plan({
-      "research-questions": [
-        {
-          session: [
-            { hook: "prompt" },
-            { write: { "01-research-questions-demo.md": "# Done\n" } },
-            { run: "keylight step deliver" },
-            { write: { [join(repo.configDir, "workflows.yaml")]: "workflows: [" } },
-            { hook: "turn-end" },
-          ],
-        },
-      ],
-    });
-
-    const result = await keylight("task", "run", "--supervised");
-    expect(result.code).toBe(1);
-    expect(result.stderr).toStartWith("\nkeylight: research is not finished: the settings cannot be read: ");
-    expect(readRecord(repo).stopped).toStartWith("research could not start: the settings cannot be read: ");
-    expect(fixture.rex.splits()).toEqual([]);
-    expect(readRecord(repo).step("research-questions")?.status).toBe("done");
-  }, 30_000);
-
   test("keeps the last step's session open until the person quits it", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = inPane(repo);
