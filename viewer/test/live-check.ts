@@ -8,7 +8,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BrowserContext, devices, type Page, webkit } from "playwright";
+import { type Browser, type BrowserContext, devices, type Page, webkit } from "playwright";
 import { startViewer } from "../server";
 import { freePort } from "./support";
 
@@ -93,13 +93,14 @@ async function failures(context: BrowserContext): Promise<number> {
 }
 
 let failed = 1;
-const browser = await webkit.launch();
+let browser: Browser | undefined;
 try {
+  browser = await webkit.launch();
   failed = await failures(
     await browser.newContext(mobile ? { ...devices["iPhone 15"] } : { viewport: { width: 1360, height: 900 } }),
   );
 } finally {
-  await browser.close();
+  await browser?.close();
   await viewer.stop();
   rmSync(base, { recursive: true, force: true });
 }

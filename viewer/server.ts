@@ -426,7 +426,7 @@ function indexPage(site: Site): string {
       `<div class="listing"><h1>Tasks</h1>` +
       `<input id="filter" class="filter" type="search" placeholder="Filter ${tasks.length} tasks" autocomplete="off">` +
       `<ul class="tasks" id="tasks">${cards.join("") || `<li>No documents under <code>${escapeHtml(site.root)}</code>.</li>`}</ul>` +
-      (cards.length ? `<p class="no-match" id="no-match" hidden aria-live="polite"></p>` : "") +
+      (cards.length ? `<p class="no-match" id="no-match" aria-live="polite"></p>` : "") +
       `</div>`,
   });
 }
