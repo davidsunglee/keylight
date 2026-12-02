@@ -8,6 +8,7 @@
 //   $FAKE_REX_DIR/panes/<n>.pid       the pane's host, removed when its command exits
 //   $FAKE_REX_DIR/panes/<n>.log       what the pane's terminal showed
 //   $FAKE_REX_DIR/hosts               every host started, one pid per line
+//   $FAKE_REX_DIR/down                while present, every command fails as with the server unreachable
 
 import {
   appendFileSync,
@@ -148,6 +149,10 @@ function alive(pane: string): boolean {
 }
 
 const [command, ...args] = process.argv.slice(2);
+if (command !== "__host" && existsSync(join(dir, "down"))) {
+  process.stderr.write("Error: the Rex server is unreachable\n");
+  process.exit(4);
+}
 if (command === "split") split(args);
 else if (command === "__host") await host(args[0] as string, args.slice(1));
 else if (command === "block" && args[0] === "call" && args.at(-1) === "process") {
