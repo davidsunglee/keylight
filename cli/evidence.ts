@@ -35,8 +35,8 @@ export function stepEnv(ctx: EvidenceContext, name?: string): Record<string, str
   return env;
 }
 
-/** What a step should have left behind. Returns the problem, or null when it is all there. */
-export function missingEvidence(step: Step, ctx: EvidenceContext, cwd: string): string | null {
+/** What step `name` should have left behind. Returns the problem, or null when it is all there. */
+export function missingEvidence(name: string, step: Step, ctx: EvidenceContext, cwd: string): string | null {
   if (step.produces && !findDocument(ctx.folder, step.produces, ctx.settings)) {
     return `no ${step.produces} document was written to the task folder`;
   }
@@ -50,7 +50,7 @@ export function missingEvidence(step: Step, ctx: EvidenceContext, cwd: string): 
   if (step.check) {
     const result = Bun.spawnSync(["sh", "-c", step.check], {
       cwd,
-      env: stepEnv(ctx),
+      env: stepEnv(ctx, name),
       stdout: "ignore",
       stderr: "pipe",
     });

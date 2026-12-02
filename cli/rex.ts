@@ -21,7 +21,20 @@ export interface Split {
 }
 
 function rex(args: string[]) {
-  return Bun.spawnSync(["rex", ...args], { env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  try {
+    return Bun.spawnSync(["rex", ...args], { env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  } catch (err) {
+    throw new TaskError(`rex could not be run: ${(err as Error).message}`);
+  }
+}
+
+/** Rex's JSON reply, or null when it is not JSON. */
+function reply<T>(stdout: Buffer): Partial<T> | null {
+  try {
+    return JSON.parse(stdout.toString()) as Partial<T>;
+  } catch {
+    return null;
+  }
 }
 
 /** Opens a pane beside `anchor` in the same tab, running `command`, and returns the new pane's id. */
@@ -35,7 +48,7 @@ export function splitPane(anchor: string, { side, cwd, label, focus, command }: 
     .at(-1)
     ?.replace(/^Error: /, "");
   if (result.exitCode !== 0) throw new TaskError(`rex: ${why || `exited with status ${result.exitCode}`}`);
-  const pane = (JSON.parse(result.stdout.toString()) as { block_ids?: string[] }).block_ids?.[0];
+  const pane = reply<{ block_ids: string[] }>(result.stdout)?.block_ids?.[0];
   if (!pane) throw new TaskError("rex: the split returned no pane");
   return pane;
 }
@@ -43,5 +56,5 @@ export function splitPane(anchor: string, { side, cwd, label, focus, command }: 
 /** Whether the pane is still open with its program running. A pane Rex keeps after its program failed is not. */
 export function isPaneAlive(pane: string): boolean {
   const result = rex(["block", "call", "-b", pane, "process"]);
-  return result.exitCode === 0 && (JSON.parse(result.stdout.toString()) as { last_exit?: unknown }).last_exit === null;
+  return result.exitCode === 0 && reply<{ last_exit: unknown }>(result.stdout)?.last_exit === null;
 }

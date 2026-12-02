@@ -235,14 +235,13 @@ export class TaskRecord {
 
   /** Changes the workflow or profile; a name the settings do not define is refused before anything is written. */
   retarget(target: Partial<Target>, settings: Settings) {
-    const workflow = target.workflow ?? this.workflow;
-    const profile = target.profile ?? this.profile;
-    const resolved = resolveWorkflow(settings, workflow, profile);
-    // The profile already recorded may have gone from the settings; only a newly given one is refused here.
-    if (target.profile && resolved.unknownProfile) throw new ConfigError(resolved.unknownProfile);
     this.change((stored) => {
-      stored.workflow = workflow;
-      stored.profile = profile;
+      const workflow = target.workflow ?? stored.workflow;
+      const profile = target.profile ?? stored.profile;
+      const resolved = resolveWorkflow(settings, workflow, profile);
+      // The profile already recorded may have gone from the settings; only a newly given one is refused here.
+      if (target.profile && resolved.unknownProfile) throw new ConfigError(resolved.unknownProfile);
+      Object.assign(stored, { workflow, profile });
     });
   }
 
@@ -280,14 +279,26 @@ export class TaskRecord {
 
   /**
    * Makes `pane` the task's runner, or with none claims the runner's place for
-   * a pane about to be opened. `blocked` sees the runner as it is under the
-   * lock and returns why the place is taken, which is thrown as a TaskError.
+   * a pane about to be opened, and returns the runner recorded. `blocked` sees
+   * the runner as it is under the lock and returns why the place is taken,
+   * which is thrown as a TaskError. A runner taking its pane clears the last
+   * stop: the run it could not start is starting.
    */
-  takeRunner(pane: string | undefined, blocked: (runner: Runner | undefined) => string | null) {
+  takeRunner(pane: string | undefined, blocked: (runner: Runner | undefined) => string | null): Runner {
+    const runner: Runner = { ...(pane && { pane }), since: now() };
     this.change((stored) => {
       const why = blocked(stored.runner);
       if (why) throw new TaskError(why);
-      stored.runner = { ...(pane && { pane }), since: now() };
+      stored.runner = runner;
+      if (pane) stored.stopped = undefined;
+    });
+    return runner;
+  }
+
+  /** Gives `claim` the pane opened for it, unless a runner has taken the place since. */
+  settleClaim(claim: Runner, pane: string) {
+    this.change((stored) => {
+      if (stored.runner?.since === claim.since && !stored.runner.pane) stored.runner = { pane, since: now() };
     });
   }
 
@@ -301,10 +312,11 @@ export class TaskRecord {
 
   /** Records the task worktree, and marks every step of the workflow that creates it done. */
   recordTaskWorktree(worktree: TaskWorktree, settings: Settings) {
-    const creators = this.resolved(settings).steps.filter(({ step }) => step.code === "worktree");
     this.change((stored) => {
       stored.taskWorktree = worktree;
-      for (const { name } of creators) stored.steps[name] = { status: "done", changedAt: now() };
+      for (const { name, step } of resolveWorkflow(settings, stored.workflow, stored.profile).steps) {
+        if (step.code === "worktree") stored.steps[name] = { status: "done", changedAt: now() };
+      }
     });
   }
 

@@ -38,6 +38,8 @@ export interface SplitAct {
   idle?: boolean;
   /** Return this long after the pane's command has started. */
   returnAfterMs?: number;
+  /** Succeed with this on stdout in place of the reply naming the pane, opening none. */
+  reply?: string;
 }
 
 const dir = process.env.FAKE_REX_DIR;
@@ -91,6 +93,10 @@ function split(args: string[]) {
     appendFileSync(join(dir as string, "splits.jsonl"), `${JSON.stringify(record)}\n`);
     process.stderr.write(`Error: ${act.fail}\n`);
     process.exit(1);
+  }
+  if (act.reply !== undefined) {
+    console.log(act.reply);
+    return;
   }
   const pane = newPane();
   appendFileSync(join(dir as string, "splits.jsonl"), `${JSON.stringify({ ...record, pane })}\n`);

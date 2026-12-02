@@ -146,4 +146,29 @@ describe("TaskRecord", () => {
     record.openStep("tdd", { harness: "claude" });
     expect(TaskRecord.open(folder.path)?.stopped).toBeUndefined();
   });
+
+  test("a claim takes the pane opened for it unless a runner took the place first, and a runner taking its pane clears the stop", () => {
+    using folder = tempDir();
+    const opener = TaskRecord.create(folder.path, TARGET, settings)!;
+    const claim = opener.takeRunner(undefined, () => null);
+    opener.settleClaim(claim, "block:1");
+    expect(opener.runner?.pane).toBe("block:1");
+
+    const late = opener.takeRunner(undefined, () => null);
+    opener.recordStop("no pane");
+    const runner = TaskRecord.open(folder.path)!;
+    runner.takeRunner("block:3", () => null);
+    opener.settleClaim(late, "block:2");
+    expect(TaskRecord.open(folder.path)?.runner?.pane).toBe("block:3");
+    expect(TaskRecord.open(folder.path)?.stopped).toBeUndefined();
+  });
+
+  test("a retarget keeps the part of the target another process changed meanwhile", () => {
+    using folder = tempDir();
+    const stale = TaskRecord.create(folder.path, TARGET, settings)!;
+    TaskRecord.open(folder.path)!.retarget({ workflow: "direct" }, settings);
+
+    stale.retarget({ profile: "default" }, settings);
+    expect(TaskRecord.open(folder.path)?.workflow).toBe("direct");
+  });
 });

@@ -150,14 +150,20 @@ export interface SessionRun {
 export interface RunMode {
   /** Refuses a run this mode cannot carry out, before any step opens. */
   begin(ctx: RunContext): void;
+  /** The command that carries a stopped run on, unless its problem names another. */
+  recovery: string;
   /** Whether a step's open session is resumed, rather than a new one started. */
   resumes(step: Step): boolean;
   /** The request with what this mode tells a session on top of the step's own message. */
   request(request: SessionRequest, step: Step): SessionRequest;
   /** From the session's launch until the step is concluded or left open. */
   runSession(run: SessionRun): Promise<Outcome>;
-  /** After a step is done, before `next`: carry on in this process, hand the run to another, or stop with why not. */
-  afterStep(ctx: RunContext, next: string): Promise<"continue" | "handed-off" | Problem>;
+  /**
+   * After a step is done, before `next`: carry on in this process, hand the
+   * rest of the run, through `until` when given, to another, or record and
+   * return why it stops.
+   */
+  afterStep(ctx: RunContext, next: string, until: string | undefined): Promise<"continue" | "handed-off" | Problem>;
   /** The run stops at `step` with a problem, or with none named before a step began. */
   stopped(ctx: RunContext, step: string | undefined, problem: string): void;
 }
@@ -294,7 +300,7 @@ function concludeStep(
   next: string | undefined,
   given: Answer | undefined,
 ): Outcome {
-  const problem = missingEvidence(step, ctx, cwd);
+  const problem = missingEvidence(name, step, ctx, cwd);
   if (problem) return { problem };
   const asks = step.mode === "interactive" && step.confirm !== false;
   const noteFor = next && noteTarget(name, ctx);
@@ -320,6 +326,7 @@ function worktreeProblem(record: TaskRecord): Problem | null {
 /** A run typed at a terminal: each session in the foreground, and an interactive step confirmed there. */
 const manualRun: RunMode = {
   begin() {},
+  recovery: "keylight task run",
   resumes: (step) => step.mode === "interactive",
   request: (request) => request,
   async runSession({ name, step, launch, cwd, session, env, ctx, conclude }) {
@@ -353,6 +360,9 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
     printDryRun(cwd, session);
     return "done";
   }
+  const env = { ...stepEnv(ctx, name), ...session.env };
+  const program = session.argv[0]!;
+  if (!Bun.which(program, { PATH: env.PATH })) return { problem: `${program} is not on PATH` };
   return mode.runSession({
     name,
     step,
@@ -360,7 +370,7 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
     cwd,
     session,
     resumed: request.resume !== undefined,
-    env: { ...stepEnv(ctx, name), ...session.env },
+    env,
     next: run.next,
     ctx,
     conclude: (answer) => concludeStep(name, step, ctx, cwd, run.next, answer),
@@ -429,17 +439,17 @@ function entryMode(first: boolean, options: RunOptions): EntryMode {
 
 function stop(ctx: RunContext, mode: RunMode, step: string, outcome: Exclude<Outcome, "done">, next?: string): number {
   if (typeof outcome === "object") mode.stopped(ctx, step, outcome.problem);
-  return reportStop(step, outcome, next);
+  return reportStop(mode, step, outcome, next);
 }
 
 /** Says why the run stopped short, and returns the exit status. */
-function reportStop(step: string, outcome: Exclude<Outcome, "done">, next: string | undefined): number {
+function reportStop(mode: RunMode, step: string, outcome: Exclude<Outcome, "done">, next: string | undefined): number {
   if (outcome === "open") {
-    console.log(`${step} is left open.\n${nextLine("keylight task run")}`);
+    console.log(`${step} is left open.\n${nextLine(mode.recovery)}`);
     return 0;
   }
   if (outcome === "done-stop") {
-    console.log(`Stopped before ${next}.\n${nextLine("keylight task run")}`);
+    console.log(`Stopped before ${next}.\n${nextLine(mode.recovery)}`);
     return 0;
   }
   const why = /[.!?]$/.test(outcome.problem) ? outcome.problem : `${outcome.problem}.`;
@@ -447,7 +457,7 @@ function reportStop(step: string, outcome: Exclude<Outcome, "done">, next: strin
     [
       `\nkeylight: ${step} is not finished: ${why}`,
       ...(outcome.details ?? []),
-      nextLine(outcome.next ?? "keylight task run"),
+      nextLine(outcome.next ?? mode.recovery),
     ].join("\n"),
   );
   return 1;
@@ -485,6 +495,14 @@ export async function runWorkflow(config: Config, settings: Settings, options: R
   }
 }
 
+/** Before the range's step at `index`: the exit status when the run ends in this process, or null to carry on. */
+async function handOn(ctx: RunContext, mode: RunMode, range: StepRange, index: number): Promise<number | null> {
+  const next = range.steps[index]!;
+  const after = await mode.afterStep(ctx, next, range.endsWorkflow ? undefined : range.last);
+  if (after === "continue") return null;
+  return after === "handed-off" ? 0 : reportStop(mode, next, after, range.steps[index + 1]);
+}
+
 async function runRange(ctx: RunContext, mode: RunMode, options: RunOptions): Promise<number> {
   const range = stepRange(ctx, options);
   if (!range) {
@@ -504,9 +522,8 @@ async function runRange(ctx: RunContext, mode: RunMode, options: RunOptions): Pr
       mode,
     );
     if (outcome !== "done") return stop(ctx, mode, name, outcome, next);
-    const after = next ? await mode.afterStep(ctx, next) : "continue";
-    if (after === "handed-off") return 0;
-    if (after !== "continue") return stop(ctx, mode, next!, after, range.steps[index + 2]);
+    const ended = next && !options.dryRun ? await handOn(ctx, mode, range, index + 1) : null;
+    if (ended !== null) return ended;
   }
   if (!options.dryRun)
     console.log(

@@ -14,8 +14,8 @@ import type { Config } from "./config";
 import { TaskError } from "./errors";
 import { appendEvent, readEvents, resetEvents } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
-import { type StartedSession, startSession, stepHarness } from "./harness";
-import { type Runner, TaskRecord } from "./record";
+import { HARNESS_HOME_VARS, type StartedSession, startSession, stepHarness } from "./harness";
+import { type Runner, type StepRecord, TaskRecord } from "./record";
 import { currentPane, isPaneAlive, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
 import { nextLine } from "./say";
@@ -32,13 +32,15 @@ const CARRY_ON = "keylight restarted the runner this session reports to. Carry o
 /** How long a claim on the runner waits for the pane it opened to take it, before it counts as abandoned. */
 const CLAIM_ABANDONED_MS = 30_000;
 
-/** Asks Rex once per pane: a claim decides under the record's lock, which a second call would hold longer. */
-function paneLiveness(): (pane: string) => boolean {
-  const known = new Map<string, boolean>();
-  return (pane) => {
-    if (!known.has(pane)) known.set(pane, isPaneAlive(pane));
-    return known.get(pane)!;
-  };
+/**
+ * Whether a runner's pane is live, Rex asked before the record's lock is taken:
+ * a Rex call can outlast the age at which a lock counts as abandoned. A pane
+ * that took the runner after `record` was read has just started, so is live.
+ */
+function paneLiveness(record: TaskRecord): (pane: string) => boolean {
+  const seen = record.runner?.pane;
+  const seenAlive = seen !== undefined && isPaneAlive(seen);
+  return (pane) => pane !== seen || seenAlive;
 }
 
 /** Why the task's runner is taken for `own` (a runner's pane, or undefined for one about to be opened). */
@@ -52,8 +54,18 @@ function runnerTaken(own: string | undefined, alive: (pane: string) => boolean) 
   };
 }
 
-/** The runner for the next step, in the checkout and with the CLI configuration of this one. */
-function runnerCommand(task: string, config: Config): string[] {
+/** The rest of a run handed to the next pane: from its next step, through `until` when the run ends before the workflow does. */
+interface HandedRange {
+  from: string;
+  until?: string;
+}
+
+/**
+ * The runner for the next step, in the checkout and with the CLI and harness
+ * configuration of this one: a Rex pane starts from the login environment.
+ */
+function runnerCommand(task: string, config: Config, range: HandedRange | undefined): string[] {
+  const homes = HARNESS_HOME_VARS.filter((name) => process.env[name]).map((name) => `${name}=${process.env[name]}`);
   return [
     "env",
     `PATH=${process.env.PATH ?? ""}`,
@@ -61,6 +73,7 @@ function runnerCommand(task: string, config: Config): string[] {
     `KEYLIGHT_PORT=${config.port}`,
     `KEYLIGHT_CONFIG=${config.configDir}`,
     `KEYLIGHT_PUBLIC_URL=${config.publicUrl ?? ""}`,
+    ...homes,
     process.execPath,
     ENTRY,
     "task",
@@ -68,6 +81,8 @@ function runnerCommand(task: string, config: Config): string[] {
     "--task",
     task,
     "--supervised",
+    ...(range ? ["--from", range.from] : []),
+    ...(range?.until ? ["--until", range.until] : []),
   ];
 }
 
@@ -77,14 +92,21 @@ interface PaneTarget {
   record: TaskRecord;
 }
 
-function openStepPane({ task, config, record }: PaneTarget, step: string, side: "right" | "below", focus: boolean) {
-  return splitPane(currentPane()!, {
+/** Splits a pane running the runner for `step`, and gives `claim` that pane. */
+function openStepPane(
+  { task, config, record }: PaneTarget,
+  claim: Runner,
+  step: string,
+  { side, focus, range }: { side: "right" | "below"; focus: boolean; range?: HandedRange },
+) {
+  const pane = splitPane(currentPane()!, {
     side,
     cwd: record.checkout,
     label: `${task} · ${step}`,
     focus,
-    command: runnerCommand(task, config),
+    command: runnerCommand(task, config, range),
   });
+  record.settleClaim(claim, pane);
 }
 
 /** `keylight step open`: opens the pane for the first step not done, to the right of this one. */
@@ -101,15 +123,16 @@ ${nextLine("keylight task run")}`);
     console.log(`Every step of ${record.workflow} is done for ${task}.`);
     return 0;
   }
-  const alive = paneLiveness();
-  if (record.runner?.pane) alive(record.runner.pane);
-  const taken = runnerTaken(undefined, alive);
-  record.takeRunner(undefined, (runner) => {
+  const taken = runnerTaken(undefined, paneLiveness(record));
+  const claim = record.takeRunner(undefined, (runner) => {
     const why = taken(runner);
     return why && `${task} is already running: ${why}.`;
   });
   try {
-    openStepPane({ task, config, record }, next.name, "right", next.step.mode === "interactive");
+    openStepPane({ task, config, record }, claim, next.name, {
+      side: "right",
+      focus: next.step.mode === "interactive",
+    });
   } catch (err) {
     if (!(err instanceof TaskError)) throw err;
     record.recordStop(`${next.name} could not start: no pane could be opened: ${err.message}`);
@@ -129,13 +152,13 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
   }
   const step = record.resolved(settings).steps.find((s) => s.name === name)?.step;
   if (!step) throw new TaskError(`"${name}" is not a step of the ${record.workflow} workflow.`);
-  const problem = missingEvidence(step, { task, folder, settings, record }, stepCwd(step, record));
+  const problem = missingEvidence(name, step, { task, folder, settings, record }, stepCwd(step, record));
   if (problem) throw new TaskError(`${name} is not finished: ${problem}. Put that right, then deliver it again.`);
   appendEvent(folder, name, { event: "delivery", session: harness.sessionId(env) });
   const then =
     step.mode === "headless"
       ? "keylight concludes it once this turn ends."
-      : "The person is asked to confirm it once this turn ends.";
+      : "Once this turn ends, it waits for the person to confirm it.";
   console.log(`${name} is delivered. ${then}`);
   return 0;
 }
@@ -152,16 +175,24 @@ async function finish(run: SessionRun, child: StartedSession | undefined): Promi
   return outcome;
 }
 
+/**
+ * Whether the runner this one replaces died after the session it resumes had
+ * finished the open step, so the step concludes without a second launch. One
+ * that stopped at a problem relaunches.
+ */
+function finishedBefore({ name, step, session, ctx }: SessionRun, previous: StepRecord | undefined): boolean {
+  if (previous?.status !== "open" || previous.state?.is === "problem") return false;
+  const replayed = deriveStepState(readEvents(ctx.folder, name), step);
+  return replayed.conclude && replayed.session === session.id;
+}
+
 async function runSession(run: SessionRun): Promise<Outcome> {
   const { name, step, launch, session, ctx } = run;
   const { record, folder } = ctx;
-  const before = record.step(name)?.state;
+  const previous = record.step(name);
   record.openStep(name, { harness: launch.harness, id: session.id });
   if (!run.resumed) resetEvents(folder, name);
-  // A runner that died after its session finished: conclude without a second launch. One that stopped at a problem relaunches.
-  else if (before?.is !== "problem" && deriveStepState(readEvents(folder, name), step).conclude) {
-    return finish(run, undefined);
-  }
+  else if (finishedBefore(run, previous)) return finish(run, undefined);
   appendEvent(folder, name, { event: "launch", session: session.id, prompted: true });
   record.recordState(name, { is: "working" });
   const child = startSession(session, { cwd: run.cwd, env: run.env });
@@ -184,12 +215,13 @@ export const supervisedRun: RunMode = {
     if (!pane || !(process.stdin.isTTY && process.stdout.isTTY)) {
       throw new TaskError(`--supervised runs in a Rex pane with a terminal.\n${nextLine("keylight step open")}`);
     }
-    const alive = paneLiveness();
+    const taken = runnerTaken(pane, paneLiveness(ctx.record));
     ctx.record.takeRunner(pane, (runner) => {
-      const why = runnerTaken(pane, alive)(runner);
+      const why = taken(runner);
       return why && `${ctx.task} is already running: ${why}.`;
     });
   },
+  recovery: "keylight step open",
   resumes: () => true,
   request(request, step) {
     if (request.start) {
@@ -201,15 +233,16 @@ export const supervisedRun: RunMode = {
     return { ...request, supervised: true, resume: { ...request.resume, message } };
   },
   runSession,
-  async afterStep(ctx, next) {
+  async afterStep(ctx, next, until) {
     // Claimed before the split, so the new pane's runner can take the task even if it starts before the split returns.
-    ctx.record.takeRunner(undefined, () => null);
+    const claim = ctx.record.takeRunner(undefined, () => null);
     try {
-      const pane = openStepPane(ctx, next, "below", false);
-      ctx.record.takeRunner(pane, () => null);
+      openStepPane(ctx, claim, next, { side: "below", focus: false, range: { from: next, until } });
     } catch (err) {
       if (!(err instanceof TaskError)) throw err;
-      return { problem: `no pane could be opened: ${err.message}`, next: "keylight step open" };
+      const problem = `no pane could be opened: ${err.message}`;
+      ctx.record.recordStop(`${next} could not start: ${problem}`);
+      return { problem, next: "keylight step open" };
     }
     return "handed-off";
   },
