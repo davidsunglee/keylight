@@ -68,14 +68,18 @@ describe("notes in the task record", () => {
       finished = true;
     });
     const delivered: string[] = [];
+    let opensTakingNotes = 0;
     while (!finished) {
       runner.reload();
       const carried = runner.notes("tdd");
       runner.openStep("tdd", { harness: "claude" }, {}, carried);
       delivered.push(...carried);
+      if (carried.length) opensTakingNotes++;
       await Bun.sleep(1);
     }
     expect(await exited).toEqual([0, 0, 0]);
+    // Notes were kept after an open had taken some, so the writers and the opens interleaved.
+    expect(opensTakingNotes).toBeGreaterThan(1);
     const all = [...delivered, ...TaskRecord.open(folder.path)!.notes("tdd")];
     expect(all.toSorted()).toEqual(
       ["a", "b", "c"].flatMap((name) => [...Array(20).keys()].map((i) => `${name}-${i}`)).toSorted(),
@@ -157,6 +161,13 @@ describe.serial("keylight step note", () => {
       done("research-questions", "research", "tdd", "structure-outline", "worktree", "implement-outline", "pr"),
     );
     expect(await refused("x")).toBe("keylight: demo has no session step left to open, so nothing would take a note.\n");
+  });
+
+  test("status shows a note no session took, even once its step is done", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    writeRecord(repo, done("research-questions", "research"));
+    readRecord(repo).keepNote("research", "Cite the sources");
+    expect((await statusFacts()).steps[1]).toMatchObject({ step: "research", notes: ["Cite the sources"] });
   });
 
   test("a task with no record yet gets one, and the note waits for its first session", async () => {

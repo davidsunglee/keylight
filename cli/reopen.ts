@@ -5,12 +5,13 @@
 
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { stepCwd } from "./evidence";
+import { stepCwd, stepVars } from "./evidence";
 import { HARNESSES, type PreparedSession, type SessionRequest } from "./harness";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce, splitPane } from "./rex";
+import { worktreeProblem } from "./run";
 import { nextLine } from "./say";
-import { type Launch, resolveStep, type Settings } from "./settings";
+import { type Launch, resolveStep, type Settings, type Step } from "./settings";
 import { paneEnv } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
 
@@ -31,13 +32,26 @@ export function reopenedSession(target: ReopenTarget, id: string, message?: stri
 }
 
 /** The pane in which `name`'s recorded session is open now: its runner's, a retained one, or one it was reopened in. */
-function openSessionPane(record: TaskRecord, name: string, alive: (pane: string) => boolean): string | undefined {
+function openSessionPane(
+  record: TaskRecord,
+  name: string,
+  running: string | undefined,
+  alive: (pane: string) => boolean,
+): string | undefined {
   const candidates = [
-    record.step(name)?.status === "open" ? record.runner?.pane : undefined,
+    running,
     record.retained?.step === name ? record.retained.pane : undefined,
     record.reopenedPane(name),
   ];
   return candidates.find((pane) => pane !== undefined && alive(pane));
+}
+
+/** Throws when step `name` ran in the task worktree and the worktree is not on disk to resume its session in. */
+function checkWorktree(record: TaskRecord, name: string, step: Step) {
+  const missing = step.in === "worktree" ? worktreeProblem(record) : null;
+  if (!missing) return;
+  const why = `${name}'s session cannot reopen: ${missing.problem}.`;
+  throw new TaskError(missing.next ? `${why}\n${nextLine(missing.next)}` : why);
 }
 
 /** The step's launch, or the bare recorded harness when the profile now launches the step in the other one. */
@@ -69,26 +83,21 @@ export function reopenStep(
   if (!record || !session?.id || !step) throw new TaskError(`${task} has no recorded session of "${name}" to reopen.`);
 
   const alive = paneLivenessOnce();
-  const open = openSessionPane(record, name, alive);
+  const current = record.runningStep(record.resolved(settings));
+  const open = openSessionPane(record, name, current?.name === name ? current.pane : undefined, alive);
   if (open) {
     console.log(`${name}'s session is already open, in pane ${open}.`);
     return 0;
   }
   if (record.step(name)?.status === "open")
     throw new TaskError(`${name} is open, and its runner resumes its session.\n${nextLine("keylight step open")}`);
+  checkWorktree(record, name, step);
 
-  const running = record.runner?.pane && alive(record.runner.pane) ? record.runner.pane : undefined;
+  const running = current && alive(current.pane) ? current.pane : undefined;
   const target = { step: name, task, folder, launch: launchOf(record, settings, name, session.harness) };
   const prepared = reopenedSession(target, session.id, message);
-  const worktree = record.taskWorktree;
-  const env = [
-    ...paneEnv(config),
-    `KEYLIGHT_TASK=${task}`,
-    `KEYLIGHT_TASK_FOLDER=${folder}`,
-    `KEYLIGHT_STEP=${name}`,
-    ...(worktree ? [`KEYLIGHT_TASK_WORKTREE=${worktree.path}`, `KEYLIGHT_BASE_COMMIT=${worktree.baseCommit}`] : []),
-    ...Object.entries(prepared.env).map(([key, value]) => `${key}=${value}`),
-  ];
+  const vars = { ...stepVars({ task, folder, record }, name), ...prepared.env };
+  const env = [...paneEnv(config), ...Object.entries(vars).map(([key, value]) => `${key}=${value}`)];
   const pane = splitPane(running ?? here, {
     side: running ? "below" : "right",
     cwd: stepCwd(step, record),

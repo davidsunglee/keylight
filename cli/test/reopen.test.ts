@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readRecord, writeRecord } from "./run-support";
+import { done, readRecord, writeRecord } from "./run-support";
 import { PAIR, SUPERVISOR, supervised } from "./supervised-support";
 import { eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
 
@@ -131,6 +131,30 @@ describe.serial("keylight step reopen", () => {
       `research's session is already open, in pane ${runner}.\n`,
     );
     expect(rex.splits()).toEqual([]);
+  }, 30_000);
+
+  test("after the run, opens on the right while its last session is kept, and refuses one whose task worktree is gone", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo);
+    const { rex } = fixture;
+    rex.plan([{ idle: true }]);
+    const steps = ["research-questions", "tdd", "structure-outline", "worktree"];
+    const sessions = { research: "r1", "implement-outline": "i1", pr: "p1" };
+    const recorded = Object.entries(sessions).map(([name, session]) => [name, { harness: "claude" as const, session }]);
+    const gone = join(repo.home, "gone-worktree");
+    writeRecord(repo, { ...done(...steps), ...Object.fromEntries(recorded) }, { taskWorktree: { path: gone } });
+    const kept = rex.standIn();
+    readRecord(repo).takeRunner(kept, () => null);
+    readRecord(repo).recordRetained(kept, "pr");
+
+    expect((await keylight("step", "reopen", "research")).stdout).toBe(
+      "Reopened research's session in pane block:fake-1, on the right.\n",
+    );
+    expect(rex.splits()[0]).toMatchObject({ anchor: SUPERVISOR, side: "right" });
+    expect((await keylight("step", "reopen", "implement-outline")).stderr).toBe(
+      `keylight: implement-outline's session cannot reopen: it runs in the task worktree, which is no longer at ${gone}.\nNext:  keylight task worktree\n`,
+    );
+    expect(rex.splits()).toHaveLength(1);
   }, 30_000);
 
   test("refuses a step without a recorded session, an open step whose runner has gone, and a pane outside Rex", async () => {

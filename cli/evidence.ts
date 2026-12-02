@@ -18,21 +18,25 @@ export interface EvidenceContext {
   record: TaskRecord;
 }
 
+/** What tells a step's session or check which task, step and task worktree it works on. */
+export function stepVars(
+  ctx: Pick<EvidenceContext, "task" | "folder" | "record">,
+  name?: string,
+): Record<string, string> {
+  const vars: Record<string, string> = { KEYLIGHT_TASK: ctx.task, KEYLIGHT_TASK_FOLDER: ctx.folder };
+  if (name) vars.KEYLIGHT_STEP = name;
+  const worktree = ctx.record.taskWorktree;
+  if (worktree) {
+    vars.KEYLIGHT_TASK_WORKTREE = worktree.path;
+    vars.KEYLIGHT_BASE_COMMIT = worktree.baseCommit;
+  }
+  return vars;
+}
+
 /** The runner's environment for a step's session or check, without what would point either at the runner's pane. */
 export function stepEnv(ctx: EvidenceContext, name?: string): Record<string, string> {
   const inherited = Object.entries(process.env).filter(([key]) => !REX_SESSION_VARS.includes(key));
-  const env: Record<string, string> = {
-    ...(Object.fromEntries(inherited) as Record<string, string>),
-    KEYLIGHT_TASK: ctx.task,
-    KEYLIGHT_TASK_FOLDER: ctx.folder,
-  };
-  if (name) env.KEYLIGHT_STEP = name;
-  const worktree = ctx.record.taskWorktree;
-  if (worktree) {
-    env.KEYLIGHT_TASK_WORKTREE = worktree.path;
-    env.KEYLIGHT_BASE_COMMIT = worktree.baseCommit;
-  }
-  return env;
+  return { ...(Object.fromEntries(inherited) as Record<string, string>), ...stepVars(ctx, name) };
 }
 
 /** What step `name` should have left behind. Returns the problem, or null when it is all there. */
