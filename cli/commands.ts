@@ -1,9 +1,5 @@
-// Every keylight command, as `keylight <entity> <verb>`. Each entity's file
-// declares its commands' arguments and options beside their handlers, and
-// runCommand selects the command, parses its options strictly, prints help at
-// whichever level was asked, and turns a TaskError or ConfigError into
-// `keylight: <message>` on stderr and exit status 1. Handlers return their exit
-// status; only the entry ends the process, apart from `viewer serve` on SIGTERM.
+// Handlers return their exit status; only the entry ends the process, apart
+// from `viewer serve` on SIGTERM.
 
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { step } from "./commands/step";
@@ -52,12 +48,14 @@ const SHARED_OPTIONS: Record<keyof ConfigFlags, Option> = {
   root: { value: "DIR", about: "the artifact root; KEYLIGHT_ROOT, default ~/Artifacts" },
   port: { value: "N", about: "the viewer's port; KEYLIGHT_PORT, default 4747" },
   "public-url": { value: "URL", about: "the base of printed links, such as a Tailscale address; KEYLIGHT_PUBLIC_URL" },
-  config: { value: "DIR", about: "settings, prompts and themes; KEYLIGHT_CONFIG, default ~/.config/keylight" },
+  config: {
+    value: "DIR",
+    about: "settings, prompts and themes; KEYLIGHT_CONFIG, default $XDG_CONFIG_HOME/keylight or ~/.config/keylight",
+  },
 };
 
 const ENTITIES: Record<string, Entity> = { task, step, viewer };
 
-/** Spellings that were replaced, by their replacement. */
 const RENAMED: Record<string, string> = {
   start: "task start",
   run: "task run",
@@ -113,10 +111,28 @@ function refuseOptionFirst(option: string, command: string, help: string): numbe
 function refuseUnknown(spelled: string, rest: string[], help: string): number {
   const replacement = Object.hasOwn(RENAMED, spelled) ? RENAMED[spelled] : undefined;
   if (!replacement) return reportFailure(`unknown command "keylight ${spelled}".`, help);
+  const [entity, verb] = replacement.split(" ") as [string, string];
+  const args = joinDashValues(rest, ENTITIES[entity]!.commands[verb]!);
   return reportFailure(
     `"keylight ${spelled}" is now "keylight ${replacement}".`,
-    `keylight ${replacement}${rest.length ? ` ${shellQuote(rest)}` : ""}`,
+    `keylight ${replacement}${args.length ? ` ${shellQuote(args)}` : ""}`,
   );
+}
+
+/** Writes `--name -value`, which the removed spellings accepted, as the `--name=-value` the parser requires. */
+function joinDashValues(args: string[], command: Command): string[] {
+  const declared: Record<string, Option> = { ...SHARED_OPTIONS, ...command.options };
+  const joined: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    const next = args[i + 1];
+    const name = arg.startsWith("--") ? arg.slice(2) : "";
+    if (Object.hasOwn(declared, name) && declared[name]!.value && next?.startsWith("-")) {
+      joined.push(`${arg}=${next}`);
+      i++;
+    } else joined.push(arg);
+  }
+  return joined;
 }
 
 function parseInvocation(path: string, command: Command, args: string[]): Invocation | "help" {
@@ -160,7 +176,9 @@ function parse(args: string[], options: ParseArgsOptionsConfig, path: string) {
 
 /** The parser's failure in keylight's words. Its error code alone does not tell a missing value from an unwanted one. */
 function parseFailure(err: Error & { code?: string }): string {
-  const option = /'(-[^' ]+)/.exec(err.message)?.[1] ?? "an option";
+  // Quoted as typed, as "-h, --help" when declared with a short form, or without its dash inside a group such as -hx.
+  const quoted = /'([^']+)'/.exec(err.message)?.[1]?.split(", ").at(-1)?.split(" ")[0];
+  const option = quoted ? (quoted.startsWith("-") ? quoted : `-${quoted}`) : "an option";
   if (err.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") return `unknown option "${option}".`;
   if (err.message.includes("does not take an argument")) return `${option} takes no value.`;
   if (err.message.includes("ambiguous")) {
@@ -173,7 +191,6 @@ function optionUsage(name: string, option: Option): string {
   return `--${name}${option.value ? ` ${option.value}` : ""}`;
 }
 
-/** Each row's first column padded to the widest, then its second. */
 function columns(rows: [string, string][], gap = 2): string[] {
   const width = Math.max(...rows.map(([first]) => first.length)) + gap;
   return rows.map(([first, second]) => `${first.padEnd(width)}${second}`);

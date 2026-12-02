@@ -154,7 +154,7 @@ export function ensureTask(
 }
 
 export function linkTask(repo: Repo, config: Config, task: string | undefined) {
-  if (!task) throw new TaskError("usage: keylight task link <task>   e.g. keylight task link cor-310-page-offset");
+  if (!task) throw new TaskError(`keylight task link needs a task name.\n${nextLine("keylight task link --help")}`);
   const { isNew } = ensureTask(repo, config, task);
   console.log(isNew ? `Created task ${task}.` : `Linked existing task ${task}.`);
   printTask(repo, config, task);
@@ -183,7 +183,9 @@ export function nextDocument(
   slug: string | undefined,
 ) {
   if (!kind || !slug || !SLUG.test(kind) || !SLUG.test(slug)) {
-    throw new TaskError("usage: keylight task next <kind> <slug>   e.g. keylight task next tdd retry-policy");
+    throw new TaskError(
+      `keylight task next needs a kind and a slug in lowercase, such as tdd retry-policy.\n${nextLine("keylight task next --help")}`,
+    );
   }
   const link = join(repo.checkout, LINK_DIR, currentTask(repo, named));
   const inner = builtInKind(kind)?.folder?.name;

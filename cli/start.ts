@@ -120,7 +120,7 @@ export async function seed(input: string, name: string | undefined): Promise<See
   const description = input.trim();
   if (!description)
     throw new TaskError(
-      `usage: keylight task start <ticket | "description"> [--workflow NAME] [--profile NAME] [--name TASK]`,
+      `keylight task start needs a ticket or a description.\n${nextLine("keylight task start --help")}`,
     );
   if (name) return { task: name, title: description.split("\n")[0]!.slice(0, 80), body: description };
   const proposed = proposeName(description);

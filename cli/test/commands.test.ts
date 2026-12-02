@@ -63,7 +63,7 @@ describe.serial("start and status", () => {
   test("start refuses a missing description, an invalid name, an unknown workflow or profile and a ticket without a key", async () => {
     using repo = tempRepo();
     expect((await keylight("task", "start", "--no-run")).stderr).toBe(
-      'keylight: usage: keylight task start <ticket | "description"> [--workflow NAME] [--profile NAME] [--name TASK]\n',
+      "keylight: keylight task start needs a ticket or a description.\nNext:  keylight task start --help\n",
     );
     expect((await keylight("task", "start", "Fix it", "--name", "Fix_It", "--no-run")).stderr).toBe(
       'keylight: "Fix_It" is not a valid task name: use lowercase letters, digits and dashes\n',
@@ -83,6 +83,14 @@ describe.serial("start and status", () => {
     expect(ticket.code).toBe(1);
     expect(ticket.stderr).toStartWith("keylight: ABC-123 looks like a Linear ticket, and LINEAR_API_KEY is not set.");
     expect(ticket.stderr).toEndWith('\nNext:  keylight task start "what to build"\n');
+  });
+
+  test("start --from begins the new task's workflow at that step", async () => {
+    using _repo = tempRepo();
+    const result = await keylight("task", "start", "Fix it", "--name", "example", "--from", "tdd", "--dry-run");
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("▸ tdd");
+    expect(result.stdout).not.toContain("research-questions");
   });
 
   test("start --dry-run still creates the task, then prints the steps without launching them", async () => {
@@ -185,7 +193,9 @@ describe.serial("gate and worktree", () => {
     expect(await keylight("step", "gate", "system-design")).toEqual({
       code: 1,
       stdout: "",
-      stderr: "keylight: usage: keylight step gate <step> <gate>   e.g. keylight step gate tdd system-design\n",
+      stderr:
+        "keylight: keylight step gate needs a gate, and a step when KEYLIGHT_STEP is not set.\n" +
+        "Next:  keylight step gate --help\n",
     });
     expect((await keylight("step", "gate", "tdd", "nope")).stderr).toBe(
       'keylight: no prompt for gate "nope" of step "tdd"\n',
@@ -258,25 +268,28 @@ describe.serial("the viewer commands", () => {
     using repo = tempRepo();
     const port = String(await freePort());
     const before = new Set(process.listeners("SIGTERM"));
-    expect(await keylight("viewer", "serve", "--port", port, "--public-url", "https://box.example")).toEqual({
-      code: 0,
-      stdout: `keylight viewer: http://localhost:${port}  (root: ${repo.root})\npublic links: https://box.example\n`,
-      stderr: "",
-    });
-    const ping = await (await fetch(`http://127.0.0.1:${port}${PING_PATH}`)).json();
-    expect(ping).toMatchObject({ app: "keylight-viewer", root: repo.root, pid: process.pid });
+    const served = await keylight("viewer", "serve", "--port", port, "--public-url", "https://box.example");
     const added = process.listeners("SIGTERM").filter((listener) => !before.has(listener));
-    expect(added).toHaveLength(1);
     const exit = process.exit;
     const exits: unknown[] = [];
     Object.assign(process, { exit: (code?: number) => exits.push(code) });
     try {
+      expect(served).toEqual({
+        code: 0,
+        stdout: `keylight viewer: http://localhost:${port}  (root: ${repo.root})\npublic links: https://box.example\n`,
+        stderr: "",
+      });
+      const ping = await (await fetch(`http://127.0.0.1:${port}${PING_PATH}`)).json();
+      expect(ping).toMatchObject({ app: "keylight-viewer", root: repo.root, pid: process.pid });
+      expect(added).toHaveLength(1);
       added[0]!("SIGTERM");
+      expect(exits).toEqual([0]);
     } finally {
+      // A failed check leaves the viewer listening; its own handler stops it.
+      if (!exits.length) for (const listener of added) listener("SIGTERM");
       Object.assign(process, { exit });
-      process.off("SIGTERM", added[0]!);
+      for (const listener of added) process.off("SIGTERM", listener);
     }
-    expect(exits).toEqual([0]);
     await expect(fetch(`http://127.0.0.1:${port}${PING_PATH}`)).rejects.toThrow();
   });
 
