@@ -11,7 +11,7 @@ import { currentSession } from "./harness";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
 import { nextLine } from "./say";
-import type { ResolvedStep, Settings } from "./settings";
+import type { ResolvedStep, ResolvedWorkflow, Settings } from "./settings";
 import { runnerTaken } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { PASS_INTERVAL_MS, scaled } from "./track";
@@ -33,9 +33,10 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
     const kind = step.produces ?? step.phases;
     const document = kind ? findDocument(record.folder, kind, settings) : null;
     return {
-      key,
+      // Each delivery is news, including one made again after the person sent the last back.
+      key: `${key}:${state.at}`,
       line: `${name} is delivered and awaits the person's confirmation${document ? `: ${document}` : ""}.`,
-      next: "keylight step answer done | done-stop | open",
+      next: "keylight step answer <done | done-stop | open>",
     };
   }
   const line =
@@ -46,31 +47,33 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
 }
 
 /**
- * What the task needs now, worked out from its record and whether its
- * runner's pane is alive. Null while a runner is opening the next step, so a
- * hand-off is never reported as a stop.
+ * What the task needs now, worked out from its record, its workflow as
+ * resolved, and whether its runner's pane is alive. Null while a runner is
+ * opening a step's pane, so a hand-off is never reported as a stop. A stop
+ * recorded since a runner last took the task is the latest word on it.
  */
 export function taskCondition(
   task: string,
   record: TaskRecord,
+  workflow: ResolvedWorkflow,
   settings: Settings,
   alive: (pane: string) => boolean,
 ): Condition | null {
-  const current = record.resolved(settings).steps.find(({ name }) => !record.isDone(name));
+  const current = record.nextStep(workflow);
   if (!current) return { key: "finished", line: `${task}: the ${record.workflow} workflow is finished.` };
   const { name } = current;
   const open = record.step(name)?.status === "open" ? record.step(name) : undefined;
   const pane = record.runner?.pane;
   if (open && pane && alive(pane)) return openStepCondition(current, record, settings, pane);
-  if (open?.state?.is === "problem") return openStepCondition(current, record, settings, "");
-  if (open)
+  if (runnerTaken(undefined, alive)(record.runner)) return null;
+  const why = record.stopped;
+  if (open?.state?.is === "problem" && !why) return openStepCondition(current, record, settings, "");
+  if (open && !why)
     return {
       key: `${name}:no-pane`,
       line: `${name} is open, and no runner is running it.`,
       next: "keylight step open",
     };
-  if (runnerTaken(undefined, alive)(record.runner)) return null;
-  const why = record.stopped;
   return {
     key: `stopped-before:${name}`,
     line: `Stopped before ${name}${why ? `: ${why}` : ""}.`,
@@ -110,7 +113,7 @@ function lookOnce(folder: string, task: string, pane: string, settings: Settings
   const record = TaskRecord.open(folder);
   const supervisor = record?.supervisor;
   if (!record || supervisor?.pane !== pane) throw notSupervising(task, supervisor?.pane);
-  const condition = taskCondition(task, record, settings, paneLivenessOnce());
+  const condition = taskCondition(task, record, record.resolved(settings), settings, paneLivenessOnce());
   // A runner that concludes its step and exits while Rex is asked would otherwise look like one that died.
   if (!condition || condition.key === supervisor.told || record.changedSince()) return null;
   if (!resumesTold(condition.key, supervisor.told)) return report(record, task, pane, condition);

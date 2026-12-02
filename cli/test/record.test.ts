@@ -27,7 +27,7 @@ describe("TaskRecord", () => {
     writeFileSync(join(folder.path, "01-research-questions-x.md"), "");
     writeFileSync(join(folder.path, "03-tdd-x.md"), "");
     const record = TaskRecord.create(folder.path, TARGET, settings)!;
-    expect(record.nextStep(settings)).toBe("research");
+    expect(record.nextStep(record.resolved(settings))?.name).toBe("research");
     expect(record.isDone("tdd")).toBe(false);
   });
 

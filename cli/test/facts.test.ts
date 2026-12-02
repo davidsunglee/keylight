@@ -144,5 +144,12 @@ describe.serial("keylight task status", () => {
     });
     expect(facts.needs).toBe("research stopped at a problem: the session exited with status 3.");
     expect(facts.next).toEqual(["keylight step open"]);
+
+    rex.down(true);
+    const unreachable = await statusFacts();
+    expect(unreachable.supervisor).toEqual({ id: supervisor });
+    expect(unreachable.steps[1].pane).toEqual({ id: "block:gone" });
+    expect(unreachable.needs).toStartWith(`unknown: rex could not say whether pane `);
+    expect(unreachable.next).toBeUndefined();
   });
 });

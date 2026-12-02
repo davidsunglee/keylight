@@ -4,17 +4,17 @@
 // `keylight task wait`, `keylight step answer`.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readEvents } from "../events";
 import type { Move } from "./fakes/harness";
-import { readRecord, statusFacts, stepRecords, valueAfter } from "./run-support";
+import { done, readRecord, statusFacts, stepRecords, valueAfter, writeRecord } from "./run-support";
 import { delivers, stillPending, supervised } from "./supervised-support";
 import { eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";
 
 const TWO = "default: two\nworkflows:\n  two: [tdd, structure-outline]\n";
 const AWAITS = "tdd is delivered and awaits the person's confirmation: 03-tdd-demo.md.\n";
-const ANSWER = "Next:  keylight step answer done | done-stop | open\n";
+const ANSWER = "Next:  keylight step answer <done | done-stop | open>\n";
 const STAYS: Move = { awaitCue: "never" };
 
 /** The tdd session: it starts, waits for the cue to deliver, delivers, and stays open. */
@@ -87,8 +87,9 @@ describe.serial("confirming a step from the supervisor", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, TWO);
     const { harness, rex } = fixture;
+    const deliversAgainOn = (cue: string) => [{ awaitCue: cue }, ...delivers("03-tdd-demo.md")];
     harness.plan({
-      tdd: [{ session: [...delivers("03-tdd-demo.md"), { awaitCue: "again" }, ...delivers("03-tdd-demo.md")] }],
+      tdd: [{ session: [...delivers("03-tdd-demo.md"), ...deliversAgainOn("again"), ...deliversAgainOn("third")] }],
     });
 
     await keylight("step", "open");
@@ -101,6 +102,12 @@ describe.serial("confirming a step from the supervisor", () => {
     expect(await stillPending(reported)).toBe(true);
     harness.cue("again");
     expect((await reported).stdout).toBe(AWAITS + ANSWER);
+
+    expect((await keylight("step", "answer", "open")).code).toBe(0);
+    await eventually(() => stepRecords(repo).tdd?.state?.is === "working", "the delivery to be sent back again");
+    harness.cue("third");
+    await eventually(() => stepRecords(repo).tdd?.state?.is === "delivered", "the delivery made while no one waited");
+    expect((await wait()).stdout).toBe(AWAITS + ANSWER);
     expect(rex.alive("block:fake-1")).toBe(true);
     expect(harness.launches()).toHaveLength(1);
   }, 30_000);
@@ -161,6 +168,27 @@ describe.serial("confirming a step from the supervisor", () => {
     expect(readEvents(repo.folder("demo"), "tdd").map(({ event }) => event)).not.toContain("delivery");
   }, 30_000);
 
+  test("done-stop on the workflow's last step finishes the workflow", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, TWO);
+    const { harness, rex } = fixture;
+    writeRecord(repo, done("tdd"), { workflow: "two" });
+    harness.plan({
+      "structure-outline": [
+        { session: [...delivers("04-structure-outline-demo.md"), { awaitCue: "quit" }, { exit: 0 }] },
+      ],
+    });
+
+    await keylight("step", "open");
+    await eventually(() => stepRecords(repo)["structure-outline"]?.state?.is === "delivered", "the delivery");
+    expect((await keylight("step", "answer", "done-stop")).code).toBe(0);
+    await eventually(() => stepRecords(repo)["structure-outline"]?.status === "done", "the step to be done");
+    harness.cue("quit");
+    await eventually(() => !rex.alive("block:fake-1"), "the pane to close");
+    expect(rex.screen("block:fake-1")).toContain("demo: the two workflow is complete.");
+    expect((await wait()).stdout).toBe("demo: the two workflow is finished.\n");
+  }, 30_000);
+
   test("an answer is refused when no step is open, or when it is none of the three", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using _fixture = supervised(repo, TWO);
@@ -212,6 +240,37 @@ describe.serial("a runner that stops while a step waits for the person", () => {
       ["right", "true", "demo · tdd"],
       ["below", "true", "demo · structure-outline"],
     ]);
+  }, 30_000);
+
+  test("a session sent back while no runner runs is resumed by the next one, told that it was sent back", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, TWO);
+    await deliveredThenClosed(repo, fixture);
+
+    expect(await keylight("step", "answer", "open")).toEqual({
+      code: 0,
+      stdout: "Answered open for tdd, whose pane has closed.\nNext:  keylight step open\n",
+      stderr: "",
+    });
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(() => fixture.harness.launches()[1], "the session to be resumed");
+    const [first, resumed] = fixture.harness.launches();
+    expect(valueAfter(resumed!, "--resume")).toBe(valueAfter(first!, "--session-id"));
+    expect(resumed?.argv[2]).toStartWith("The person says the step is not complete yet. Ask them what is missing.");
+  }, 30_000);
+
+  test("done given for a step whose session has no id yet is acted on by the next runner", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, TWO);
+    writeRecord(repo, { tdd: { status: "open" } }, { workflow: "two" });
+    writeFileSync(join(repo.folder("demo"), "03-tdd-demo.md"), "# TDD\n");
+    fixture.harness.plan({ "structure-outline": [{ session: [{ hook: "prompt" }, STAYS] }] });
+    expect((await keylight("step", "answer", "done")).code).toBe(0);
+
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(() => fixture.harness.launches()[0], "the next step's session");
+    expect(fixture.harness.launches().map(({ env }) => env.KEYLIGHT_STEP)).toEqual(["structure-outline"]);
+    expect(stepRecords(repo).tdd).toMatchObject({ status: "done", answer: { outcome: "done" } });
   }, 30_000);
 
   test("a new runner keeps the delivery waiting without a session, and resumes it when the person sends it back", async () => {

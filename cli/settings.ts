@@ -20,6 +20,9 @@ export interface Step {
   confirm?: boolean;
 }
 
+/** Whether the step, once its session ends or delivers, waits for the person's answer. */
+export const asksPerson = (step: Step) => step.mode === "interactive" && step.confirm !== false;
+
 export interface Launch {
   harness: "claude" | "codex";
   model?: string;

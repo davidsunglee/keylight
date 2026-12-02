@@ -8,7 +8,7 @@ import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, stat
 import { join } from "node:path";
 import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
-import { type Launch, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
+import { type Launch, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 
 const RECORD_FILE = ".keylight.json";
 const LOCK_FILE = ".keylight.lock";
@@ -24,8 +24,8 @@ export interface StepSession {
 /** What an open step's supervised run is waiting for. Written only by the step's runner. */
 export type StepState =
   | { is: "working" }
-  /** An interactive step its session delivered, awaiting the person's answer. */
-  | { is: "delivered" }
+  /** An interactive step its session delivered at `at`, awaiting the person's answer. */
+  | { is: "delivered"; at: string }
   | { is: "problem"; problem: string };
 
 /** How the person answered whether a step is complete: done, done and stopping, or not yet. */
@@ -260,9 +260,9 @@ export class TaskRecord {
     return resolveWorkflow(settings, this.workflow, this.profile);
   }
 
-  /** The first step of the workflow that is not done, or undefined when every step is. */
-  nextStep(settings: Settings): string | undefined {
-    return this.resolved(settings).steps.find(({ name }) => !this.isDone(name))?.name;
+  /** The first step of the task's workflow, as resolved, that is not done, or undefined when every step is. */
+  nextStep(workflow: ResolvedWorkflow): ResolvedStep | undefined {
+    return workflow.steps.find(({ name }) => !this.isDone(name));
   }
 
   /** Changes the workflow or profile; a name the settings do not define is refused before anything is written. */

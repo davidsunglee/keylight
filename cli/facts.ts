@@ -6,6 +6,7 @@ import { join, relative } from "node:path";
 import { phaseProgress } from "../core/documents";
 import type { Config } from "./config";
 import { findDocument } from "./documents";
+import { TaskError } from "./errors";
 import { HARNESSES } from "./harness";
 import { TaskRecord } from "./record";
 import { paneLivenessOnce } from "./rex";
@@ -15,7 +16,8 @@ import { taskCondition } from "./wait";
 
 interface PaneFacts {
   id: string;
-  alive: boolean;
+  /** Absent when Rex cannot say. */
+  alive?: boolean;
 }
 
 interface StepFacts {
@@ -63,7 +65,14 @@ function launchLabel({ name, step, launch }: ResolvedStep, folder: string): stri
   return HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } }).label;
 }
 
-function stepFacts(resolved: ResolvedStep, record: TaskRecord, settings: Settings, alive: (pane: string) => boolean) {
+type Liveness = (pane: string) => boolean | undefined;
+
+const paneFacts = (id: string, alive: Liveness): PaneFacts => {
+  const known = alive(id);
+  return known === undefined ? { id } : { id, alive: known };
+};
+
+function stepFacts(resolved: ResolvedStep, record: TaskRecord, settings: Settings, alive: Liveness) {
   const { name, step } = resolved;
   const recorded = record.step(name);
   const facts: StepFacts = { step: name, status: recorded?.status ?? "not started" };
@@ -71,7 +80,7 @@ function stepFacts(resolved: ResolvedStep, record: TaskRecord, settings: Setting
   if (state) facts.state = state.is;
   if (state?.is === "problem") facts.problem = state.problem;
   const pane = recorded?.status === "open" ? record.runner?.pane : undefined;
-  if (pane) facts.pane = { id: pane, alive: alive(pane) };
+  if (pane) facts.pane = paneFacts(pane, alive);
   if (recorded) Object.assign(facts, documentFacts(step, record.folder, settings));
   else facts.launch = launchLabel(resolved, record.folder);
   const note = recorded?.status === "done" ? undefined : record.note(name);
@@ -83,13 +92,35 @@ function worktreeStillNeeded(record: TaskRecord, workflow: ResolvedWorkflow): bo
   return workflow.steps.some(({ name, step }) => !record.isDone(name) && step.in === "worktree");
 }
 
+/**
+ * Rex's word on each pane, or undefined once Rex cannot say: what the task
+ * record and documents show is printed whether or not Rex answers.
+ */
+function askRex(): { alive: Liveness; unanswered: () => string | undefined } {
+  const asked = paneLivenessOnce();
+  let unanswered: string | undefined;
+  const alive = (pane: string) => {
+    if (unanswered) return undefined;
+    try {
+      return asked(pane);
+    } catch (err) {
+      if (!(err instanceof TaskError)) throw err;
+      unanswered = err.message;
+      return undefined;
+    }
+  };
+  return { alive, unanswered: () => unanswered };
+}
+
 /** The task's facts, from its record and the settings, with Rex asked whether its panes are alive. */
 function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFacts {
-  const alive = paneLivenessOnce();
+  const { alive, unanswered } = askRex();
   const workflow = record.resolved(settings);
   const supervisor = record.supervisor?.pane;
   const worktreeState = record.taskWorktreeState();
-  const condition = taskCondition(task, record, settings, alive);
+  const found = taskCondition(task, record, workflow, settings, (pane) => alive(pane) ?? true);
+  const unknown = unanswered();
+  const condition = unknown ? null : found;
   const steps = workflow.steps.map((resolved) => stepFacts(resolved, record, settings, alive));
   const problems = [
     ...new Set(workflow.steps.filter(({ name }) => !record.step(name)).flatMap(({ problem }) => problem ?? [])),
@@ -103,12 +134,12 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
     task,
     workflow: record.workflow,
     profile: record.profile,
-    ...(supervisor && { supervisor: { id: supervisor, alive: alive(supervisor) } }),
+    ...(supervisor && { supervisor: paneFacts(supervisor, alive) }),
     ...(record.taskWorktree && {
       worktree: { path: record.taskWorktree.path, ...(worktreeState === "removed" && { removed: true as const }) },
     }),
     folder: relative(process.cwd(), record.folder) || ".",
-    needs: condition?.line ?? "a runner is opening the next step's pane.",
+    needs: unknown ? `unknown: ${unknown}.` : (condition?.line ?? "a runner is opening the next step's pane."),
     steps,
     ...(problems.length && { problems }),
     ...(next.length && { next }),
