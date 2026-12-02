@@ -186,6 +186,26 @@ describe.serial("a run on a workflow with done steps after its first unfinished 
     expect(await ran("--supervised", "--from", "prd", "--until", "pr")).toEqual(rest);
     expect(await ran()).toEqual(["▸ prd", "▸ tdd", "▸ structure-outline", "▸ worktree", "▸ implement-outline", "▸ pr"]);
   });
+
+  test("focuses an interactive step when the person's answer ended the step the run last concluded, past skipped ones", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, "default: product\n");
+    using _pane = scopedEnv({ REX_BLOCK: "block:here" });
+    using _terminal = atTerminal();
+    fixture.rex.plan([{ idle: true }]);
+    writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline"), { workflow: "product" });
+    await Bun.sleep(5);
+    readRecord(repo).recordAnswer("prd", "done");
+    readRecord(repo).finishStep("prd");
+
+    expect(await keylight("task", "run", "--supervised", "--from", "worktree", "--until", "pr")).toMatchObject({
+      code: 0,
+      stderr: "",
+    });
+    expect(fixture.rex.splits()).toEqual([
+      expect.objectContaining({ side: "below", focus: "true", label: "demo · implement-outline" }),
+    ]);
+  }, 30_000);
 });
 
 // The retained runner in this process, so the coverage gate sees it.

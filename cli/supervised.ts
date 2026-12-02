@@ -219,13 +219,15 @@ ${nextLine("keylight task run")}`);
     TaskRecord.open(folder) ?? TaskRecord.openOrCreate(folder, { checkout: repo.checkout, workflow }, settings);
   const target = resolveWorkflow(settings, workflow ?? record.workflow, record.profile);
   supervise(record, task, pane, takeOver);
-  const next = record.nextStep(target);
-  if (!next) {
+  const chosen = record.nextStep(target);
+  if (!chosen) {
     console.log(`Every step of ${target.workflow} is done for ${task}.`);
     return 0;
   }
   const claim = claimRunner(record, task, target.workflow);
   if (!claim) return 0;
+  // The claim read the record afresh: a step can finish while Rex is asked whether its runner's pane is live.
+  const next = record.nextStep(target) ?? chosen;
   if (target.workflow !== record.workflow) {
     record.retarget({ workflow: target.workflow }, settings);
     console.log(`${task} continues on the ${target.workflow} workflow, its done steps kept.`);
@@ -414,12 +416,22 @@ function openNextPane(ctx: RunContext, next: string, until: string, focus: boole
   }
 }
 
-/** Whether the person's answer ended the latest session step at or before `ended`. */
+/**
+ * Whether the person's answer ended the session step concluded last at or
+ * before `ended`. Found by when it concluded rather than by position: a
+ * continued workflow skips done steps that may lie between it and `ended`.
+ */
 function endedByPerson(ctx: RunContext, ended: string): boolean {
   const { steps } = ctx.workflow;
-  const upTo = steps.slice(0, steps.findIndex(({ name }) => name === ended) + 1);
-  const last = upTo.findLast(({ step }) => step.skill);
-  return last !== undefined && ctx.record.step(last.name)?.answer?.outcome === "done";
+  const concluded = steps.slice(0, steps.findIndex(({ name }) => name === ended) + 1).flatMap(({ name, step }) => {
+    const record = step.skill ? ctx.record.step(name) : undefined;
+    return record?.status === "done" ? [record] : [];
+  });
+  const last = concluded.reduce<StepRecord | undefined>(
+    (latest, record) => (latest && latest.changedAt > record.changedAt ? latest : record),
+    undefined,
+  );
+  return last?.answer?.outcome === "done";
 }
 
 /** The session a runner starts the step with, if any, given what the runner it replaces left. */
@@ -483,10 +495,11 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const replayed = replay(run, previous);
   if (replayed?.conclude) return finish(run, undefined, replayed.conclude);
   record.openStep(name, { harness: launch.harness, id: session.id }, keptWord(run, previous, replayed));
-  if (record.retained) record.takeOverRetained();
   if (!run.resumed) resetEvents(folder, name);
   const first = firstLaunch(run, previous, replayed);
   let live = first && launchSession(run, first);
+  // Past the launch, which throws when its program cannot be spawned, so a step that never starts leaves it open.
+  if (record.retained) record.takeOverRetained();
   const report = statusReporter(run);
   for (;;) {
     const sessionRunning = () => live?.running ?? false;

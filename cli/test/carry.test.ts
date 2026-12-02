@@ -75,6 +75,37 @@ describe.serial("keylight task start --carry", () => {
     );
   });
 
+  test("places the worktree boundary by the order the source did its steps, whichever workflow it is on now", async () => {
+    using repo = tempRepo();
+    const settings = loadSettings(repo.configDir);
+    await firstTask(repo, "design");
+    const first = readRecord(repo, "first");
+    for (const step of ["research-questions", "research", "tdd", "structure-outline", "worktree"])
+      first.finishStep(step);
+    first.retarget({ workflow: "research" }, settings);
+    expect((await start("--through", "research", "--workflow", "design")).code).toBe(0);
+
+    writeWorkflows(
+      repo,
+      "workflows:\n  build: { description: Built without a pull request., steps: [grill, worktree, implement-decisions] }\n",
+    );
+    expect((await keylight("task", "start", "Again", "--name", "third", "--workflow", "direct", "--no-run")).code).toBe(
+      0,
+    );
+    writeFileSync(join(repo.folder("third"), "01-decisions-paging.md"), "# Decisions\n");
+    writeFileSync(join(repo.folder("third"), "02-pr-description-paging.md"), "# PR\n");
+    const third = readRecord(repo, "third");
+    for (const step of ["grill", "worktree", "implement-decisions", "review", "pr"]) third.finishStep(step);
+    third.retarget({ workflow: "build" }, loadSettings(repo.configDir));
+    expect(
+      (await keylight("task", "start", "x", "--name", "fourth", "--carry", "third", "--through", "pr-description"))
+        .stderr,
+    ).toBe(
+      "keylight: pr-description is written after third's worktree step, and only documents from before it can be carried. " +
+        "It can carry: decisions.\n",
+    );
+  });
+
   test("refuses a missing source, an unpaired option, a kind past the worktree step or one it lacks, before creating anything", async () => {
     using repo = tempRepo();
     const next = "Next:  keylight task start --help\n";
@@ -151,6 +182,32 @@ describe.serial("keylight task start --carry", () => {
         "research",
       ),
     ).toEqual(exists("first"));
+  });
+
+  test("refuses an invalid name before seeding from the ticket", async () => {
+    using repo = tempRepo();
+    await firstTask(repo);
+    for (const carry of [["--carry", "first", "--through", "research"], []]) {
+      expect(await keylight("task", "start", "ABC-1", "--name", "../first", "--no-run", ...carry)).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: 'keylight: "../first" is not a valid task name: use lowercase letters, digits and dashes\n',
+      });
+    }
+  });
+
+  test("leaves a document the destination already has as it was, and copies nothing over it", async () => {
+    using repo = tempRepo();
+    await firstTask(repo);
+    expect((await keylight("task", "link", "second")).code).toBe(0);
+    writeFileSync(join(repo.folder("second"), QUESTIONS), "# Mine\n");
+
+    const refused = await start("--through", "research");
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toStartWith(`keylight: ${QUESTIONS} could not be carried over: `);
+    expect(readFileSync(join(repo.folder("second"), QUESTIONS), "utf8")).toBe("# Mine\n");
+    expect(files(repo, "second")).toEqual([QUESTIONS, "task.md"]);
+    expect(existsSync(join(repo.folder("second"), ".keylight.json"))).toBe(false);
   });
 
   test("a copy that fails records nothing as done, and the same command then completes the task", async () => {

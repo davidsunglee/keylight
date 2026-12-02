@@ -115,6 +115,11 @@ function slugProblem(task: string): string | null {
   return SLUG.test(task) ? null : `"${task}" is not a valid task name: use lowercase letters, digits and dashes`;
 }
 
+export function checkTaskName(task: string) {
+  const problem = slugProblem(task);
+  if (problem) throw new TaskError(problem);
+}
+
 /** The folder of a task stored for the repository; refused when there is none. */
 export function storedTaskFolder(repo: Repo, config: Config, task: string): string {
   const folder = taskFolder(repo, config, task);
@@ -131,8 +136,7 @@ export function ensureTask(
   task: string,
   description?: string,
 ): { folder: string; isNew: boolean } {
-  const problem = slugProblem(task);
-  if (problem) throw new TaskError(problem);
+  checkTaskName(task);
   const folder = taskFolder(repo, config, task);
   const isNew = !existsSync(folder);
   mkdirSync(folder, { recursive: true });
