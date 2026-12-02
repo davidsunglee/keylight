@@ -32,7 +32,7 @@ interface StepFacts {
   phases?: string;
   /** How a step not yet started will launch. */
   launch?: string;
-  /** What waits for the step's next session, oldest first. */
+  /** The notes kept for the step that no session has taken, oldest first, a done step's included. */
   notes?: string[];
 }
 
@@ -77,22 +77,24 @@ const paneFacts = (id: string, alive: Liveness): PaneFacts => {
   return known === undefined ? { id } : { id, alive: known };
 };
 
-/**
- * A step's facts. The runner's pane belongs only to `current`, the first step
- * not done: a later step may be open from a run the person started.
- */
-function stepFacts(resolved: ResolvedStep, current: boolean, record: TaskRecord, settings: Settings, alive: Liveness) {
+/** A step's facts, with `pane` when its runner drives it. */
+function stepFacts(
+  resolved: ResolvedStep,
+  pane: string | undefined,
+  record: TaskRecord,
+  settings: Settings,
+  alive: Liveness,
+) {
   const { name, step } = resolved;
   const recorded = record.step(name);
   const facts: StepFacts = { step: name, status: recorded?.status ?? "not started" };
   const state = recorded?.status === "open" ? recorded.state : undefined;
   if (state) facts.state = state.is;
   if (state?.is === "problem") facts.problem = state.problem;
-  const pane = current && recorded?.status === "open" ? record.runner?.pane : undefined;
   if (pane) facts.pane = paneFacts(pane, alive);
   if (recorded) Object.assign(facts, documentFacts(step, record.folder, settings));
   else facts.launch = launchLabel(resolved, record.folder);
-  const notes = recorded?.status === "done" ? [] : record.notes(name);
+  const notes = record.notes(name);
   if (notes.length) facts.notes = notes;
   return facts;
 }
@@ -130,9 +132,9 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
   const found = taskCondition(task, record, workflow, settings, (pane) => alive(pane) ?? true);
   const unknown = unanswered();
   const condition = unknown ? null : found;
-  const current = record.nextStep(workflow)?.name;
+  const running = record.runningStep(workflow);
   const steps = workflow.steps.map((resolved) =>
-    stepFacts(resolved, resolved.name === current, record, settings, alive),
+    stepFacts(resolved, running?.name === resolved.name ? running.pane : undefined, record, settings, alive),
   );
   const problems = [
     ...new Set(workflow.steps.filter(({ name }) => !record.step(name)).flatMap(({ problem }) => problem ?? [])),

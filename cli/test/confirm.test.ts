@@ -125,13 +125,15 @@ describe.serial("confirming a step from the supervisor", () => {
 
     await keylight("step", "open");
     await eventually(() => stepRecords(repo).tdd?.state?.is === "delivered", "the quit to count as a delivery");
+    readRecord(repo).keepNote("tdd", "Mind the cache");
     expect((await keylight("step", "answer", "open")).code).toBe(0);
     await eventually(() => harness.launches()[1], "the session to be resumed");
     const [first, resumed] = harness.launches();
     expect(valueAfter(resumed!, "--resume")).toBe(valueAfter(first!, "--session-id"));
     expect(resumed?.argv[2]).toStartWith(
-      "The person says the step is not complete yet. Ask them what is missing.\n\nWhen the skill's work is finished",
+      "The person says the step is not complete yet. Ask them what is missing.\n\nA note from the user for this step: Mind the cache\n\nWhen the skill's work is finished",
     );
+    expect(readRecord(repo).notes("tdd")).toEqual([]);
     expect(resumed?.argv[2]).toEndWith(
       "end your final reply by telling the person that the supervisor is waiting for them to confirm the step there.",
     );
@@ -271,11 +273,15 @@ describe.serial("a runner that stops while a step waits for the person", () => {
       stdout: "Answered open for tdd, whose pane has closed.\nNext:  keylight step open\n",
       stderr: "",
     });
+    readRecord(repo).keepNote("tdd", "Mind the cache");
     expect((await keylight("step", "open")).code).toBe(0);
     await eventually(() => fixture.harness.launches()[1], "the session to be resumed");
     const [first, resumed] = fixture.harness.launches();
     expect(valueAfter(resumed!, "--resume")).toBe(valueAfter(first!, "--session-id"));
-    expect(resumed?.argv[2]).toStartWith("The person says the step is not complete yet. Ask them what is missing.");
+    expect(resumed?.argv[2]).toStartWith(
+      "The person says the step is not complete yet. Ask them what is missing.\n\nA note from the user for this step: Mind the cache\n\n",
+    );
+    expect(readRecord(repo).notes("tdd")).toEqual([]);
   }, 30_000);
 
   test("done given for a step whose session has no id yet is acted on by the next runner", async () => {

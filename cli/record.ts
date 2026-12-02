@@ -134,6 +134,18 @@ function notesIn(stored: Stored, step: string): string[] {
   return typeof notes === "string" ? [notes] : [...(notes ?? [])];
 }
 
+/** Removes from `step`'s notes those a session has taken, leaving any kept since they were read. */
+function dropTaken(stored: Stored, step: string, taken: string[]) {
+  const waiting = notesIn(stored, step);
+  for (const note of taken) {
+    const at = waiting.indexOf(note);
+    if (at !== -1) waiting.splice(at, 1);
+  }
+  const { [step]: _replaced, ...others } = stored.notes ?? {};
+  const notes = waiting.length ? { ...others, [step]: waiting } : others;
+  stored.notes = Object.keys(notes).length ? notes : undefined;
+}
+
 /** Runs `action` holding the folder's lock, which every change to the record takes for its read and write. */
 function withRecordLock<T>(folder: string, action: () => T): T {
   const lock = join(folder, LOCK_FILE);
@@ -293,6 +305,18 @@ export class TaskRecord {
     return notesIn(this.stored, step);
   }
 
+  /**
+   * The task's current step, the first of `workflow` not done, with its
+   * runner's pane while the step is open. A later step may be open from a run
+   * the person started, and a runner that keeps a done step's session drives
+   * no step.
+   */
+  runningStep(workflow: ResolvedWorkflow): { name: string; pane: string } | undefined {
+    const name = this.nextStep(workflow)?.name;
+    const pane = this.stored.runner?.pane;
+    return name && pane && this.step(name)?.status === "open" ? { name, pane } : undefined;
+  }
+
   /** The pane `step`'s session was last reopened in, which may have closed since. */
   reopenedPane(step: string): string | undefined {
     return this.stored.reopened?.[step];
@@ -341,16 +365,14 @@ export class TaskRecord {
   openStep(name: string, session: StepSession, kept: PersonsWord = {}, taken: string[] = []) {
     this.change((stored) => {
       stored.steps[name] = { status: "open", changedAt: now(), session, ...kept };
-      const waiting = notesIn(stored, name);
-      for (const note of taken) {
-        const at = waiting.indexOf(note);
-        if (at !== -1) waiting.splice(at, 1);
-      }
-      const { [name]: _replaced, ...others } = stored.notes ?? {};
-      const notes = waiting.length ? { ...others, [name]: waiting } : others;
-      stored.notes = Object.keys(notes).length ? notes : undefined;
+      dropTaken(stored, name, taken);
       stored.stopped = undefined;
     });
+  }
+
+  /** Takes the notes a session of the open step `name` was resumed with; a note kept since they were read waits. */
+  takeNotes(name: string, taken: string[]) {
+    if (taken.length) this.change((stored) => dropTaken(stored, name, taken));
   }
 
   /** The id of the session `openStep` started, once its harness reports it. */
@@ -482,9 +504,15 @@ export class TaskRecord {
     });
   }
 
-  /** Adds a note for the next session of `step`, after any already waiting for it. */
-  keepNote(step: string, note: string) {
+  /**
+   * Adds a note for the next session of `step`, after any already waiting for
+   * it. `blocked` sees the step as it is under the lock and returns why it
+   * takes no note, which is thrown as a TaskError.
+   */
+  keepNote(step: string, note: string, blocked: (recorded: StepRecord | undefined) => string | null = () => null) {
     this.change((stored) => {
+      const why = blocked(stored.steps[step]);
+      if (why) throw new TaskError(why);
       stored.notes = { ...stored.notes, [step]: [...notesIn(stored, step), note] };
     });
   }

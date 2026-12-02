@@ -351,17 +351,21 @@ function nextSessionStep(record: TaskRecord, workflow: ResolvedWorkflow): string
   return workflow.steps.find(waiting)?.name;
 }
 
-/** Why a note cannot be kept for `name`, or null when a session of it is still to open in the run. */
-function noteRefusal(record: TaskRecord, workflow: ResolvedWorkflow, name: string): string | null {
+/** Why `name` is no session step of the workflow to keep a note for, or null when it is one. */
+function noteRefusal(workflow: ResolvedWorkflow, name: string): string | null {
   const resolved = workflow.steps.find((step) => step.name === name);
   if (!resolved) {
     const steps = workflow.steps.map((step) => step.name).join(", ");
     return `"${name}" is not a step of the ${workflow.workflow} workflow (${steps}).`;
   }
-  if (!resolved.step.skill) return `${name} is a code step, and opens no session to take a note.`;
-  if (record.isDone(name))
+  return resolved.step.skill ? null : `${name} is a code step, and opens no session to take a note.`;
+}
+
+/** Why step `name`, as recorded, takes no note, or null when a session of it is still to open in the run. */
+function noteBlocked(name: string, recorded: StepRecord | undefined): string | null {
+  if (recorded?.status === "done")
     return `${name} is done, and no session of it opens again in the run.\n${nextLine(`keylight step reopen ${name} --note TEXT`)}`;
-  if (record.step(name)?.status === "open") return `${name}'s session has opened already: say it in its pane.`;
+  if (recorded?.status === "open") return `${name}'s session has opened already: say it in its pane.`;
   return null;
 }
 
@@ -383,9 +387,9 @@ export function noteStep(
   const workflow = record.resolved(settings);
   const target = forStep ?? nextSessionStep(record, workflow);
   if (!target) throw new TaskError(`${task} has no session step left to open, so nothing would take a note.`);
-  const refusal = noteRefusal(record, workflow, target);
+  const refusal = noteRefusal(workflow, target);
   if (refusal) throw new TaskError(refusal);
-  record.keepNote(target, note);
+  record.keepNote(target, note, (recorded) => noteBlocked(target, recorded));
   const waiting = record.notes(target).length;
   const gets = waiting === 1 ? "it" : `all ${waiting} notes waiting for it, in order,`;
   console.log(`Kept a note for ${target}. Its session gets ${gets} when it opens.`);
@@ -504,7 +508,7 @@ function firstLaunch(run: SessionRun, previous: StepRecord | undefined, replayed
   if (replayed?.state.is === "delivered") return undefined;
   // A session the person sent back while no runner ran is told so as it resumes.
   const sentBack = replayed && previous?.answer?.outcome === "open" ? run.session.id : undefined;
-  return sentBack ? run.resumption(sentBack, SENT_BACK) : run.session;
+  return sentBack ? run.resumption(sentBack, SENT_BACK, run.notes) : run.session;
 }
 
 const title = ({ ctx, name }: SessionRun) => `${ctx.task} · ${name}`;
@@ -559,7 +563,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const replayed = replay(run, previous);
   if (replayed?.conclude) return finish(run, undefined, replayed.conclude);
   const first = firstLaunch(run, previous, replayed);
-  const taken = first === session ? run.notes : [];
+  const taken = first ? run.notes : [];
   record.openStep(name, { harness: launch.harness, id: session.id }, keptWord(run, previous, replayed), taken);
   if (!run.resumed) resetEvents(folder, name);
   let live = first && launchSession(run, first);
@@ -576,7 +580,9 @@ async function runSession(run: SessionRun): Promise<Outcome> {
     if (tracked.conclude) return finish(run, live, tracked.conclude);
     const id = record.step(name)?.session?.id;
     if (!id) return { problem: "its session ended before its harness named it, so it cannot be resumed" };
-    live = launchSession(run, run.resumption(id, SENT_BACK));
+    const notes = record.notes(name);
+    live = launchSession(run, run.resumption(id, SENT_BACK, notes));
+    record.takeNotes(name, notes);
   }
 }
 

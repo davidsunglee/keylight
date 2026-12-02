@@ -98,13 +98,12 @@ function openingParts(
   cwd: string,
   config: Config,
   values: Record<string, string>,
-  notes: string[],
+  noted: string | undefined,
 ): string[] {
   const parts: string[] = [];
   if (step.prompt) parts.push(fill(step.prompt.trim(), values));
   const added = promptFile(name, cwd, config);
   if (added) parts.push(added);
-  const noted = notesMessage(notes);
   if (noted) parts.push(noted);
   if (step.mode === "headless") parts.push(UNATTENDED);
   return parts;
@@ -137,15 +136,15 @@ export interface SessionRun {
   session: PreparedSession;
   /** Whether the session resumes the step's recorded one. */
   resumed: boolean;
-  /** The notes `session` carries, which opening the step with it takes. */
+  /** The notes `session` carries, which the step's first launch takes, whether of `session` or a resumption. */
   notes: string[];
   /** The step's environment, with what the harness reads on top. */
   env: Record<string, string>;
   /** The run's next step, if any. */
   next: string | undefined;
   ctx: RunContext;
-  /** The step's recorded session prepared for resuming, with `message` first. */
-  resumption(id: string, message: string): PreparedSession;
+  /** The step's recorded session prepared for resuming, with `message` first and then the `notes` it takes. */
+  resumption(id: string, message: string, notes: string[]): PreparedSession;
   /**
    * Checks the evidence, then settles the step by the answer: done, done and
    * stopping, or left open. Without one, a manual run's interactive step asks
@@ -296,7 +295,7 @@ function sessionRequest(
     base_commit: record.taskWorktree?.baseCommit ?? "<base commit>",
     skills: SKILLS_DIR,
   };
-  const parts = openingParts(name, step, existsSync(cwd) ? cwd : record.checkout, ctx.config, values, notes);
+  const parts = openingParts(name, step, existsSync(cwd) ? cwd : record.checkout, ctx.config, values, noted);
   return mode.request({ ...target, start: { skill: step.skill!, parts } }, step);
 }
 
@@ -330,7 +329,7 @@ function concludeStep(
 }
 
 /** Why a step that runs in the task worktree cannot start. */
-function worktreeProblem(record: TaskRecord): Problem | null {
+export function worktreeProblem(record: TaskRecord): Problem | null {
   const state = record.taskWorktreeState();
   if (state === "absent") return { problem: `it runs in the task worktree, and the worktree step has not run` };
   if (state === "present") return null;
@@ -393,9 +392,15 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
     env,
     next: run.next,
     ctx,
-    resumption: (id, message) =>
+    resumption: (id, message, notes) =>
       HARNESSES[launch.harness].prepare(
-        mode.request({ ...requestTarget(resolved, launch, ctx), resume: { id, message } }, step),
+        mode.request(
+          {
+            ...requestTarget(resolved, launch, ctx),
+            resume: { id, message: [message, notesMessage(notes)].filter(Boolean).join("\n\n") },
+          },
+          step,
+        ),
       ),
     conclude: (answer) => concludeStep(name, step, ctx, cwd, run.next, answer),
   });
