@@ -18,6 +18,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -80,8 +81,12 @@ function takeAct<K extends "split" | "query">(kind: K): { split: SplitAct; query
   const plan = existsSync(file)
     ? (JSON.parse(readFileSync(file, "utf8")) as { split?: SplitAct[]; query?: QueryAct[] })
     : {};
-  const act = plan[kind]?.shift() ?? {};
-  writeFileSync(file, JSON.stringify(plan));
+  const act = plan[kind]?.shift();
+  if (!act) return {};
+  // A split and a liveness query can run at once: renaming keeps a concurrent reader from seeing a half-written plan.
+  const next = `${file}.${process.pid}`;
+  writeFileSync(next, JSON.stringify(plan));
+  renameSync(next, file);
   return act;
 }
 
