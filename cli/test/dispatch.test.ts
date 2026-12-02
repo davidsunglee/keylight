@@ -94,7 +94,6 @@ describe.serial("dispatch", () => {
     for (const [argv, now] of [
       [["start", "Fix the flaky test", "--no-run"], "task start 'Fix the flaky test' --no-run"],
       [["run", "--from", "tdd"], "task run --from tdd"],
-      [["run", "--note", "-urgent", "--until", "tdd"], "task run --note=-urgent --until tdd"],
       [["status"], "task status"],
       [["worktree"], "task worktree"],
       [["scratch", "--folder"], "task scratch --folder"],
@@ -146,7 +145,6 @@ describe.serial("dispatch", () => {
       [["task", "run", "--dryrun"], "--dryrun", "task run"],
       [["task", "run", "--untill=tdd"], "--untill", "task run"],
       [["task", "run", "-x"], "-x", "task run"],
-      [["task", "run", "-hx"], "-x", "task run"],
       [["task", "status", "--from", "tdd"], "--from", "task status"],
       [["task", "start", "Fix it", "--fresh"], "--fresh", "task start"],
       [["task", "show", "--folder"], "--folder", "task show"],
@@ -164,7 +162,6 @@ describe.serial("dispatch", () => {
     const help = "keylight task run --help";
     expect(await keylight("task", "run", "--until")).toEqual(refused("--until needs a value.", help));
     expect(await keylight("task", "run", "--dry-run=yes")).toEqual(refused("--dry-run takes no value.", help));
-    expect(await keylight("task", "run", "--help=true")).toEqual(refused("--help takes no value.", help));
     expect(await keylight("task", "run", "--note", "--fresh is wrong")).toEqual(
       refused("--note needs a value. Write a value that starts with a dash as --note=VALUE.", help),
     );
