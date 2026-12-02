@@ -12,7 +12,10 @@ import { type Launch, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow,
 
 const RECORD_FILE = ".keylight.json";
 const LOCK_FILE = ".keylight.lock";
-/** A lock is held for one read and write. One this old belongs to a process that died holding it. */
+/**
+ * A lock is held for one read and write, with at most one step's event log read
+ * between them. One this old belongs to a process that died holding it.
+ */
 const LOCK_ABANDONED_MS = 1000;
 
 export interface StepSession {
@@ -21,7 +24,10 @@ export interface StepSession {
   id?: string;
 }
 
-/** What an open step's supervised run is waiting for. Written only by the step's runner. */
+/**
+ * What an open step's supervised run is waiting for. The step's runner keeps it
+ * current; a release also records it, derived the same way, with the release.
+ */
 export type StepState =
   | { is: "working" }
   /** An interactive session idle in its pane, for the person to carry on there. */
