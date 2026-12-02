@@ -10,7 +10,8 @@ import type { Subprocess } from "bun";
 import { PING_PATH, type Ping } from "../../viewer/server";
 import { runCommand } from "../commands";
 import { ensureTask } from "../task";
-import type { Act, Launch } from "./fakes/harness";
+import type { Act, Launch, Run } from "./fakes/harness";
+import type { Split, SplitAct } from "./fakes/rex";
 import { home as homeDir, removeAfterRun, terminal } from "./preload";
 
 export const ENTRY = join(import.meta.dir, "..", "keylight.ts");
@@ -194,6 +195,20 @@ export interface FakeHarness extends Disposable {
   launches(): Launch[];
   /** What `<command> --help` prints, for a command such as "claude" or "codex exec". */
   help(command: string, text: string): void;
+  /** Lets a session waiting on the cue go on. */
+  cue(name: string): void;
+  /** Every command a session ran, oldest first. */
+  runs(): Run[];
+}
+
+function readLines<T>(file: string): T[] {
+  return existsSync(file)
+    ? readFileSync(file, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as T)
+    : [];
 }
 
 /** Puts fake `claude` and `codex` executables first on PATH until disposed. See fakes/harness.ts. */
@@ -208,26 +223,92 @@ export function fakeHarness(): FakeHarness {
     CLAUDE_CODE_SUBAGENT_MODEL_FORCE: undefined,
     CLAUDE_CODE_SUBAGENT_EFFORT: undefined,
   });
-  const launches = join(dir, "launches.jsonl");
   return {
     codexHome,
     plan: (acts) => writeFileSync(join(dir, "plan.json"), JSON.stringify(acts)),
-    launches: () =>
-      existsSync(launches)
-        ? readFileSync(launches, "utf8")
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line) as Launch)
-        : [],
+    launches: () => readLines<Launch>(join(dir, "launches.jsonl")),
     help: (command, text) => {
       mkdirSync(join(dir, "help"), { recursive: true });
       writeFileSync(join(dir, "help", `${command}.txt`), text);
     },
+    cue: (name) => {
+      mkdirSync(join(dir, "cues"), { recursive: true });
+      writeFileSync(join(dir, "cues", name), "");
+    },
+    runs: () => readLines<Run>(join(dir, "runs.jsonl")),
     [Symbol.dispose]: () => {
       env[Symbol.dispose]();
       rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+export interface FakeRex extends Disposable {
+  /** What the fake does for each split, in order. */
+  plan(acts: SplitAct[]): void;
+  /** Every split so far, oldest first. */
+  splits(): Split[];
+  /** Whether the pane's command still runs. */
+  alive(pane: string): boolean;
+  /** What the pane's terminal showed. */
+  screen(pane: string): string;
+  /** Ends the pane and everything running in it, as closing it in Rex would. */
+  close(pane: string): void;
+}
+
+/**
+ * Puts a fake `rex` first on PATH until disposed, and ends every pane it
+ * opened when disposed. A pane's command runs detached with a terminal of its
+ * own, in the environment of whoever split it, under the fixture's home
+ * directory. See fakes/rex.ts.
+ */
+export function fakeRex(home: string): FakeRex {
+  const dir = makeTempDir();
+  const env = scopedEnv({
+    PATH: `${join(import.meta.dir, "fakes")}:${process.env.PATH}`,
+    FAKE_REX_DIR: dir,
+    HOME: home,
+  });
+  const paneFile = (pane: string, ext: string) => join(dir, "panes", `${pane.replace("block:fake-", "")}.${ext}`);
+  const isRunning = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    plan: (acts) => writeFileSync(join(dir, "plan.json"), JSON.stringify({ split: acts })),
+    splits: () => readLines<Split>(join(dir, "splits.jsonl")),
+    alive: (pane) =>
+      existsSync(paneFile(pane, "pid")) && isRunning(Number(readFileSync(paneFile(pane, "pid"), "utf8"))),
+    screen: (pane) =>
+      existsSync(paneFile(pane, "log"))
+        ? Bun.stripANSI(readFileSync(paneFile(pane, "log"), "utf8")).replaceAll("\r\n", "\n")
+        : "",
+    close: (pane) => process.kill(Number(readFileSync(paneFile(pane, "pid"), "utf8")), "SIGTERM"),
+    [Symbol.dispose]: () => {
+      const hosts = existsSync(join(dir, "hosts")) ? readFileSync(join(dir, "hosts"), "utf8").trim().split("\n") : [];
+      const running = hosts.filter(Boolean).map(Number).filter(isRunning);
+      for (const pid of running) process.kill(pid, "SIGTERM");
+      const until = Date.now() + 2000;
+      while (running.some(isRunning) && Date.now() < until) Bun.sleepSync(10);
+      env[Symbol.dispose]();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** Polls until `check` returns something other than undefined or false, and returns it; fails after `ms`. */
+export async function eventually<T>(check: () => T | undefined | false, what: string, ms = 15_000): Promise<T> {
+  const until = Date.now() + ms;
+  for (;;) {
+    const found = check();
+    if (found !== undefined && found !== false) return found;
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(25);
+  }
 }
 
 /** Every stream reports a terminal, and each question takes the next of `answers`. */

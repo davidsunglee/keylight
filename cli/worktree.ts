@@ -11,7 +11,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Config } from "./config";
-import { ensureTask, git, type Repo, TaskError } from "./task";
+import { TaskError } from "./errors";
+import { ensureTask, git, type Repo } from "./task";
 
 interface RepoEntry {
   localPath: string;

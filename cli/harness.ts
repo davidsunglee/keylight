@@ -1,7 +1,8 @@
 // What keylight knows about Claude Code and Codex, and the only place a flag of
 // either is spelled. Each harness prepares the command that starts or resumes a
-// step's session, with the environment it reads, and runs the session to its
-// end. The runner asks the step's harness and never names one.
+// step's session, with the environment it reads, runs a manual run's session to
+// its end, and reads the hooks a supervised session reports through. The runner
+// asks the step's harness and never names one.
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -25,8 +26,11 @@ export type SessionRequest = {
   step: string;
   task: string;
   folder: string;
+  /** The step's own: "headless" means nobody answers its prompts. */
   mode: Step["mode"];
   launch: Launch;
+  /** An ordinary session that reports through keylight's hooks, whatever the mode. */
+  supervised?: boolean;
 } & ({ start: Opening; resume?: never } | { resume: Resumption; start?: never });
 
 export interface PreparedSession {
@@ -37,7 +41,8 @@ export interface PreparedSession {
   id?: string;
   /** How the session is launched, e.g. `claude · opus · headless · sub-agents haiku`. */
   label: string;
-  headless: boolean;
+  /** Takes no input and exits at the end of its turn (`claude -p`, `codex exec`). */
+  oneShot: boolean;
 }
 
 export interface Problem {
@@ -61,17 +66,68 @@ export interface SessionResult {
   id?: string;
 }
 
+/** What a supervised session's hook reports, named the same in both harnesses. */
+export type HookKind = "prompt" | "turn-end";
+
+/** What a hook's payload says about the session that fired it. */
+export interface HookFact {
+  session?: string;
+}
+
 export interface Harness {
   prepare(request: SessionRequest): PreparedSession;
+  /** A manual run: the session from launch to exit. */
   run(session: PreparedSession, io: SessionIo): Promise<SessionResult>;
+  readHook(kind: HookKind, payload: unknown): HookFact;
+  /** The session a command runs inside, from the environment the harness gives its tool calls. */
+  sessionId(env: Record<string, string | undefined>): string | undefined;
 }
+
+/** A session started in the foreground of the caller's terminal. */
+export interface StartedSession {
+  exited: Promise<number>;
+  /** Ends the session and resolves once it has exited. */
+  end(): Promise<void>;
+}
+
+const END_GRACE_MS = 5000;
 
 const dim = (text: string) => (process.stdout.isTTY ? `\x1b[2m${text}\x1b[0m` : text);
 
-/** Runs a session with the caller's terminal as its output, and as its input unless headless. */
-function attend({ argv, headless }: PreparedSession, io: SessionIo): Promise<number> {
-  const stdin = headless ? "ignore" : "inherit";
-  return Bun.spawn(argv, { cwd: io.cwd, env: io.env, stdio: [stdin, "inherit", "inherit"] }).exited;
+/** Starts a session with the caller's terminal as its output, and as its input unless it is one-shot. */
+export function startSession({ argv, oneShot }: PreparedSession, io: Omit<SessionIo, "log">): StartedSession {
+  const stdin = oneShot ? "ignore" : "inherit";
+  const child = Bun.spawn(argv, { cwd: io.cwd, env: io.env, stdio: [stdin, "inherit", "inherit"] });
+  return {
+    exited: child.exited,
+    async end() {
+      child.kill("SIGTERM");
+      const killer = setTimeout(() => child.kill("SIGKILL"), END_GRACE_MS);
+      await child.exited;
+      clearTimeout(killer);
+    },
+  };
+}
+
+/**
+ * The hooks a supervised session runs, by the event each harness fires. The
+ * command text is the same for every launch: the task and step come from the
+ * environment, and Codex asks the person to trust a hook again whenever any
+ * field of its definition changes.
+ */
+const HOOK_EVENTS: Record<HookKind, string> = { prompt: "UserPromptSubmit", "turn-end": "Stop" };
+const hookCommand = (kind: HookKind) => `keylight step event ${kind}`;
+const HOOK_TIMEOUT_S = 30;
+
+/** Names the harness of a supervised session to the keylight commands it and its hooks run. */
+const HARNESS_VAR = "KEYLIGHT_HARNESS";
+
+const HOOK_KINDS = Object.keys(HOOK_EVENTS) as HookKind[];
+
+/** Both harnesses name the session in the payload's `session_id`; for Codex it is the thread id. */
+function readSessionHook(_kind: HookKind, payload: unknown): HookFact {
+  const session = (payload as { session_id?: unknown } | null)?.session_id;
+  return typeof session === "string" && session ? { session } : {};
 }
 
 /** Claude Code's one-shot call that proposes a title and a task name. */
@@ -96,8 +152,8 @@ function subagentEnv(launch: Launch): Record<string, string> {
 }
 
 function label(request: SessionRequest, subagents: Record<string, string>): string {
-  const { launch, mode, resume } = request;
-  const parts = [launch.harness, launch.model, launch.effort, mode];
+  const { launch, mode, resume, supervised } = request;
+  const parts = [launch.harness, launch.model, launch.effort, supervised && mode === "headless" ? "autonomous" : mode];
   if (Object.keys(subagents).length)
     parts.push(`sub-agents ${[launch.subagents?.model, launch.subagents?.effort].filter(Boolean).join(" · ")}`);
   if (resume) parts.push("resuming");
@@ -108,23 +164,45 @@ function openingMessage(invocation: string, { parts }: Opening): string {
   return [invocation, ...parts].join("\n\n");
 }
 
+function claudeHooks(): string {
+  const hooks = Object.fromEntries(
+    HOOK_KINDS.map((kind) => [HOOK_EVENTS[kind], [{ hooks: [{ type: "command", command: hookCommand(kind) }] }]]),
+  );
+  return JSON.stringify({ hooks });
+}
+
+/** A one-shot session takes no input and exits at the end of its turn: a manual run's headless step. */
+const isOneShot = ({ mode, supervised }: SessionRequest) => mode === "headless" && !supervised;
+
+/** What a supervised session's keylight commands read to know their harness. */
+const harnessEnv = ({ supervised, launch }: SessionRequest): Record<string, string> =>
+  supervised ? { [HARNESS_VAR]: launch.harness } : {};
+
+/** How the session reports and is permitted: its output when one-shot, its hooks when supervised. */
+function claudeSessionFlags(request: SessionRequest): string[] {
+  const { mode, launch, supervised } = request;
+  const flags = isOneShot(request) ? ["--output-format", "stream-json", "--verbose"] : [];
+  if (supervised) flags.push("--settings", claudeHooks());
+  const permissions = launch.permissions ?? (mode === "headless" ? "auto" : undefined);
+  if (permissions) flags.push("--permission-mode", permissions);
+  return flags;
+}
+
 function prepareClaude(request: SessionRequest): PreparedSession {
-  const { step, task, folder, mode, launch, start, resume } = request;
-  const headless = mode === "headless";
+  const { step, task, folder, launch, start, resume } = request;
+  const oneShot = isOneShot(request);
   const id = resume?.id ?? crypto.randomUUID();
   // The message comes first: --add-dir takes several values and would swallow it.
   const argv = start
-    ? ["claude", ...(headless ? ["-p"] : []), openingMessage(`/${start.skill}`, start), "--session-id", id]
+    ? ["claude", ...(oneShot ? ["-p"] : []), openingMessage(`/${start.skill}`, start), "--session-id", id]
     : ["claude", "--resume", id, ...(resume.message ? [resume.message] : [])];
-  if (headless) argv.push("--output-format", "stream-json", "--verbose");
-  const permissions = launch.permissions ?? (headless ? "auto" : undefined);
-  if (permissions) argv.push("--permission-mode", permissions);
+  argv.push(...claudeSessionFlags(request));
   if (launch.model) argv.push("--model", launch.model);
   if (launch.effort) argv.push("--effort", launch.effort);
   if (start) argv.push("--name", `${task} · ${step}`);
   argv.push(...(launch.args ?? []), "--add-dir", folder);
-  const env = subagentEnv(launch);
-  return { argv, env, id, label: label(request, env), headless };
+  const subagents = subagentEnv(launch);
+  return { argv, env: { ...subagents, ...harnessEnv(request) }, id, label: label(request, subagents), oneShot };
 }
 
 /** The parts of a stream-json event this code reads. */
@@ -204,9 +282,11 @@ async function streamHeadless(argv: string[], io: SessionIo, log: string): Promi
 
 const claude: Harness = {
   prepare: prepareClaude,
+  readHook: readSessionHook,
+  sessionId: (env) => env.CLAUDE_CODE_SESSION_ID || undefined,
   async run(session, io) {
-    if (!session.headless) {
-      await attend(session, io);
+    if (!session.oneShot) {
+      await startSession(session, io).exited;
       return {};
     }
     const log = io.log();
@@ -217,19 +297,33 @@ const claude: Harness = {
   },
 };
 
+/** Hooks as `-c` overrides, one per event in a fixed order: Codex keys its trust by event and position. */
+function codexHooks(): string[] {
+  return HOOK_KINDS.flatMap((kind) => [
+    "-c",
+    `hooks.${HOOK_EVENTS[kind]}=[{hooks=[{type="command",command="${hookCommand(kind)}",timeout=${HOOK_TIMEOUT_S}}]}]`,
+  ]);
+}
+
+/** A supervised session's hooks, and for an autonomous one approvals as `codex exec` has them: nobody is asked. */
+function codexSupervision({ mode, supervised }: SessionRequest): string[] {
+  if (!supervised) return [];
+  return [...(mode === "headless" ? ["-a", "never"] : []), ...codexHooks()];
+}
+
 function prepareCodex(request: SessionRequest): PreparedSession {
-  const { folder, mode, launch, start, resume } = request;
-  const headless = mode === "headless";
-  const argv = headless ? ["codex", "exec"] : resume ? ["codex", "resume"] : ["codex"];
+  const { folder, launch, start, resume } = request;
+  const oneShot = isOneShot(request);
+  const argv = oneShot ? ["codex", "exec"] : resume ? ["codex", "resume"] : ["codex"];
   if (launch.model) argv.push("-m", launch.model);
   if (launch.effort) argv.push("-c", `model_reasoning_effort="${launch.effort}"`);
   // Codex refuses --add-dir unless the sandbox allows writing, so the task folder needs this in both modes.
-  argv.push("-s", launch.permissions ?? "workspace-write");
+  argv.push("-s", launch.permissions ?? "workspace-write", ...codexSupervision(request));
   argv.push("--add-dir", folder, ...(launch.args ?? []));
   if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));
   else argv.push(resume.id, ...(resume.message ? [resume.message] : []));
   // Codex takes no sub-agent settings.
-  return { argv, env: {}, id: resume?.id, label: label(request, {}), headless };
+  return { argv, env: harnessEnv(request), id: resume?.id, label: label(request, {}), oneShot };
 }
 
 interface CodexThread {
@@ -284,12 +378,20 @@ function codexSessionSince(cwd: string, launched: Date): string | undefined {
 
 const codex: Harness = {
   prepare: prepareCodex,
+  readHook: readSessionHook,
+  sessionId: (env) => env.CODEX_THREAD_ID || undefined,
   async run(session, io) {
     const launched = new Date();
-    const code = await attend(session, io);
-    if (session.headless) return code === 0 ? {} : { problem: { problem: `the session exited with status ${code}` } };
+    const code = await startSession(session, io).exited;
+    if (session.oneShot) return code === 0 ? {} : { problem: { problem: `the session exited with status ${code}` } };
     return session.id ? {} : { id: codexSessionSince(io.cwd, launched) };
   },
 };
 
 export const HARNESSES: Record<Launch["harness"], Harness> = { claude, codex };
+
+/** The harness of the supervised session a command runs in, or undefined outside one. */
+export function stepHarness(env: Record<string, string | undefined>): Harness | undefined {
+  const name = env[HARNESS_VAR] ?? "";
+  return Object.hasOwn(HARNESSES, name) ? HARNESSES[name as Launch["harness"]] : undefined;
+}

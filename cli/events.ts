@@ -1,0 +1,75 @@
+// A step's event log: <task folder>/.keylight-events/<step>.jsonl, one short
+// JSON line per thing a supervised session's hooks, its delivery or its runner
+// observed. Many writers append, each line in one write, and only the step's
+// runner reads it. A line holds no prompt text and no tool input.
+
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { type HookKind, stepHarness } from "./harness";
+
+export type Observation =
+  /** The runner started or resumed the session; `prompted` when it gave it a message to act on. */
+  | { event: "launch"; session?: string; prompted: boolean }
+  | { event: HookKind; session?: string }
+  /** The session ran `keylight step deliver` with its evidence present. */
+  | { event: "delivery"; session?: string }
+  /** The session's harness exited. */
+  | { event: "exit"; session?: string; code: number };
+
+export type StepEvent = Observation & { at: string };
+
+const EVENTS_DIR = ".keylight-events";
+
+const logFile = (folder: string, step: string) => join(folder, EVENTS_DIR, `${step}.jsonl`);
+
+export function appendEvent(folder: string, step: string, observation: Observation) {
+  mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
+  appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
+}
+
+function parseLine(line: string): StepEvent | null {
+  try {
+    const event = JSON.parse(line) as StepEvent | null;
+    return typeof event?.event === "string" && typeof event.at === "string" ? event : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The step's events, oldest first. A line cut short or otherwise unreadable is skipped. */
+export function readEvents(folder: string, step: string): StepEvent[] {
+  const file = logFile(folder, step);
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .map(parseLine)
+    .filter((event) => event !== null);
+}
+
+/** Starts the step's log over, so an earlier session's events are never read as the next one's. */
+export function resetEvents(folder: string, step: string) {
+  rmSync(logFile(folder, step), { force: true });
+}
+
+const isHookKind = (kind: string): kind is HookKind => kind === "prompt" || kind === "turn-end";
+
+/**
+ * `keylight step event <kind>`, run by a supervised session's hook with the
+ * harness's payload on standard input. The runner names the harness, task
+ * folder and step in the session's environment.
+ */
+export function recordHook(kind: string, payload: string, env: Record<string, string | undefined>): string | null {
+  if (!isHookKind(kind)) return `unknown event "${kind}": expected prompt or turn-end`;
+  const harness = stepHarness(env);
+  const folder = env.KEYLIGHT_TASK_FOLDER;
+  const step = env.KEYLIGHT_STEP;
+  if (!harness || !folder || !step) return "keylight step event is run by the hooks of a supervised step's session";
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    // A payload that cannot be read still says the event happened.
+  }
+  appendEvent(folder, step, { event: kind, ...harness.readHook(kind, parsed) });
+  return null;
+}

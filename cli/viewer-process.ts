@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import { isViewerPing, PING_PATH, type Ping, relativeInRoot, viewPath } from "../viewer/server";
 import { type Config, localUrl } from "./config";
-import { TaskError } from "./task";
+import { TaskError } from "./errors";
 
 export interface ViewerProblem {
   why: string;

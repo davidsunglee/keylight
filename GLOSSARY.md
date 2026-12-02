@@ -49,10 +49,13 @@ A step carried out by keylight itself, such as creating the task worktree.
 _Avoid_: run step
 
 **Headless step**:
-A session step that runs unattended to the end.
+A session step with `mode: headless`, which a manual run runs unattended to the end.
+
+**Autonomous step**:
+A headless step as a supervised run runs it: an ordinary session that advances without the person's confirmation once it delivers.
 
 **Interactive step**:
-A session step a person works in; it ends when they quit the session.
+A session step a person works in; it ends when they quit the session, or in a supervised run when its session delivers it and the person confirms.
 
 **Evidence**:
 What a step must leave behind to count as finished: its document, all its phases marked done, or its check passing.
@@ -80,11 +83,20 @@ _Avoid_: summary, the ask, seed text
 To create a task's description from a ticket or from a person's words.
 
 **Task record**:
-What keylight keeps about a task's progress that its documents cannot show: its workflow, profile, checkouts, base commit, step progress and notes.
+What keylight keeps about a task's progress that its documents cannot show: its workflow, profile, checkouts, base commit, step progress, notes and the pane whose runner drives it.
 _Avoid_: state
 
 **Run**:
 One invocation that takes a task through a range of its workflow's steps.
+
+**Manual run**:
+A run a person starts by typing `keylight task run` at a terminal, which starts each session in the foreground and asks its questions there.
+
+**Supervised run**:
+A run started by `keylight step open` in a Rex pane, in which every session step is an ordinary session in its own pane and each step's runner opens the next step's pane.
+
+**Hand-off**:
+A supervised run's runner opening the next step's pane as it exits.
 
 **Open step**:
 A step that has begun and is not finished; its session can be resumed or its evidence is missing.
@@ -111,6 +123,12 @@ The first message a new session receives: the skill to run, the step's prompt, a
 
 **Note**:
 A line a person leaves for the next session of a later step, delivered in a new session's opening message or as a resumed session's first message.
+
+**Delivery**:
+A session's statement, made with `keylight step deliver`, that its step's work is finished; refused while the step's evidence is missing.
+
+**Event log**:
+A step's append-only record, in its task folder, of what its supervised session's hooks, its delivery and its runner observed.
 
 **Gate**:
 A named point inside a step where the skill fetches a message to act on.

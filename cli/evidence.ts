@@ -1,0 +1,66 @@
+// What a step should leave behind, and the environment a step's session and
+// its check run with. The runner checks evidence when it concludes a step;
+// `keylight step deliver` checks the same evidence earlier, for the session
+// that delivered.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { phaseProgress } from "../core/documents";
+import { findDocument } from "./documents";
+import type { TaskRecord } from "./record";
+import { REX_SESSION_VARS } from "./rex";
+import type { Settings, Step } from "./settings";
+
+export interface EvidenceContext {
+  task: string;
+  folder: string;
+  settings: Settings;
+  record: TaskRecord;
+}
+
+/** The runner's environment for a step's session or check, without what would point either at the runner's pane. */
+export function stepEnv(ctx: EvidenceContext, name?: string): Record<string, string> {
+  const inherited = Object.entries(process.env).filter(([key]) => !REX_SESSION_VARS.includes(key));
+  const env: Record<string, string> = {
+    ...(Object.fromEntries(inherited) as Record<string, string>),
+    KEYLIGHT_TASK: ctx.task,
+    KEYLIGHT_TASK_FOLDER: ctx.folder,
+  };
+  if (name) env.KEYLIGHT_STEP = name;
+  const worktree = ctx.record.taskWorktree;
+  if (worktree) {
+    env.KEYLIGHT_TASK_WORKTREE = worktree.path;
+    env.KEYLIGHT_BASE_COMMIT = worktree.baseCommit;
+  }
+  return env;
+}
+
+/** What a step should have left behind. Returns the problem, or null when it is all there. */
+export function missingEvidence(step: Step, ctx: EvidenceContext, cwd: string): string | null {
+  if (step.produces && !findDocument(ctx.folder, step.produces, ctx.settings)) {
+    return `no ${step.produces} document was written to the task folder`;
+  }
+  if (step.phases) {
+    const doc = findDocument(ctx.folder, step.phases, ctx.settings);
+    if (!doc) return `there is no ${step.phases} document`;
+    const { total, done } = phaseProgress(readFileSync(join(ctx.folder, doc), "utf8"));
+    if (!total) return `${doc} has no phases`;
+    if (done < total) return `${done} of ${total} phases are marked done in ${doc}`;
+  }
+  if (step.check) {
+    const result = Bun.spawnSync(["sh", "-c", step.check], {
+      cwd,
+      env: stepEnv(ctx),
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    if (result.exitCode !== 0)
+      return `its check did not pass${result.stderr.length ? `: ${result.stderr.toString().trim().split("\n").at(-1)}` : ""}`;
+  }
+  return null;
+}
+
+/** Where a step's session and its check run: the task worktree for a step that runs there, else the checkout. */
+export function stepCwd(step: Step, record: TaskRecord): string {
+  return step.in === "worktree" ? (record.taskWorktree?.path ?? "<task worktree>") : record.checkout;
+}
