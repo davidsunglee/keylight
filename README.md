@@ -86,6 +86,7 @@ keylight task run                               # go on from the first open step
 keylight task run --from tdd                    # go back to a step: resumes its session (--fresh starts it over)
 keylight task run --from tdd --until tdd        # one step; --dry-run prints the commands instead
 keylight task run --note "start with the CLI"   # a note for the first session the run starts
+keylight step note "keep phases small"          # a note for the next session step, or --step STEP
 keylight task status                            # the steps, how far they are and what the task needs, as YAML
 keylight workflow list [--task TASK]            # each workflow, when it fits and its steps (and what a task has left)
 ```
@@ -119,8 +120,10 @@ carried, and the earlier task is left as it was.
   a resumed one as its first message. `keylight task run --note "…"` does the
   same for the first session step of the run, so `--from tdd --note "…"` takes
   the note straight back into the TDD's session. A note that starts with a dash
-  is written `--note="-…"`. A note reaches one session, and
-  `keylight task status` shows it until then.
+  is written `--note="-…"`. `keylight step note "…"` keeps one at any time for
+  the next session step to open, or for a later one named with `--step`.
+  Notes for one step accumulate and all arrive, in the order given; each
+  reaches one session, and `keylight task status` lists them until then.
 - **A step is finished when its evidence is there**: its document exists, or
   every phase heading in the decisions document carries ✅, or its `check`
   command passes. Otherwise the runner stops and says what is missing.
@@ -175,6 +178,12 @@ which you can watch and type into.
   the task, `keylight step open` only makes its pane the supervisor. Autonomous
   steps go on whether or not a supervisor is there.
 - **The last step's session stays open** for follow-up work until you quit it.
+- **A finished step's session opens again** with `keylight step reopen STEP`,
+  resumed in a further pane below the running step's, or to the right of the
+  supervisor when no step runs, with `--note "…"` as its first message. It is
+  outside the run: the task's progress does not change, nothing is delivered,
+  and the pane closes when you quit the session. When that session is already
+  open, the command names its pane instead.
 - **A finished task continues on another workflow** with
   `keylight step open --workflow NAME`, its done steps kept: a `research`
   task goes on to `design`, say, at `tdd`. The first step left opens below the

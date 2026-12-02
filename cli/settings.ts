@@ -202,16 +202,19 @@ export interface ResolvedWorkflow {
   unknownProfile?: string;
 }
 
+/** A step the settings define, under one profile, whichever workflow it belongs to. */
+export function resolveStep(settings: Settings, name: string, profile: string): ResolvedStep {
+  const step = settings.steps[name]!;
+  if (!step.skill) return { name, step };
+  const entries = settings.profiles[profile];
+  if (!entries) return { name, step, problem: profileProblem(settings, profile) ?? undefined };
+  const launch = launchFor(entries, profile, name);
+  return typeof launch === "string" ? { name, step, problem: launch } : { name, step, launch };
+}
+
 /** Throws a ConfigError for a workflow the settings do not define; a profile's problems are returned per step. */
 export function resolveWorkflow(settings: Settings, workflow: string, profile: string): ResolvedWorkflow {
   const unknownProfile = profileProblem(settings, profile) ?? undefined;
-  const entries = settings.profiles[profile];
-  const steps = workflowNamed(settings, workflow).map((name): ResolvedStep => {
-    const step = settings.steps[name]!;
-    if (!step.skill) return { name, step };
-    if (!entries) return { name, step, problem: unknownProfile };
-    const launch = launchFor(entries, profile, name);
-    return typeof launch === "string" ? { name, step, problem: launch } : { name, step, launch };
-  });
+  const steps = workflowNamed(settings, workflow).map((name) => resolveStep(settings, name, profile));
   return { workflow, profile, steps, ...(unknownProfile && { unknownProfile }) };
 }

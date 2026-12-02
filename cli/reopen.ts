@@ -1,0 +1,102 @@
+// keylight step reopen: a step's recorded session resumed in a further Rex
+// pane, outside the run. Nothing about the task's progress changes: the
+// session is an ordinary one, with no hooks and no delivery expected, and its
+// pane closes when the person quits it.
+
+import type { Config } from "./config";
+import { TaskError } from "./errors";
+import { stepCwd } from "./evidence";
+import { HARNESSES, type PreparedSession, type SessionRequest } from "./harness";
+import { TaskRecord } from "./record";
+import { currentPane, paneLivenessOnce, splitPane } from "./rex";
+import { nextLine } from "./say";
+import { type Launch, resolveStep, type Settings } from "./settings";
+import { paneEnv } from "./supervised";
+import { currentRepo, currentTask, taskFolder } from "./task";
+
+const REOPENED =
+  "keylight reopened this session for the person after its step was done. It is outside the run, so there is nothing to deliver. They ask:";
+
+type ReopenTarget = Pick<SessionRequest, "step" | "task" | "folder" | "launch">;
+
+/**
+ * The command that resumes session `id` for the person, outside the run: an
+ * interactive session without keylight's hooks, given `message` first when
+ * there is one. Exported for `bun run check:harness`.
+ * @public
+ */
+export function reopenedSession(target: ReopenTarget, id: string, message?: string): PreparedSession {
+  const resume = { id, ...(message && { message: `${REOPENED}\n\n${message}` }) };
+  return HARNESSES[target.launch.harness].prepare({ ...target, mode: "interactive", resume });
+}
+
+/** The pane in which `name`'s recorded session is open now: its runner's, a retained one, or one it was reopened in. */
+function openSessionPane(record: TaskRecord, name: string, alive: (pane: string) => boolean): string | undefined {
+  const candidates = [
+    record.step(name)?.status === "open" ? record.runner?.pane : undefined,
+    record.retained?.step === name ? record.retained.pane : undefined,
+    record.reopenedPane(name),
+  ];
+  return candidates.find((pane) => pane !== undefined && alive(pane));
+}
+
+/** The step's launch, or the bare recorded harness when the profile now launches the step in the other one. */
+function launchOf(record: TaskRecord, settings: Settings, name: string, harness: Launch["harness"]): Launch {
+  const { launch } = resolveStep(settings, name, record.profile);
+  return launch?.harness === harness ? launch : { harness };
+}
+
+/**
+ * `keylight step reopen`: resumes a step's recorded session in a pane below
+ * the running step's, or to the right of this one when no step is running,
+ * with `message` for the session to start from.
+ */
+export function reopenStep(
+  config: Config,
+  settings: Settings,
+  named: string | undefined,
+  name: string,
+  message: string | undefined,
+): number {
+  const here = currentPane();
+  if (!here) throw new TaskError("keylight step reopen opens a pane beside this one, and this is not a Rex pane.");
+  const repo = currentRepo();
+  const task = currentTask(repo, named);
+  const folder = taskFolder(repo, config, task);
+  const record = TaskRecord.open(folder);
+  const session = record?.step(name)?.session;
+  const step = Object.hasOwn(settings.steps, name) ? settings.steps[name] : undefined;
+  if (!record || !session?.id || !step) throw new TaskError(`${task} has no recorded session of "${name}" to reopen.`);
+
+  const alive = paneLivenessOnce();
+  const open = openSessionPane(record, name, alive);
+  if (open) {
+    console.log(`${name}'s session is already open, in pane ${open}.`);
+    return 0;
+  }
+  if (record.step(name)?.status === "open")
+    throw new TaskError(`${name} is open, and its runner resumes its session.\n${nextLine("keylight step open")}`);
+
+  const running = record.runner?.pane && alive(record.runner.pane) ? record.runner.pane : undefined;
+  const target = { step: name, task, folder, launch: launchOf(record, settings, name, session.harness) };
+  const prepared = reopenedSession(target, session.id, message);
+  const worktree = record.taskWorktree;
+  const env = [
+    ...paneEnv(config),
+    `KEYLIGHT_TASK=${task}`,
+    `KEYLIGHT_TASK_FOLDER=${folder}`,
+    `KEYLIGHT_STEP=${name}`,
+    ...(worktree ? [`KEYLIGHT_TASK_WORKTREE=${worktree.path}`, `KEYLIGHT_BASE_COMMIT=${worktree.baseCommit}`] : []),
+    ...Object.entries(prepared.env).map(([key, value]) => `${key}=${value}`),
+  ];
+  const pane = splitPane(running ?? here, {
+    side: running ? "below" : "right",
+    cwd: stepCwd(step, record),
+    label: `${task} · ${name} · reopened`,
+    focus: true,
+    command: ["env", ...env, ...prepared.argv],
+  });
+  record.recordReopened(name, pane);
+  console.log(`Reopened ${name}'s session in pane ${pane}, ${running ? `below pane ${running}` : "on the right"}.`);
+  return 0;
+}
