@@ -412,8 +412,12 @@ interface StepRange {
 }
 
 /**
- * The steps from --from, or the first unfinished one, through --until. Null
- * when every step is done and no --from is given.
+ * The steps from --from, or the first unfinished one, through --until. A
+ * supervised run leaves out the steps already done after its first, since a
+ * task continued on another workflow can have done steps after its first
+ * unfinished one; a manual run goes back through them, as a run that went back
+ * to a step with --from would. Null when every step is done and no --from is
+ * given.
  */
 function stepRange(ctx: RunContext, options: RunOptions): StepRange | null {
   const steps = ctx.workflow.steps.map(({ name }) => name);
@@ -425,7 +429,10 @@ function stepRange(ctx: RunContext, options: RunOptions): StepRange | null {
   if (first === undefined) return null;
   const start = steps.indexOf(first);
   const end = options.until ? steps.indexOf(options.until) : steps.length - 1;
-  return { steps: steps.slice(start, end + 1), last: steps[end]!, endsWorkflow: end === steps.length - 1 };
+  const selected = steps
+    .slice(start, end + 1)
+    .filter((name) => name === first || !options.supervised || !ctx.record.isDone(name));
+  return { steps: selected, last: steps[end]!, endsWorkflow: end === steps.length - 1 };
 }
 
 /**

@@ -19,10 +19,11 @@ async function facts(...argv: string[]): Promise<any> {
 
 describe.serial("keylight task list", () => {
   test("lists stored tasks newest first, with each one's ticket, title, link, workflow and step", async () => {
+    // A description edited by hand may quote its ticket and end its lines with CRLF.
     using repo = tempRepo({ tasks: ["demo"] });
     writeFileSync(
       join(repo.folder("demo"), "task.md"),
-      "---\ntask: demo\nticket: ABC-12\n---\n\n# ABC-12: Page by offset\n\nBody.\n",
+      '---\r\ntask: demo\r\nticket: "ABC-12"\r\n---\r\n\r\n# ABC-12: Page by offset\r\n\r\nBody.\r\n',
     );
     writeFileSync(join(repo.folder("demo"), "01-research-questions-demo.md"), "");
     writeRecord(repo, done("research-questions"));

@@ -368,8 +368,7 @@ export class TaskRecord {
    * a pane about to be opened, and returns the runner recorded. `blocked` sees
    * the runner and any retained session as they are under the lock and returns
    * why the place is taken, which is thrown as a TaskError. A runner taking its
-   * pane clears the last stop, since the run it could not start is starting,
-   * and takes over from a retained session, which then closes.
+   * pane clears the last stop, since the run it could not start is starting.
    */
   takeRunner(
     pane: string | undefined,
@@ -380,9 +379,7 @@ export class TaskRecord {
       const why = blocked(stored.runner, stored.retained);
       if (why) throw new TaskError(why);
       stored.runner = runner;
-      if (!pane) return;
-      stored.stopped = undefined;
-      stored.retained = undefined;
+      if (pane) stored.stopped = undefined;
     });
     return runner;
   }
@@ -398,6 +395,13 @@ export class TaskRecord {
   releaseRetained(pane: string) {
     this.change((stored) => {
       if (stored.retained?.pane === pane) stored.retained = undefined;
+    });
+  }
+
+  /** Takes over from a retained session, which then closes: the runner continuing the task has opened its step. */
+  takeOverRetained() {
+    this.change((stored) => {
+      stored.retained = undefined;
     });
   }
 

@@ -10,7 +10,7 @@ import MarkdownIt from "markdown-it";
 import type { RenderRule } from "markdown-it/lib/renderer.mjs";
 import type StateCore from "markdown-it/lib/rules_core/state_core.mjs";
 import type Token from "markdown-it/lib/token.mjs";
-import { splitFrontmatter } from "./frontmatter";
+import { splitFrontmatter } from "../core/frontmatter";
 
 export interface OutlineItem {
   level: number;

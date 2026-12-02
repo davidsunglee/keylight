@@ -3,7 +3,7 @@
 // or beside the supervisor once it has gone.
 
 import { describe, expect, test } from "bun:test";
-import { readRecord, writeRecord } from "./run-support";
+import { banners, done, readRecord, writeRecord } from "./run-support";
 import { delivers, SUPERVISOR, supervised } from "./supervised-support";
 import { atTerminal, eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
 
@@ -172,9 +172,25 @@ describe.serial("keylight step open --workflow", () => {
   });
 });
 
+describe.serial("a run on a workflow with done steps after its first unfinished one", () => {
+  test("skips them when supervised, and runs them again when manual", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using _terminal = atTerminal();
+    using _pane = scopedEnv({ REX_BLOCK: "block:here" });
+    writeRecord(repo, done("research-questions", "research", "tdd", "worktree"), { workflow: "product" });
+    const ran = async (...argv: string[]) =>
+      banners((await keylight("task", "run", "--dry-run", ...argv)).stdout).map((banner) => banner.split("  ")[0]);
+    const rest = ["▸ prd", "▸ structure-outline", "▸ implement-outline", "▸ pr"];
+
+    expect(await ran("--supervised")).toEqual(rest);
+    expect(await ran("--supervised", "--from", "prd", "--until", "pr")).toEqual(rest);
+    expect(await ran()).toEqual(["▸ prd", "▸ tdd", "▸ structure-outline", "▸ worktree", "▸ implement-outline", "▸ pr"]);
+  });
+});
+
 // The retained runner in this process, so the coverage gate sees it.
 describe.serial("a supervised run's retained last session", () => {
-  test("ends once a runner continuing the task takes over, and the run exits", async () => {
+  test("ends once a runner continuing the task opens its step, not when it takes the task, and the run exits", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, RESEARCH);
     using _pane = scopedEnv({ REX_BLOCK: "block:here" });
@@ -187,6 +203,8 @@ describe.serial("a supervised run's retained last session", () => {
     expect(readRecord(repo).retained).toEqual({ pane: "block:here", step: "research" });
     readRecord(repo).retarget({ workflow: "design" }, (await import("../settings")).loadSettings(repo.configDir));
     readRecord(repo).takeRunner("block:next", () => null);
+    expect(readRecord(repo).retained).toEqual({ pane: "block:here", step: "research" });
+    readRecord(repo).takeOverRetained();
 
     expect(await run).toMatchObject({ code: 0, stderr: "" });
     expect((await run).stdout).toEndWith("\ndemo: the research workflow is complete.\n");
