@@ -119,6 +119,14 @@ describe.serial("a supervised run", () => {
       stderr: "keylight: demo is already running: its runner is live in pane block:fake-1.\n",
     });
     expect(rex.splits()).toHaveLength(1);
+
+    rex.down(true);
+    const unreachable = await keylight("step", "open");
+    rex.down(false);
+    expect(unreachable.stderr).toBe(
+      "keylight: rex could not say whether pane block:fake-1 is running: the Rex server is unreachable\n",
+    );
+    expect(rex.splits()).toHaveLength(1);
   }, 30_000);
 
   test("a split that fails is recorded for step open, which opens it on a second try", async () => {
@@ -429,7 +437,7 @@ describe.serial("keylight task run --supervised", () => {
     const [split] = fixture.rex.splits();
     expect(split).toMatchObject({ anchor: HERE, side: "below", focus: "false", label: "demo · research" });
     expect(split?.command).toContain(`CODEX_HOME=${join(repo.home, "codex")}`);
-    expect(split?.command.slice(-3)).toEqual(["--supervised", "--from", "research"]);
+    expect(split?.command.slice(-5)).toEqual(["--supervised", "--from", "research", "--until", "research"]);
     expect(readRecord(repo).runner?.pane).toBe("block:fake-1");
   }, 30_000);
 
@@ -468,6 +476,31 @@ describe.serial("keylight task run --supervised", () => {
     expect(readRecord(repo).stopped).toBe("research could not start: no pane could be opened: rex: the window is gone");
     expect(readRecord(repo).runner).toBeUndefined();
     expect(stepRecords(repo).research?.state).toBeUndefined();
+  }, 30_000);
+
+  test("stops with the reason recorded when the settings the next pane reads are broken", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = inPane(repo);
+    fixture.harness.plan({
+      "research-questions": [
+        {
+          session: [
+            { hook: "prompt" },
+            { write: { "01-research-questions-demo.md": "# Done\n" } },
+            { run: "keylight step deliver" },
+            { write: { [join(repo.configDir, "workflows.yaml")]: "workflows: [" } },
+            { hook: "turn-end" },
+          ],
+        },
+      ],
+    });
+
+    const result = await keylight("task", "run", "--supervised");
+    expect(result.code).toBe(1);
+    expect(result.stderr).toStartWith("\nkeylight: research is not finished: the settings cannot be read: ");
+    expect(readRecord(repo).stopped).toStartWith("research could not start: the settings cannot be read: ");
+    expect(fixture.rex.splits()).toEqual([]);
+    expect(readRecord(repo).step("research-questions")?.status).toBe("done");
   }, 30_000);
 
   test("keeps the last step's session open until the person quits it", async () => {

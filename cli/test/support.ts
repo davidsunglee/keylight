@@ -254,6 +254,8 @@ export interface FakeRex extends Disposable {
   screen(pane: string): string;
   /** Ends the pane and everything running in it, as closing it in Rex would. */
   close(pane: string): void;
+  /** Makes every rex command fail as with the server unreachable, or reachable again. */
+  down(unreachable: boolean): void;
 }
 
 /**
@@ -288,6 +290,8 @@ export function fakeRex(home: string): FakeRex {
         ? Bun.stripANSI(readFileSync(paneFile(pane, "log"), "utf8")).replaceAll("\r\n", "\n")
         : "",
     close: (pane) => process.kill(Number(readFileSync(paneFile(pane, "pid"), "utf8")), "SIGTERM"),
+    down: (unreachable) =>
+      unreachable ? writeFileSync(join(dir, "down"), "") : rmSync(join(dir, "down"), { force: true }),
     [Symbol.dispose]: () => {
       const hosts = existsSync(join(dir, "hosts")) ? readFileSync(join(dir, "hosts"), "utf8").trim().split("\n") : [];
       const running = hosts.filter(Boolean).map(Number).filter(isRunning);

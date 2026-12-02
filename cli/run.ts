@@ -160,10 +160,10 @@ export interface RunMode {
   runSession(run: SessionRun): Promise<Outcome>;
   /**
    * After a step is done, before `next`: carry on in this process, hand the
-   * rest of the run, through `until` when given, to another, or record and
-   * return why it stops.
+   * rest of the run, through `until`, to another, or record and return why it
+   * stops.
    */
-  afterStep(ctx: RunContext, next: string, until: string | undefined): Promise<"continue" | "handed-off" | Problem>;
+  afterStep(ctx: RunContext, next: string, until: string): Promise<"continue" | "handed-off" | Problem>;
   /** The run stops at `step` with a problem, or with none named before a step began. */
   stopped(ctx: RunContext, step: string | undefined, problem: string): void;
 }
@@ -362,7 +362,7 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
   }
   const env = { ...stepEnv(ctx, name), ...session.env };
   const program = session.argv[0]!;
-  if (!Bun.which(program, { PATH: env.PATH })) return { problem: `${program} is not on PATH` };
+  if (!Bun.which(program, { PATH: env.PATH, cwd })) return { problem: `${program} is not on PATH` };
   return mode.runSession({
     name,
     step,
@@ -498,7 +498,7 @@ export async function runWorkflow(config: Config, settings: Settings, options: R
 /** Before the range's step at `index`: the exit status when the run ends in this process, or null to carry on. */
 async function handOn(ctx: RunContext, mode: RunMode, range: StepRange, index: number): Promise<number | null> {
   const next = range.steps[index]!;
-  const after = await mode.afterStep(ctx, next, range.endsWorkflow ? undefined : range.last);
+  const after = await mode.afterStep(ctx, next, range.last);
   if (after === "continue") return null;
   return after === "handed-off" ? 0 : reportStop(mode, next, after, range.steps[index + 1]);
 }

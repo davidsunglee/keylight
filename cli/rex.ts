@@ -28,6 +28,17 @@ function rex(args: string[]) {
   }
 }
 
+/** The last line Rex wrote on stderr, or its exit status when it wrote none. */
+function lastLine(result: ReturnType<typeof rex>): string {
+  const line = result.stderr
+    .toString()
+    .trim()
+    .split("\n")
+    .at(-1)
+    ?.replace(/^Error: /, "");
+  return line || `exited with status ${result.exitCode}`;
+}
+
 /** Rex's JSON reply, or null when it is not JSON. */
 function reply<T>(stdout: Buffer): Partial<T> | null {
   try {
@@ -41,20 +52,24 @@ function reply<T>(stdout: Buffer): Partial<T> | null {
 export function splitPane(anchor: string, { side, cwd, label, focus, command }: Split): string {
   const args = ["split", "-b", anchor, "--split", side, `--focus=${focus}`, "-c", cwd, "--label", label, "--json"];
   const result = rex([...args, "--", ...command]);
-  const why = result.stderr
-    .toString()
-    .trim()
-    .split("\n")
-    .at(-1)
-    ?.replace(/^Error: /, "");
-  if (result.exitCode !== 0) throw new TaskError(`rex: ${why || `exited with status ${result.exitCode}`}`);
+  if (result.exitCode !== 0) throw new TaskError(`rex: ${lastLine(result)}`);
   const pane = reply<{ block_ids: string[] }>(result.stdout)?.block_ids?.[0];
   if (!pane) throw new TaskError("rex: the split returned no pane");
   return pane;
 }
 
-/** Whether the pane is still open with its program running. A pane Rex keeps after its program failed is not. */
+/** Rex's exit status for a target it has no block, window or session for. */
+const TARGET_NOT_FOUND = 3;
+
+/**
+ * Whether the pane is still open with its program running. A pane Rex keeps
+ * after its program failed is not. Throws when Rex cannot say: an unreachable
+ * server is no proof that the pane has gone.
+ */
 export function isPaneAlive(pane: string): boolean {
   const result = rex(["block", "call", "-b", pane, "process"]);
-  return result.exitCode === 0 && reply<{ last_exit: unknown }>(result.stdout)?.last_exit === null;
+  if (result.exitCode === TARGET_NOT_FOUND) return false;
+  const exit = result.exitCode === 0 ? reply<{ last_exit: unknown }>(result.stdout)?.last_exit : undefined;
+  if (exit === undefined) throw new TaskError(`rex could not say whether pane ${pane} is running: ${lastLine(result)}`);
+  return exit === null;
 }
