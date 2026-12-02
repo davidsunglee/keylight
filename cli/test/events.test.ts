@@ -121,7 +121,7 @@ describe("keylight step deliver", () => {
     ]);
   });
 
-  test("tells an interactive step's session the person confirms it, and takes a Codex session from its thread", async () => {
+  test("tells an interactive step's session it waits for the person, and takes a Codex session from its thread", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeRecord(repo, {});
     const folder = repo.folder("demo");
@@ -129,7 +129,7 @@ describe("keylight step deliver", () => {
     using _session = inSession(folder, "tdd", { KEYLIGHT_HARNESS: "codex", CODEX_THREAD_ID: "thread-9" });
 
     expect((await keylight("step", "deliver")).stdout).toBe(
-      "tdd is delivered. The person is asked to confirm it once this turn ends.\n",
+      "tdd is delivered. Once this turn ends, it waits for the person to confirm it.\n",
     );
     expect(readEvents(folder, "tdd")[0]).toMatchObject({ event: "delivery", session: "thread-9" });
   });

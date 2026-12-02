@@ -144,6 +144,19 @@ describe.serial("a supervised run", () => {
     expect(readRecord(repo).stopped).toBeUndefined();
   }, 30_000);
 
+  test("a split whose reply names no pane has failed", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo);
+    fixture.rex.plan([{ reply: "Split done." }]);
+
+    expect(await keylight("step", "open")).toMatchObject({
+      code: 1,
+      stderr:
+        "keylight: no pane could be opened for research-questions: rex: the split returned no pane\nNext:  keylight step open\n",
+    });
+    expect(readRecord(repo).runner).toBeUndefined();
+  }, 30_000);
+
   test("a hand-off whose split fails leaves the next step for step open", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo);
@@ -407,20 +420,43 @@ describe.serial("keylight task run --supervised", () => {
   test("concludes a delivered autonomous step and opens the next step's pane below this one", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = inPane(repo);
+    using _home = scopedEnv({ CODEX_HOME: join(repo.home, "codex") });
     fixture.rex.plan([{ idle: true }]);
     fixture.harness.plan({ "research-questions": [{ session: delivers("01-research-questions-demo.md") }] });
 
     expect(await keylight("task", "run", "--supervised")).toMatchObject({ code: 0, stderr: "" });
     expect(stepRecords(repo)["research-questions"]?.status).toBe("done");
-    expect(fixture.rex.splits()).toEqual([
-      expect.objectContaining({ anchor: HERE, side: "below", focus: "false", label: "demo · research" }),
-    ]);
+    const [split] = fixture.rex.splits();
+    expect(split).toMatchObject({ anchor: HERE, side: "below", focus: "false", label: "demo · research" });
+    expect(split?.command).toContain(`CODEX_HOME=${join(repo.home, "codex")}`);
+    expect(split?.command.slice(-3)).toEqual(["--supervised", "--from", "research"]);
     expect(readRecord(repo).runner?.pane).toBe("block:fake-1");
   }, 30_000);
 
-  test("stops with the reason recorded when the next step's pane cannot be opened", async () => {
+  test("hands the next pane the rest of its range, and opens none on a dry run", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = inPane(repo, "default: three\nworkflows:\n  three: [research-questions, research, tdd]\n");
+    fixture.rex.plan([{ idle: true }]);
+    fixture.harness.plan({ "research-questions": [{ session: delivers("01-research-questions-demo.md") }] });
+
+    expect((await keylight("task", "run", "--supervised", "--dry-run")).code).toBe(0);
+    expect(fixture.rex.splits()).toEqual([]);
+    expect(fixture.harness.launches()).toEqual([]);
+
+    expect((await keylight("task", "run", "--supervised", "--until", "research")).code).toBe(0);
+    expect(fixture.rex.splits()[0]?.command.slice(-5)).toEqual([
+      "--supervised",
+      "--from",
+      "research",
+      "--until",
+      "research",
+    ]);
+  }, 30_000);
+
+  test("stops with the reason recorded when the next step's pane cannot be opened, even for a step left open", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = inPane(repo);
+    writeRecord(repo, { research: { status: "open" } }, { workflow: "pair" });
     fixture.rex.plan([{ fail: "the window is gone" }]);
     fixture.harness.plan({ "research-questions": [{ session: delivers("01-research-questions-demo.md") }] });
 
@@ -430,6 +466,8 @@ describe.serial("keylight task run --supervised", () => {
       "\nkeylight: research is not finished: no pane could be opened: rex: the window is gone.\nNext:  keylight step open\n",
     );
     expect(readRecord(repo).stopped).toBe("research could not start: no pane could be opened: rex: the window is gone");
+    expect(readRecord(repo).runner).toBeUndefined();
+    expect(stepRecords(repo).research?.state).toBeUndefined();
   }, 30_000);
 
   test("keeps the last step's session open until the person quits it", async () => {
@@ -465,6 +503,22 @@ describe.serial("keylight task run --supervised", () => {
     expect(stepRecords(repo)["research-questions"]?.status).toBe("done");
   }, 30_000);
 
+  test("going back to a done step resumes its session instead of reusing its last conclusion", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = inPane(repo);
+    fixture.rex.plan([{ idle: true }]);
+    writeRecord(repo, { "research-questions": { harness: "claude", session: "s1" } }, { workflow: "pair" });
+    const folder = repo.folder("demo");
+    appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
+    for (const event of ["delivery", "turn-end"] as const)
+      appendEvent(folder, "research-questions", { event, session: "s1" });
+    fixture.harness.plan({ "research-questions": [{ session: delivers("01-research-questions-demo.md") }] });
+
+    expect((await keylight("task", "run", "--supervised", "--from", "research-questions")).code).toBe(0);
+    const [launch] = fixture.harness.launches();
+    expect(valueAfter(launch!, "--resume")).toBe("s1");
+  }, 30_000);
+
   test("resumes a Codex session that has a problem, and records the problem when it fails again", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = inPane(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
@@ -479,8 +533,8 @@ describe.serial("keylight task run --supervised", () => {
 
     const result = await keylight("task", "run", "--supervised");
     expect(result.code).toBe(1);
-    expect(result.stderr).toStartWith(
-      "\nkeylight: research-questions is not finished: the session exited with status 3.\n",
+    expect(result.stderr).toBe(
+      "\nkeylight: research-questions is not finished: the session exited with status 3.\nNext:  keylight step open\n",
     );
     const [launch] = fixture.harness.launches();
     expect(launch?.argv.slice(0, 1)).toEqual(["resume"]);

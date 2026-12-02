@@ -119,6 +119,9 @@ const HOOK_EVENTS: Record<HookKind, string> = { prompt: "UserPromptSubmit", "tur
 const hookCommand = (kind: HookKind) => `keylight step event ${kind}`;
 const HOOK_TIMEOUT_S = 30;
 
+/** Where a harness keeps its configuration and sessions, when set away from its default place. */
+export const HARNESS_HOME_VARS = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
+
 /** Names the harness of a supervised session to the keylight commands it and its hooks run. */
 const HARNESS_VAR = "KEYLIGHT_HARNESS";
 
