@@ -1,7 +1,8 @@
 // A step's event log: <task folder>/.keylight-events/<step>.jsonl, one short
 // JSON line per thing a supervised session's hooks, its delivery or its runner
-// observed. Many writers append, each line in one write, and only the step's
-// runner reads it. A line holds no prompt text and no tool input.
+// observed. Many writers append, each line in one write. The step's runner
+// reads it, and so does `keylight step release`, for the state the release
+// leaves. A line holds no prompt text and no tool input.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
