@@ -11,14 +11,12 @@
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative } from "node:path";
-import { phaseProgress } from "../core/documents";
+import { join } from "node:path";
 import type { Config } from "./config";
-import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
 import { type EvidenceContext, missingEvidence, stepCwd, stepEnv } from "./evidence";
 import { HARNESSES, type PreparedSession, type Problem, type SessionRequest } from "./harness";
-import { TaskRecord } from "./record";
+import { type AnswerOutcome, TaskRecord } from "./record";
 import { ask, choose, nextLine, shellQuote } from "./say";
 import {
   type Launch,
@@ -138,6 +136,8 @@ export interface SessionRun {
   /** The run's next step, if any. */
   next: string | undefined;
   ctx: RunContext;
+  /** The step's recorded session prepared for resuming, with `message` first. */
+  resumption(id: string, message: string): PreparedSession;
   /**
    * Checks the evidence, then settles the step by the answer: done, done and
    * stopping, or left open. Without one, a manual run's interactive step asks
@@ -159,11 +159,11 @@ export interface RunMode {
   /** From the session's launch until the step is concluded or left open. */
   runSession(run: SessionRun): Promise<Outcome>;
   /**
-   * After a step is done, before `next`: carry on in this process, hand the
+   * After `ended` is done, before `next`: carry on in this process, hand the
    * rest of the run, through `until`, to another, or record and return why it
    * stops.
    */
-  afterStep(ctx: RunContext, next: string, until: string): Promise<"continue" | "handed-off" | Problem>;
+  afterStep(ctx: RunContext, ended: string, next: string, until: string): Promise<"continue" | "handed-off" | Problem>;
   /** The run stops at `step` with a problem, or with none named before a step began. */
   stopped(ctx: RunContext, step: string | undefined, problem: string): void;
 }
@@ -224,7 +224,7 @@ function finishedOptions(following: string | undefined, takesNote: boolean): [la
 }
 
 export interface Answer {
-  outcome: "done" | "done-stop" | "open";
+  outcome: AnswerOutcome;
   note?: string;
 }
 
@@ -257,6 +257,14 @@ function resumedSession(
   return resumes ? previous.session?.id : undefined;
 }
 
+const requestTarget = ({ name, step }: ResolvedStep, launch: Launch, ctx: RunContext) => ({
+  step: name,
+  task: ctx.task,
+  folder: ctx.folder,
+  mode: step.mode!,
+  launch,
+});
+
 function sessionRequest(
   resolved: ResolvedStep,
   launch: Launch,
@@ -268,7 +276,7 @@ function sessionRequest(
   const { name, step } = resolved;
   const { record } = ctx;
   const note = record.note(name);
-  const target = { step: name, task: ctx.task, folder: ctx.folder, mode: step.mode!, launch };
+  const target = requestTarget(resolved, launch, ctx);
   const resume = resumedSession(resolved, launch, ctx, entry, mode);
   if (resume)
     return mode.request({ ...target, resume: { id: resume, ...(note && { message: noteLine(note) }) } }, step);
@@ -373,6 +381,10 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
     env,
     next: run.next,
     ctx,
+    resumption: (id, message) =>
+      HARNESSES[launch.harness].prepare(
+        mode.request({ ...requestTarget(resolved, launch, ctx), resume: { id, message } }, step),
+      ),
     conclude: (answer) => concludeStep(name, step, ctx, cwd, run.next, answer),
   });
 }
@@ -464,14 +476,12 @@ function reportStop(mode: RunMode, step: string, outcome: Exclude<Outcome, "done
 }
 
 /** The command that gives a task a profile the settings define, for one whose own has gone from them. */
-function profileFix(settings: Settings): string {
-  return nextLine(`keylight task run --profile ${settings.profile}`);
-}
+const profileFix = (settings: Settings) => `keylight task run --profile ${settings.profile}`;
 
 /** Refuses a run with a step in its range that cannot launch, before any step starts. */
 function checkLaunches(ctx: RunContext, range: StepRange) {
   const { workflow } = ctx;
-  if (workflow.unknownProfile) throw new TaskError(`${workflow.unknownProfile}\n${profileFix(ctx.settings)}`);
+  if (workflow.unknownProfile) throw new TaskError(`${workflow.unknownProfile}\n${nextLine(profileFix(ctx.settings))}`);
   const problem = workflow.steps.find(({ name, problem }) => problem && range.steps.includes(name))?.problem;
   if (problem) throw new ConfigError(problem);
 }
@@ -498,7 +508,7 @@ export async function runWorkflow(config: Config, settings: Settings, options: R
 /** Before the range's step at `index`: the exit status when the run ends in this process, or null to carry on. */
 async function handOn(ctx: RunContext, mode: RunMode, range: StepRange, index: number): Promise<number | null> {
   const next = range.steps[index]!;
-  const after = await mode.afterStep(ctx, next, range.last);
+  const after = await mode.afterStep(ctx, range.steps[index - 1]!, next, range.last);
   if (after === "continue") return null;
   return after === "handed-off" ? 0 : reportStop(mode, next, after, range.steps[index + 1]);
 }
@@ -529,83 +539,5 @@ async function runRange(ctx: RunContext, mode: RunMode, options: RunOptions): Pr
     console.log(
       `\n${range.endsWorkflow ? `${ctx.task}: the ${ctx.record.workflow} workflow is complete.` : `Stopped after ${range.last}.`}`,
     );
-  return 0;
-}
-
-function documentNote(step: Step, folder: string, settings: Settings): string {
-  const kind = step.produces ?? step.phases;
-  const doc = kind ? findDocument(folder, kind, settings) : null;
-  if (!doc || !step.phases) return doc ?? "";
-  const { total, done } = phaseProgress(readFileSync(join(folder, doc), "utf8"));
-  return total ? `${doc}  ${done}/${total} phases` : doc;
-}
-
-/**
- * What a step's status line says after its name: its document once it has started, how it will launch before.
- * A step that cannot launch leaves the line empty and adds why to `problems`.
- */
-function stepSummary(
-  { name, step, launch, problem }: ResolvedStep,
-  record: TaskRecord,
-  settings: Settings,
-  problems: Set<string>,
-): string {
-  const recorded = record.step(name);
-  if (recorded) {
-    const state = recorded.status === "open" ? recorded.state : undefined;
-    const said = state?.is === "problem" ? `problem: ${state.problem}` : state?.is === "delivered" ? "delivered" : "";
-    return [documentNote(step, record.folder, settings), said && dim(said)].filter(Boolean).join("  ");
-  }
-  if (step.code) return dim("code");
-  if (!launch) {
-    if (problem) problems.add(problem);
-    return "";
-  }
-  // Prepared, not run, so the line says exactly what the run will launch.
-  const request = { step: name, task: "", folder: record.folder, mode: step.mode!, launch };
-  return dim(HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } }).label);
-}
-
-/** Prints the steps, and returns what in the settings kept a step's launch from being shown. */
-function printSteps(record: TaskRecord, workflow: ResolvedWorkflow, settings: Settings): string[] {
-  const width = Math.max(...workflow.steps.map(({ name }) => name.length));
-  const problems = new Set<string>();
-  let nextShown = false;
-  for (const resolved of workflow.steps) {
-    const { name } = resolved;
-    const status = record.step(name)?.status;
-    const symbol = status === "done" ? "✓" : status === "open" || !nextShown ? "▸" : "·";
-    if (status !== "done") nextShown = true;
-    console.log(`  ${symbol} ${name.padEnd(width)}  ${stepSummary(resolved, record, settings, problems)}`);
-    const note = status === "done" ? undefined : record.note(name);
-    if (note) console.log(dim(`    note: ${note}`));
-  }
-  return [...problems];
-}
-
-function worktreeStillNeeded(record: TaskRecord, workflow: ResolvedWorkflow): boolean {
-  return workflow.steps.some(({ name, step }) => !record.isDone(name) && step.in === "worktree");
-}
-
-export function printStatus(config: Config, settings: Settings, named: string | undefined): number {
-  const repo = currentRepo();
-  const task = currentTask(repo, named);
-  const folder = taskFolder(repo, config, task);
-  const record = TaskRecord.open(folder);
-  console.log(`task      ${task}`);
-  if (!record) {
-    console.log(`workflow  (not started)\n${nextLine("keylight task run [--workflow NAME]")}`);
-    return 0;
-  }
-  console.log(`workflow  ${record.workflow}  (profile ${record.profile})`);
-  const removed = record.taskWorktreeState() === "removed";
-  if (record.taskWorktree) console.log(`worktree  ${record.taskWorktree.path}${removed ? "  (removed)" : ""}`);
-  const workflow = record.resolved(settings);
-  const problems = printSteps(record, workflow, settings);
-  console.log(`folder    ${relative(process.cwd(), folder) || "."}`);
-  if (record.stopped) console.log(`stopped   ${record.stopped}\n${nextLine("keylight step open")}`);
-  if (removed && worktreeStillNeeded(record, workflow)) console.log(nextLine("keylight task worktree"));
-  for (const problem of problems) console.log(problem);
-  if (problems.length && workflow.unknownProfile) console.log(profileFix(settings));
   return 0;
 }

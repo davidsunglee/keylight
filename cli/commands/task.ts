@@ -80,8 +80,13 @@ async function continueWorkflow(config: Config, settings: Settings, options: Run
 }
 
 async function status({ config, task }: Invocation): Promise<number> {
-  const { printStatus } = await import("../run");
+  const { printStatus } = await import("../facts");
   return printStatus(config, await settingsIn(config), task);
+}
+
+async function wait({ config, task }: Invocation): Promise<number> {
+  const { waitForTask } = await import("../wait");
+  return waitForTask(config, await settingsIn(config), task);
 }
 
 async function worktree({ config, task }: Invocation): Promise<number> {
@@ -183,7 +188,13 @@ const commands: Record<string, Command> = {
     },
     run,
   },
-  status: { summary: "the task's steps and how far they are", options: TASK, run: status },
+  status: { summary: "the task's steps, how far they are and what it needs, as YAML", options: TASK, run: status },
+  wait: {
+    summary: "wait until the task needs something its supervisor has not been told, and print it",
+    options: TASK,
+    details: ["Run by the supervisor in the background, and again each time it returns. Wakes the session it runs in."],
+    run: wait,
+  },
   worktree: { summary: "create the task's worktree and link the task into it", options: TASK, run: worktree },
   scratch: {
     summary: "add the visual on stdin to the task's scratch page; print its link",

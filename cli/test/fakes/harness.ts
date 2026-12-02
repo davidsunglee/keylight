@@ -1,6 +1,7 @@
 // Stands in for `claude` and `codex` when the tests put cli/test/fakes first
 // on PATH. Each launch is recorded, then acts as the test's plan says for the
-// step it was launched for (KEYLIGHT_STEP), or for "naming" when no step is set.
+// step it was launched for (KEYLIGHT_STEP), for "queue" when it is `codex queue`,
+// or for "naming" when no step is set.
 //
 //   $FAKE_HARNESS_DIR/launches.jsonl         one Launch per line, appended
 //   $FAKE_HARNESS_DIR/plan.json              { [step]: Act[] }, one Act taken per launch
@@ -89,7 +90,8 @@ function fileCodexSessions(ids: string[]) {
 
 if (argv.includes("--help")) printHelp();
 
-const step = process.env.KEYLIGHT_STEP ?? "naming";
+// `codex queue` acts as the plan says for "queue".
+const step = program === "codex" && argv[0] === "queue" ? "queue" : (process.env.KEYLIGHT_STEP ?? "naming");
 // Only what keylight sets or must withhold is kept: the inherited rest can hold credentials, and a failed assertion prints it.
 const kept = ["KEYLIGHT_", "CLAUDE_CODE_SUBAGENT_", "REX_"];
 const env = Object.fromEntries(

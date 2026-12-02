@@ -129,7 +129,7 @@ describe("keylight step deliver", () => {
     using _session = inSession(folder, "tdd", { KEYLIGHT_HARNESS: "codex", CODEX_THREAD_ID: "thread-9" });
 
     expect((await keylight("step", "deliver")).stdout).toBe(
-      "tdd is delivered. Once this turn ends, it waits for the person to confirm it.\n",
+      "tdd is delivered. Once this turn ends, it waits for the person to confirm it in the supervisor.\n",
     );
     expect(readEvents(folder, "tdd")[0]).toMatchObject({ event: "delivery", session: "thread-9" });
   });
@@ -159,18 +159,38 @@ describe("deriveStepState", () => {
 
   test("an autonomous step concludes once a turn ends after its delivery, and not before", () => {
     const delivered = [launch("s"), at({ event: "prompt", session: "s" }), at({ event: "delivery", session: "s" })];
-    expect(deriveStepState(delivered, autonomous)).toEqual({ state: { is: "working" }, session: "s", conclude: false });
+    expect(deriveStepState(delivered, autonomous)).toEqual({ state: { is: "working" }, session: "s" });
     const ended = [...delivered, at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(ended, autonomous)).toEqual({ state: { is: "working" }, session: "s", conclude: true });
-    expect(deriveStepState([launch("s"), at({ event: "turn-end", session: "s" })], autonomous).conclude).toBe(false);
+    expect(deriveStepState(ended, autonomous)).toEqual({ state: { is: "working" }, session: "s", conclude: "done" });
+    expect(
+      deriveStepState([launch("s"), at({ event: "turn-end", session: "s" })], autonomous).conclude,
+    ).toBeUndefined();
   });
 
   test("an interactive step's delivery, or the person quitting it, leaves it delivered", () => {
     const ended = [launch("s"), at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(ended, interactive)).toEqual({ state: { is: "delivered" }, session: "s", conclude: false });
+    expect(deriveStepState(ended, interactive)).toEqual({ state: { is: "delivered" }, session: "s" });
     const quit = [launch("s"), at({ event: "exit", session: "s", code: 0 })];
     expect(deriveStepState(quit, interactive).state).toEqual({ is: "delivered" });
-    expect(deriveStepState(quit, autonomous).conclude).toBe(true);
+    expect(deriveStepState(quit, autonomous).conclude).toBe("done");
+    expect(deriveStepState(ended, { ...interactive, confirm: false }).conclude).toBe("done");
+  });
+
+  test("the person's answer concludes a step from any state, or sends back the deliveries before it", () => {
+    const working = [launch("s"), at({ event: "prompt", session: "s" })];
+    const answer = (outcome: "done" | "done-stop" | "open") => ({ outcome, at: new Date(++clock).toISOString() });
+    expect(deriveStepState(working, interactive, answer("done")).conclude).toBe("done");
+    const failed = [...working, at({ event: "exit", session: "s", code: 3 })];
+    expect(deriveStepState(failed, autonomous, answer("done-stop")).conclude).toBe("done-stop");
+
+    const delivered = [...working, at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
+    const sentBack = answer("open");
+    expect(deriveStepState(delivered, interactive, sentBack)).toEqual({ state: { is: "working" }, session: "s" });
+    const again = [...delivered, at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
+    expect(deriveStepState(again, interactive, sentBack).state).toEqual({ is: "delivered" });
+
+    const quit = [...working, at({ event: "exit", session: "s", code: 0 })];
+    expect(deriveStepState(quit, interactive, answer("open"))).toEqual({ state: { is: "working" }, session: "s" });
   });
 
   test("a session that fails has a problem, unless it had already finished", () => {
@@ -178,20 +198,21 @@ describe("deriveStepState", () => {
     expect(deriveStepState(failed, autonomous)).toEqual({
       state: { is: "problem", problem: "the session exited with status 3" },
       session: "s",
-      conclude: false,
     });
     const ended = [launch("s"), at({ event: "delivery", session: "s" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState([...ended, at({ event: "exit", session: "s", code: 143 })], autonomous).conclude).toBe(true);
+    expect(deriveStepState([...ended, at({ event: "exit", session: "s", code: 143 })], autonomous).conclude).toBe(
+      "done",
+    );
   });
 
   test("only the latest launch counts, another session's lines are left out, and a new session is named by its first line", () => {
     const earlier = [launch("s"), at({ event: "delivery", session: "s" })];
     expect(
       deriveStepState([...earlier, launch("s"), at({ event: "turn-end", session: "s" })], autonomous).conclude,
-    ).toBe(false);
+    ).toBeUndefined();
     const stale = [launch("s"), at({ event: "delivery", session: "old" }), at({ event: "turn-end", session: "s" })];
-    expect(deriveStepState(stale, autonomous).conclude).toBe(false);
+    expect(deriveStepState(stale, autonomous).conclude).toBeUndefined();
     const codex = [launch(), at({ event: "prompt", session: "t1" }), at({ event: "exit", code: 0 })];
-    expect(deriveStepState(codex, autonomous)).toMatchObject({ session: "t1", conclude: true });
+    expect(deriveStepState(codex, autonomous)).toMatchObject({ session: "t1", conclude: "done" });
   });
 });

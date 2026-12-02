@@ -1,8 +1,8 @@
 // What keylight knows about Claude Code and Codex, and the only place a flag of
 // either is spelled. Each harness prepares the command that starts or resumes a
 // step's session, with the environment it reads, runs a manual run's session to
-// its end, and reads the hooks a supervised session reports through. The runner
-// asks the step's harness and never names one.
+// its end, reads the hooks a supervised session reports through, and wakes a
+// supervisor's session. The runner asks the step's harness and never names one.
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -81,6 +81,11 @@ export interface Harness {
   readHook(kind: HookKind, payload: unknown): HookFact;
   /** The session a command runs inside, from the environment the harness gives its tool calls. */
   sessionId(env: Record<string, string | undefined>): string | undefined;
+  /**
+   * Starts a turn in the session with `message`, for a background command
+   * that is about to exit. Returns why it could not, or null.
+   */
+  wake(session: string, message: string): string | null;
 }
 
 /** A session started in the foreground of the caller's terminal. */
@@ -287,6 +292,8 @@ const claude: Harness = {
   prepare: prepareClaude,
   readHook: readSessionHook,
   sessionId: (env) => env.CLAUDE_CODE_SESSION_ID || undefined,
+  // A background command's exit starts a turn by itself.
+  wake: () => null,
   async run(session, io) {
     if (!session.oneShot) {
       await startSession(session, io).exited;
@@ -379,10 +386,43 @@ function codexSessionSince(cwd: string, launched: Date): string | undefined {
   return started.sort((a, b) => a.timestamp.localeCompare(b.timestamp))[0]?.id;
 }
 
+/**
+ * Codex's command that gives an open session a message, which starts a turn
+ * once the session is idle. Exported for `bun run check:harness`.
+ * @public
+ */
+export function queueCommand(thread: string, message: string): string[] {
+  return ["codex", "queue", "--thread", thread, "--message", message];
+}
+
+/** Codex starts no turn when a background command exits, so the message is queued to the session itself. */
+function wakeCodex(thread: string, message: string): string | null {
+  try {
+    const result = Bun.spawnSync(queueCommand(thread, message), {
+      env: process.env,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    if (result.exitCode === 0) return null;
+    const why = result.stderr
+      .toString()
+      .trim()
+      .split("\n")
+      .at(-1)
+      ?.replace(/^Error: /, "")
+      .replace(/\.$/, "");
+    return why || `codex queue exited with status ${result.exitCode}`;
+  } catch (err) {
+    return `codex could not be run: ${(err as Error).message}`;
+  }
+}
+
 const codex: Harness = {
   prepare: prepareCodex,
   readHook: readSessionHook,
   sessionId: (env) => env.CODEX_THREAD_ID || undefined,
+  wake: wakeCodex,
   async run(session, io) {
     const launched = new Date();
     const code = await startSession(session, io).exited;
@@ -392,6 +432,15 @@ const codex: Harness = {
 };
 
 export const HARNESSES: Record<Launch["harness"], Harness> = { claude, codex };
+
+/** The harness session a command runs inside, as the harness names it to its tool calls, or undefined outside one. */
+export function currentSession(env: Record<string, string | undefined>): { harness: Harness; id: string } | undefined {
+  for (const harness of [codex, claude]) {
+    const id = harness.sessionId(env);
+    if (id) return { harness, id };
+  }
+  return undefined;
+}
 
 /** The harness of the supervised session a command runs in, or undefined outside one. */
 export function stepHarness(env: Record<string, string | undefined>): Harness | undefined {

@@ -17,7 +17,7 @@ const DESIGN_STEPS = [
   "pr",
 ];
 
-describe.serial("start and status", () => {
+describe.serial("start", () => {
   test("start --no-run creates the task, its summary and its state", async () => {
     using repo = tempRepo();
     const folder = repo.folder("flaky");
@@ -100,33 +100,6 @@ describe.serial("start and status", () => {
     expect(result.stdout).toStartWith("Created task dry (design workflow).\ndry  design workflow · default profile\n");
     expect(result.stdout).not.toContain("Documents:");
     expect(stepRecords(repo, "dry")).toEqual({});
-  });
-
-  test("status before and after a workflow starts", async () => {
-    using repo = tempRepo({ tasks: ["demo"] });
-    expect(await keylight("task", "status")).toEqual({
-      code: 0,
-      stdout: "task      demo\nworkflow  (not started)\nNext:  keylight task run [--workflow NAME]\n",
-      stderr: "",
-    });
-
-    writeFileSync(join(repo.folder("demo"), "01-research-questions-demo.md"), "");
-    writeRecord(repo, done("research-questions"));
-    expect((await keylight("task", "status")).stdout).toBe(
-      [
-        "task      demo",
-        "workflow  design  (profile default)",
-        "  ✓ research-questions  01-research-questions-demo.md",
-        "  ▸ research            claude · headless",
-        "  · tdd                 claude · interactive",
-        "  · structure-outline   claude · interactive",
-        "  · worktree            code",
-        "  · implement-outline   claude · interactive",
-        "  · pr                  claude · headless",
-        "folder    ../artifacts/demo-repo/demo",
-        "",
-      ].join("\n"),
-    );
   });
 });
 

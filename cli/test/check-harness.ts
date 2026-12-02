@@ -4,7 +4,7 @@
 // cli/harness.ts, the code the runner launches with, for each mode keylight
 // uses, with every option keylight itself can emit set. No session starts.
 
-import { HARNESSES, namingCommand, type Resumption, type SessionRequest } from "../harness";
+import { HARNESSES, namingCommand, queueCommand, type Resumption, type SessionRequest } from "../harness";
 import type { Launch, Step } from "../settings";
 
 const MESSAGE = "MESSAGE";
@@ -35,6 +35,7 @@ function sessionArgv(
 
 const COMMANDS: Command[] = [
   { mode: "claude naming", argv: namingCommand(MESSAGE) },
+  { mode: "codex waking a supervisor", argv: queueCommand(SESSION, MESSAGE) },
   ...(["claude", "codex"] as const).flatMap((harness) => [
     { mode: `${harness} headless`, argv: sessionArgv(harness, "headless") },
     { mode: `${harness} interactive`, argv: sessionArgv(harness, "interactive") },

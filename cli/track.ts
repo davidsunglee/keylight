@@ -3,10 +3,11 @@
 // reads the same log and reaches the same conclusion.
 
 import { readEvents, type StepEvent } from "./events";
-import type { StepState, TaskRecord } from "./record";
+import type { StepAnswer, StepState, TaskRecord } from "./record";
 import type { Step } from "./settings";
 
-const PASS_INTERVAL_MS = 250;
+/** How often the runner and `keylight task wait` look again. */
+export const PASS_INTERVAL_MS = 250;
 
 /** A wait in milliseconds, scaled by KEYLIGHT_WAIT_SCALE so tests can shorten every wait together. */
 export function scaled(ms: number): number {
@@ -17,8 +18,8 @@ export interface Derived {
   state: StepState;
   /** The session the latest launch reports as, once a line names it. */
   session?: string;
-  /** An autonomous step whose session has finished: the runner concludes it. */
-  conclude: boolean;
+  /** How the runner concludes the step now: on its finished session, or on the person's word. */
+  conclude?: "done" | "done-stop";
 }
 
 interface Launched {
@@ -26,14 +27,17 @@ interface Launched {
   /** Delivered, then its turn ended. */
   finished: boolean;
   exit?: number;
+  /** The session exited before the person sent its delivery back. */
+  quitBeforeSentBack: boolean;
 }
 
 /**
  * What the latest launch's session did. A launch starts the session's turn
  * over, so what an earlier launch's session said is superseded. A line naming
- * another session is left out.
+ * another session is left out, and so is a delivery the person sent back at
+ * `sentBack`.
  */
-function readLatestLaunch(events: StepEvent[]): Launched {
+function readLatestLaunch(events: StepEvent[], sentBack: string | undefined): Launched {
   const launched = events.slice(
     Math.max(
       0,
@@ -41,43 +45,63 @@ function readLatestLaunch(events: StepEvent[]): Launched {
     ),
   );
   const session = launched.find((event) => event.session)?.session;
-  const result: Launched = { session, finished: false };
+  const result: Launched = { session, finished: false, quitBeforeSentBack: false };
   let delivered = false;
   for (const event of launched) {
     if (session && event.session && event.session !== session) continue;
-    if (event.event === "delivery") delivered = true;
+    const standing = sentBack === undefined || event.at > sentBack;
+    if (event.event === "delivery" && standing) delivered = true;
     if (event.event === "turn-end" && delivered) result.finished = true;
-    if (event.event === "exit") result.exit = event.code;
+    if (event.event === "exit") {
+      result.exit = event.code;
+      result.quitBeforeSentBack = !standing;
+    }
   }
   return result;
 }
 
-/** The step's state from its log. A session that quit on its own has delivered; one that failed has a problem. */
-export function deriveStepState(events: StepEvent[], step: Step): Derived {
-  const { session, finished, exit } = readLatestLaunch(events);
+/**
+ * The step's state from its log and the person's answer. An affirmative
+ * answer concludes the step whatever its session did. Otherwise a session
+ * that quit on its own has delivered, and one that failed has a problem. A
+ * step that asks for the person's answer waits for it once delivered.
+ */
+export function deriveStepState(events: StepEvent[], step: Step, answer?: StepAnswer): Derived {
+  const sentBack = answer?.outcome === "open" ? answer.at : undefined;
+  const { session, finished, exit, quitBeforeSentBack } = readLatestLaunch(events, sentBack);
+  const ended = finished || (exit === 0 && !quitBeforeSentBack);
+  const asks = step.mode === "interactive" && step.confirm !== false;
+  const state: StepState = ended && asks ? { is: "delivered" } : { is: "working" };
+  if (answer && answer.outcome !== "open") return { state, session, conclude: answer.outcome };
   if (exit !== undefined && exit !== 0 && !finished) {
-    return { state: { is: "problem", problem: `the session exited with status ${exit}` }, session, conclude: false };
+    return { state: { is: "problem", problem: `the session exited with status ${exit}` }, session };
   }
-  const done = finished || exit === 0;
-  const autonomous = step.mode === "headless";
-  const state: StepState = done && !autonomous ? { is: "delivered" } : { is: "working" };
-  return { state, session, conclude: done && autonomous };
+  return { state, session, ...(ended && !asks && { conclude: "done" as const }) };
 }
 
 const sameState = (a: StepState | undefined, b: StepState) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Follows the step's log until its autonomous session has finished or its
- * session has failed, keeping the step's state and session id in the record
- * current. An interactive step's delivery waits here for the person's answer.
+ * Follows the step's log and the person's answers in the record until the
+ * step concludes, its session has failed, or the step needs a session while
+ * none runs, as when the person sent back the delivery of a session they had
+ * quit. Keeps the step's state and session id in the record current.
  */
-export async function trackStep(folder: string, name: string, step: Step, record: TaskRecord): Promise<Derived> {
+export async function trackStep(
+  folder: string,
+  name: string,
+  step: Step,
+  record: TaskRecord,
+  sessionRunning: () => boolean,
+): Promise<Derived> {
   for (;;) {
-    const derived = deriveStepState(readEvents(folder, name), step);
+    record.reload();
     const recorded = record.step(name);
+    const derived = deriveStepState(readEvents(folder, name), step, recorded?.answer);
     if (derived.session && !recorded?.session?.id) record.recordSession(name, derived.session);
     if (!sameState(recorded?.state, derived.state)) record.recordState(name, derived.state);
-    if (derived.conclude || derived.state.is === "problem") return derived;
+    const unattended = derived.state.is === "working" && !sessionRunning();
+    if (derived.conclude || derived.state.is === "problem" || unattended) return derived;
     await Bun.sleep(scaled(PASS_INTERVAL_MS));
   }
 }

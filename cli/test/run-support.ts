@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type StepRecord, type StepSession, TaskRecord } from "../record";
 import { loadSettings } from "../settings";
 import type { Launch } from "./fakes/harness";
-import type { TempRepo } from "./support";
+import { keylight, type TempRepo } from "./support";
 
 export const plain = (text: string) => Bun.stripANSI(text);
 export const banners = (stdout: string) =>
@@ -74,4 +74,12 @@ export function writeWorkflows(repo: TempRepo, yaml: string) {
 export function logs(repo: TempRepo): string[] {
   const dir = join(repo.home, ".keylight/logs", repo.name, "demo");
   return existsSync(dir) ? readdirSync(dir).map((name) => join(dir, name)) : [];
+}
+
+/** `keylight task status`, which must succeed, read back as YAML. */
+// biome-ignore lint/suspicious/noExplicitAny: parsed YAML, asserted on by field
+export async function statusFacts(): Promise<any> {
+  const result = await keylight("task", "status");
+  if (result.code !== 0 || result.stderr) throw new Error(`keylight task status failed: ${result.stderr}`);
+  return Bun.YAML.parse(result.stdout);
 }

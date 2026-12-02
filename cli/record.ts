@@ -28,17 +28,34 @@ export type StepState =
   | { is: "delivered" }
   | { is: "problem"; problem: string };
 
+/** How the person answered whether a step is complete: done, done and stopping, or not yet. */
+export type AnswerOutcome = "done" | "done-stop" | "open";
+
+/** The person's answer for a step, given through `keylight step answer`. */
+export interface StepAnswer {
+  outcome: AnswerOutcome;
+  at: string;
+}
+
 export interface StepRecord {
   status: "open" | "done";
   changedAt: string;
   session?: StepSession;
   state?: StepState;
+  /** Kept once the step is done, to say whether the person's answer ended it. */
+  answer?: StepAnswer;
 }
 
 /** The pane whose supervised runner drives the task, or, without a pane, one being opened since `since`. */
 export interface Runner {
   pane?: string;
   since: string;
+}
+
+/** The pane of the session supervising the task, and the condition `keylight task wait` last reported to it. */
+export interface Supervisor {
+  pane: string;
+  told?: string;
 }
 
 export interface TaskWorktree {
@@ -54,6 +71,7 @@ interface Stored {
   steps: Record<string, StepRecord>;
   notes?: Record<string, string>;
   runner?: Runner;
+  supervisor?: Supervisor;
   /** Why a supervised run could not start the next step. */
   stopped?: { problem: string; at: string };
 }
@@ -211,6 +229,10 @@ export class TaskRecord {
     return this.stored.runner;
   }
 
+  get supervisor(): Supervisor | undefined {
+    return this.stored.supervisor;
+  }
+
   get stopped(): string | undefined {
     return this.stored.stopped?.problem;
   }
@@ -221,6 +243,16 @@ export class TaskRecord {
 
   note(step: string): string | undefined {
     return this.stored.notes?.[step];
+  }
+
+  /** Whether another process has changed the record since this one read it. */
+  changedSince(): boolean {
+    return JSON.stringify(readStored(this.folder)) !== JSON.stringify(this.stored);
+  }
+
+  /** Reads the record again, for what another process has changed since. */
+  reload() {
+    if (!this.dryRun) this.stored = readStored(this.folder) ?? this.stored;
   }
 
   /** The task's workflow under its profile, by the settings given. */
@@ -269,11 +301,16 @@ export class TaskRecord {
     this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, state }));
   }
 
+  recordAnswer(name: string, outcome: AnswerOutcome) {
+    this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, answer: { outcome, at: now() } }));
+  }
+
   finishStep(name: string) {
     this.changeStep(name, (step) => ({
       status: "done",
       changedAt: now(),
       ...(step?.session && { session: step.session }),
+      ...(step?.answer && { answer: step.answer }),
     }));
   }
 
@@ -293,6 +330,30 @@ export class TaskRecord {
       if (pane) stored.stopped = undefined;
     });
     return runner;
+  }
+
+  /**
+   * Makes `pane` the task's supervisor, with nothing yet reported to it.
+   * `blocked` sees the supervisor as it is under the lock and returns why the
+   * pane may not supervise, which is thrown as a TaskError.
+   */
+  recordSupervisor(pane: string, blocked: (supervisor: Supervisor | undefined) => string | null) {
+    this.change((stored) => {
+      const why = blocked(stored.supervisor);
+      if (why) throw new TaskError(why);
+      stored.supervisor = { pane };
+    });
+  }
+
+  /** Records what was last reported to the supervisor in `pane`; false when that pane no longer supervises. */
+  recordTold(pane: string, condition: string): boolean {
+    let told = false;
+    this.change((stored) => {
+      if (stored.supervisor?.pane !== pane) return;
+      stored.supervisor.told = condition;
+      told = true;
+    });
+    return told;
   }
 
   /** Gives `claim` the pane opened for it, unless a runner has taken the place since. */

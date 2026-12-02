@@ -7,46 +7,9 @@ import { describe, expect, test } from "bun:test";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendEvent, readEvents } from "../events";
-import type { Move } from "./fakes/harness";
-import { readRecord, stepRecords, valueAfter, writeRecord, writeWorkflows } from "./run-support";
-import {
-  atTerminal,
-  eventually,
-  fakeHarness,
-  fakeRex,
-  keylight,
-  scopedEnv,
-  spawnKeylight,
-  type TempRepo,
-  tempRepo,
-} from "./support";
-
-const PAIR = "default: pair\nworkflows:\n  pair: [research-questions, research]\n";
-const SUPERVISOR = "block:supervisor";
-
-const delivers = (file: string, ...after: Move[]): Move[] => [
-  { hook: "prompt" },
-  { write: { [file]: "# Done\n" } },
-  { run: "keylight step deliver" },
-  { hook: "turn-end" },
-  ...after,
-];
-
-function supervised(repo: TempRepo, workflows = PAIR) {
-  writeWorkflows(repo, workflows);
-  const harness = fakeHarness();
-  const rex = fakeRex(repo.home);
-  const env = scopedEnv({ REX_BLOCK: SUPERVISOR, KEYLIGHT_WAIT_SCALE: "0.2" });
-  return {
-    harness,
-    rex,
-    [Symbol.dispose]: () => {
-      rex[Symbol.dispose]();
-      harness[Symbol.dispose]();
-      env[Symbol.dispose]();
-    },
-  };
-}
+import { readRecord, stepRecords, valueAfter, writeRecord } from "./run-support";
+import { delivers, PAIR, SUPERVISOR, supervised } from "./supervised-support";
+import { atTerminal, eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";
 
 describe.serial("a supervised run", () => {
   test("an autonomous step delivers, its runner opens the next pane below, and the last session stays open", async () => {
@@ -101,22 +64,27 @@ describe.serial("a supervised run", () => {
     fixture.harness.cue("quit");
   }, 30_000);
 
-  test("concurrent opens start one runner, and an open while it is live is refused", async () => {
+  test("concurrent opens start one runner, and an open while it is live attaches to it", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo);
     const { harness, rex } = fixture;
     harness.plan({ "research-questions": [{ session: [{ hook: "prompt" }, { awaitCue: "never" }] }] });
 
     const opens = await Promise.all([spawnKeylight(["step", "open"]), spawnKeylight(["step", "open"])]);
-    expect(opens.map(({ code }) => code).sort()).toEqual([0, 1]);
-    expect(opens.find(({ code }) => code === 1)?.stderr).toStartWith("keylight: demo is already running: ");
+    expect(opens.map(({ code, stderr }) => [code, stderr])).toEqual([
+      [0, ""],
+      [0, ""],
+    ]);
+    const outputs = opens.map(({ stdout }) => stdout).sort();
+    expect(outputs[0]).toBe("Opened research-questions in a pane on the right.\n");
+    expect(outputs[1]).toMatch(/^demo is already running: .*\. This pane supervises it\.\n$/);
     expect(rex.splits()).toHaveLength(1);
 
     await eventually(() => stepRecords(repo)["research-questions"]?.state?.is === "working", "the step to start");
     expect(await keylight("step", "open")).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: "keylight: demo is already running: its runner is live in pane block:fake-1.\n",
+      code: 0,
+      stdout: "demo is already running: its runner is live in pane block:fake-1. This pane supervises it.\n",
+      stderr: "",
     });
     expect(rex.splits()).toHaveLength(1);
 
