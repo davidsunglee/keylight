@@ -237,6 +237,25 @@ describe.serial("keylight task wait", () => {
     expect((await idle).stdout).toBe(`tdd waits at a permission prompt in pane ${runner}.\n`);
   });
 
+  test("passes over a hold its runner has yet to lift after a release, and reports a later one", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    using _pane = inSupervisor();
+    const record = supervisedTask(repo, rex);
+    const held = `research is held in pane ${record.runner?.pane}: the person typed into it, so it waits for them to hand it back.\nNext:  keylight step release\n`;
+    record.recordState("research", { is: "held", delivered: false });
+    expect((await keylight("task", "wait")).stdout).toBe(held);
+
+    const waiting = keylight("task", "wait");
+    record.recordRelease("research");
+    expect(await stillPending(waiting, 100)).toBe(true);
+    record.recordState("research", { is: "working" });
+    expect(await stillPending(waiting)).toBe(true);
+    expect(readRecord(repo).supervisor?.told).toBe("research:working");
+    record.recordState("research", { is: "held", delivered: false });
+    expect((await waiting).stdout).toBe(held);
+  });
+
   test("queues the report to a Codex supervisor, and reports it again when the queue fails", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using rex = fakeRex(repo.home);
