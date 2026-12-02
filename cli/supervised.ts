@@ -276,6 +276,7 @@ interface OpenStep {
   task: string;
   folder: string;
   record: TaskRecord;
+  workflow: ResolvedWorkflow;
   step: ResolvedStep;
 }
 
@@ -285,15 +286,19 @@ function findOpenStep(config: Config, settings: Settings, named: string | undefi
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
   const record = TaskRecord.open(folder);
-  const step = record?.nextStep(record.resolved(settings));
-  if (!record || !step || record.step(step.name)?.status !== "open")
+  const workflow = record?.resolved(settings);
+  const step = workflow && record?.nextStep(workflow);
+  if (!record || !workflow || !step || record.step(step.name)?.status !== "open")
     throw new TaskError(`${task} has no open step ${to}.`);
-  return { task, folder, record, step };
+  return { task, folder, record, workflow, step };
 }
 
-/** Says what was recorded, and who acts on it: the runner in its live pane, or the one `keylight step open` starts. */
-function acknowledge(record: TaskRecord, recorded: string, then: string) {
-  const runner = record.runner?.pane;
+/**
+ * Says what was recorded about the open step, and who acts on it: the runner
+ * driving it in a live pane, or the one `keylight step open` starts.
+ */
+function acknowledge({ record, workflow }: OpenStep, recorded: string, then: string) {
+  const runner = record.runningStep(workflow)?.pane;
   if (runner && isPaneAlive(runner)) console.log(`${recorded}. Its runner in pane ${runner} ${then}.`);
   else console.log(`${recorded}, whose pane has closed.\n${nextLine("keylight step open")}`);
 }
@@ -307,7 +312,8 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   if (!isAnswer(word)) {
     throw new TaskError(`the answer is done, done-stop or open.\n${nextLine("keylight step answer --help")}`);
   }
-  const { task, folder, record, step } = findOpenStep(config, settings, named, "to answer");
+  const open = findOpenStep(config, settings, named, "to answer");
+  const { task, folder, record, step } = open;
   if (word !== "open") {
     const problem = missingEvidence(
       step.name,
@@ -318,7 +324,7 @@ export function answerStep(config: Config, settings: Settings, named: string | u
     if (problem) throw new TaskError(`${step.name} is not finished: ${problem}.`);
   }
   record.recordAnswer(step.name, word);
-  acknowledge(record, `Answered ${word} for ${step.name}`, "acts on it");
+  acknowledge(open, `Answered ${word} for ${step.name}`, "acts on it");
   return 0;
 }
 
@@ -328,7 +334,8 @@ export function answerStep(config: Config, settings: Settings, named: string | u
  * its turn has ended, at once when that has already happened.
  */
 export function releaseStep(config: Config, settings: Settings, named: string | undefined): number {
-  const { record, step } = findOpenStep(config, settings, named, "to release");
+  const open = findOpenStep(config, settings, named, "to release");
+  const { record, step } = open;
   if (step.step.mode !== "headless") {
     const refusal = `${step.name} is interactive: typing in it holds nothing, so there is nothing to release.`;
     throw new TaskError(
@@ -336,7 +343,7 @@ export function releaseStep(config: Config, settings: Settings, named: string | 
     );
   }
   record.recordRelease(step.name);
-  acknowledge(record, `Released ${step.name}`, "concludes it once it has delivered and its turn has ended");
+  acknowledge(open, `Released ${step.name}`, "concludes it once it has delivered and its turn has ended");
   return 0;
 }
 
