@@ -70,10 +70,11 @@ function launched(launch?: { at: string; prompted: boolean }): Launched {
 }
 
 /**
- * A permission request stands until its agent finishes a tool call: the one it
- * asked for, or any other, which shows the agent has moved past its requests.
- * That clears a denied request, and one whose call never reports finishing,
- * such as a server Codex leaves running.
+ * A permission request stands until its agent finishes the tool call it asked
+ * for, which clears that request alone, or finishes a call with no request
+ * standing, which shows the agent has moved past all its requests. That clears a
+ * denied request, and one whose call never reports finishing, such as a server
+ * Codex leaves running.
  */
 function trackRequest(pending: Launched["pending"], event: Extract<StepEvent, { request: string }>) {
   const agent = event.agent ?? "";

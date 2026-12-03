@@ -15,8 +15,8 @@ const SESSION = "00000000-0000-4000-8000-000000000000";
 interface Command {
   mode: string;
   argv: string[];
-  /** Values keylight picks for a flag, which the help must name. */
-  values?: string[];
+  /** A value keylight picks for a flag, which the help must name in that flag's description. */
+  picked?: { flag: string; value: string };
 }
 
 const LAUNCH = { model: "MODEL", effort: "EFFORT", permissions: "PERMISSIONS" };
@@ -40,13 +40,18 @@ function sessionArgv(
   return HARNESSES[harness].prepare(request).argv;
 }
 
-const PERMISSIONS_FLAG = { claude: "--permission-mode", codex: "-s" };
-
-/** The built-in pull request step under a profile that names no permissions, which keylight picks per harness. */
+/**
+ * The built-in pull request step under a profile that names no permissions,
+ * which keylight picks per harness: the value found where the profile's
+ * permissions would have gone.
+ */
 function prStep(harness: Launch["harness"]): Command {
-  const argv = sessionArgv(harness, "headless", undefined, true, { step: "pr", launch: {} });
-  const values = [argv[argv.indexOf(PERMISSIONS_FLAG[harness]) + 1]!];
-  return { mode: `${harness} supervised pr step, default permissions`, argv, values };
+  const pr = (launch: Partial<Launch>) => sessionArgv(harness, "headless", undefined, true, { step: "pr", launch });
+  const argv = pr({});
+  const named = pr({ permissions: LAUNCH.permissions });
+  const at = named.indexOf(LAUNCH.permissions);
+  const picked = { flag: named[at - 1]!, value: argv[at]! };
+  return { mode: `${harness} supervised pr step, default permissions`, argv, picked };
 }
 
 const COMMANDS: Command[] = [
@@ -86,24 +91,32 @@ function helpCommand(argv: string[]): string[] {
 }
 
 /**
- * The option names help text defines. An option's line is indented at most
- * four columns past the least-indented one, as a long option without a short
- * form is; a line indented further that starts with a flag continues another
- * option's description, so it defines nothing.
+ * The options help text defines, each with its description: the lines from
+ * the one naming it to the next option or heading. An option's line is
+ * indented at most four columns past the least-indented one, as a long option
+ * without a short form is; a line indented further that starts with a flag
+ * continues another option's description, so it defines nothing.
  */
-function advertised(help: string): Set<string> {
-  const optionLines = help.split("\n").filter((line) => /^\s+-/.test(line));
-  const indent = Math.min(...optionLines.map((line) => line.search(/\S/)));
-  const names = new Set<string>();
-  for (const line of optionLines) {
-    if (line.search(/\S/) > indent + 4) continue;
-    const spec = line.trim().split(/\s{2,}/)[0] ?? "";
-    for (const match of spec.matchAll(/(?:^|[\s,])(--?\w[\w-]*)/g)) names.add(match[1] as string);
+function advertised(help: string): Map<string, string> {
+  const lines = help.split("\n");
+  const indent = Math.min(...lines.filter((line) => /^\s+-/.test(line)).map((line) => line.search(/\S/)));
+  const options = new Map<string, string>();
+  let current: string[] = [];
+  for (const line of lines) {
+    if (/^\S/.test(line)) current = [];
+    else if (/^\s+-/.test(line) && line.search(/\S/) <= indent + 4) {
+      const spec = line.trim().split(/\s{2,}/)[0] ?? "";
+      current = [...spec.matchAll(/(?:^|[\s,])(--?\w[\w-]*)/g)].map((match) => match[1] as string);
+    }
+    for (const name of current) options.set(name, `${options.get(name) ?? ""}${line}\n`);
   }
-  return names;
+  return options;
 }
 
-type Help = { options: Set<string>; text: string } | { problem: string };
+/** Whether `description` names `value` as a word of its own, not inside another such as `auto-memory`. */
+const names = (description: string | undefined, value: string) => (description ?? "").split(/[^\w-]+/).includes(value);
+
+type Help = { options: Map<string, string> } | { problem: string };
 
 const helpTexts = new Map<string, Help>();
 
@@ -122,7 +135,7 @@ function readHelp(command: string[]): Help {
       read = { problem: `\`${key} --help\` exited with status ${result.exitCode}${why ? `: ${why}` : ""}` };
     else if (!`${usage} `.startsWith(`${key} `))
       read = { problem: `\`${key} --help\` printed no usage for \`${key}\`${usage ? `: Usage: ${usage}` : ""}` };
-    else read = { options: advertised(help), text: help };
+    else read = { options: advertised(help) };
   } catch {
     read = { problem: `${command[0]} is not installed` };
   }
@@ -131,13 +144,17 @@ function readHelp(command: string[]): Help {
 }
 
 let failed = false;
-for (const { mode, argv, values = [] } of COMMANDS) {
+for (const { mode, argv, picked } of COMMANDS) {
   const command = helpCommand(argv);
   const help = readHelp(command);
   const flags = [...new Set(argv.filter((arg) => /^--?\w/.test(arg)))];
+  const values = picked ? [picked.value] : [];
   const missing =
     "options" in help
-      ? [...flags.filter((flag) => !help.options.has(flag)), ...values.filter((value) => !help.text.includes(value))]
+      ? [
+          ...flags.filter((flag) => !help.options.has(flag)),
+          ...(picked && !names(help.options.get(picked.flag), picked.value) ? [`${picked.flag} ${picked.value}`] : []),
+        ]
       : [];
   const problem =
     "problem" in help
