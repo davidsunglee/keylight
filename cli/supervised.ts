@@ -536,7 +536,7 @@ function programStatus(name: string, state: StepState): ProgramStatus {
     case "stalled":
       return blocked("question", `${name} stopped without delivering`);
     case "not-started":
-      return blocked("permission", `${name} has not started: its harness may be asking to trust keylight's hooks`);
+      return blocked("permission", `${name} has not started: its harness may be asking something, or be slow to start`);
     case "permission":
       return blocked("permission", `${name} waits for a permission`);
     case "problem":

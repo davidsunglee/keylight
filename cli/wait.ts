@@ -70,7 +70,7 @@ function sessionCondition(name: string, step: Step, state: StepState, pane: stri
       };
     case "not-started":
       return {
-        line: `${name} has not started in pane ${pane}: no hook has reported from its session. Its harness may be asking there to trust keylight's hooks.`,
+        line: `${name} has not started in pane ${pane}: no hook has reported from its session. Its harness may be asking there, such as to trust the folder or keylight's hooks, or to add the task folder, or may be slow to start. The wait reports when it starts.`,
       };
     case "permission":
       return { line: `${name} waits at a permission prompt in pane ${pane}.` };
@@ -124,11 +124,13 @@ export function taskCondition(
 /**
  * A step that picks up again after a condition the supervisor heard about, or
  * an interactive session idle in its pane as it ordinarily is: no news for the
- * supervisor.
+ * supervisor. A session that starts after it was reported as not started is
+ * news, since the supervisor may still be asking the person to answer a prompt there.
  */
 function resumesTold(key: string, told: string | undefined): boolean {
   const [step, state] = key.split(":");
-  return (state === "working" || state === "waiting") && told?.split(":")[0] === step;
+  const [toldStep, toldState] = told?.split(":") ?? [];
+  return (state === "working" || state === "waiting") && toldStep === step && toldState !== "not-started";
 }
 
 function notSupervising(task: string, supervisor: string | undefined): TaskError {

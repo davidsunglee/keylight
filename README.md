@@ -176,8 +176,8 @@ which you can watch and type into.
 - **`keylight task wait`** is the supervisor's background command. It waits
   until the task needs something the supervisor has not been told (a step
   began, a delivery awaits an answer, a step is held or stalled, a session has
-  not started or waits at a permission prompt, the run stopped, the workflow
-  finished),
+  not started, starts after that, or waits at a permission prompt, the run
+  stopped, the workflow finished),
   prints it and wakes the supervisor's session: Claude Code by exiting, Codex
   by queueing the line to its own session with `codex queue`. The task record
   keeps what was last reported, so each condition is reported once and a new
@@ -212,10 +212,14 @@ which you can watch and type into.
   step's runner reports its state as Rex program status (OSC 7501), as
   working, as blocked on a question or a permission, as done once the last
   step concludes, or as an error.
-- **Codex asks once to trust keylight's hooks** ("Hooks need review"), in the
-  first supervised step's pane; Claude Code needs nothing. A session no hook
-  has reported from 15 seconds after its launch counts as not started, which
-  is how a session waiting at that dialog shows.
+- **A step's session may ask something in its pane before it starts.** Codex
+  asks once to trust keylight's hooks ("Hooks need review"), in the first
+  supervised step's pane. Claude Code may ask to trust a checkout it has not
+  seen, or to add the task folder, which keylight passes with `--add-dir`
+  ("Adding a new directory"). A session no hook has reported from 15 seconds
+  after its launch counts as not started, which is how a session at such a
+  dialog, or one slow to start, shows. The wait reports the step again once
+  its session starts.
 
 ### Workflows, steps and profiles
 

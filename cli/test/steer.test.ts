@@ -196,7 +196,7 @@ describe.serial("interruptions", () => {
     await eventually(() => stepRecords(repo)[STEP]?.status === "done", "the step to conclude");
   }, 30_000);
 
-  test("a session no hook reports from has not started, until its first hook arrives", async () => {
+  test("a session no hook reports from has not started, until its first hook arrives, which the wait reports", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
     const { harness, rex } = fixture;
@@ -205,16 +205,18 @@ describe.serial("interruptions", () => {
     await keylight("step", "open");
     await eventually(() => state(repo)?.is === "not-started", "the session to count as not started");
     expect(await wait()).toBe(
-      `${STEP} has not started in pane ${PANE}: no hook has reported from its session. Its harness may be asking there to trust keylight's hooks.\n`,
+      `${STEP} has not started in pane ${PANE}: no hook has reported from its session. Its harness may be asking there, such as to trust the folder or keylight's hooks, or to add the task folder, or may be slow to start. The wait reports when it starts.\n`,
     );
     expect(
-      await shows(rex, `${STEP} has not started: its harness may be asking to trust keylight's hooks`),
+      await shows(rex, `${STEP} has not started: its harness may be asking something, or be slow to start`),
     ).toMatchObject({ state: "blocked", kind: "permission" });
 
+    const started = wait();
     harness.cue("trusted");
     await eventually(() => state(repo)?.is === "working", "the session to start");
     expect(stepRecords(repo)[STEP]?.session?.id).toBe("codex-thread");
     expect(await shows(rex, `${STEP} is working`)).toMatchObject({ state: "working" });
+    expect(await started).toBe(`${STEP} is working in pane ${PANE}.\n`);
   }, 30_000);
 
   test("parallel permission requests stand until each tool call finishes or a turn ends with nothing running", async () => {

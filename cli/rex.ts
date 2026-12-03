@@ -20,9 +20,15 @@ export interface Split {
   command: string[];
 }
 
+/**
+ * Runs `rex` without the caller's REX_BLOCK and REX_SESSION. Rex looks for a
+ * named block only in the session those name, and a task's panes can be in
+ * another session than the pane keylight runs in.
+ */
 function rex(args: string[]) {
+  const { REX_BLOCK: _block, REX_SESSION: _session, ...env } = process.env;
   try {
-    return Bun.spawnSync(["rex", ...args], { env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    return Bun.spawnSync(["rex", ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   } catch (err) {
     throw new TaskError(`rex could not be run: ${(err as Error).message}`);
   }

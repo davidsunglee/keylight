@@ -166,6 +166,11 @@ if (command !== "__host" && existsSync(join(dir, "down"))) {
   process.stderr.write("Error: the Rex server is unreachable\n");
   process.exit(4);
 }
+// Rex looks for a named block only in the session REX_BLOCK or REX_SESSION names, and the fake's panes belong to none.
+if (command !== "__host" && (process.env.REX_BLOCK || process.env.REX_SESSION)) {
+  process.stderr.write(`Error: block target "${option(args, "-b")}" not found\n`);
+  process.exit(3);
+}
 if (command === "split") split(args);
 else if (command === "__host") await host(args[0] as string, args.slice(1));
 else if (command === "block" && args[0] === "call" && args.at(-1) === "process") {
