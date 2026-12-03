@@ -20,7 +20,8 @@ const tick = () => new Date(++clock).toISOString();
 const at = (event: Observation): StepEvent => ({ ...event, at: tick() });
 const launch = (session?: string) => at({ event: "launch", session, prompted: true });
 const prompt = (by: "person" | "harness" = "person") => at({ event: "prompt", session: "s", by });
-const turnEnd = (background = 0) => at({ event: "turn-end", session: "s", background });
+const turnEnd = (background = 0, agents?: string[]) =>
+  at({ event: "turn-end", session: "s", background, ...(agents && { agents }) });
 const delivery = () => at({ event: "delivery", session: "s" });
 const permission = (request: string, agent?: string) =>
   at({ event: "permission", session: "s", request, ...(agent && { agent }) });
@@ -226,11 +227,29 @@ describe("permission requests", () => {
     expect(standing([...asked, toolEnd("Bash·1")], autonomous, wait).state).toMatchObject({ is: "permission" });
   });
 
-  test("a denied request clears when a turn ends with nothing running, and the state underneath shows again", () => {
-    const asked = [...started(), permission("Bash·1", "a1")];
-    const wait = PERMISSION_REPORTED_AFTER_MS;
-    expect(standing([...asked, turnEnd(1)], interactive, wait).state).toMatchObject({ is: "permission" });
-    expect(standing([...asked, turnEnd(1), turnEnd()], interactive, wait).state).toEqual({ is: "waiting" });
+  test("a request clears once its agent finishes another tool call, but not while a request beside it is answered", () => {
+    const asked = [
+      ...started(),
+      permission("Bash·serve", "a1"),
+      permission("Bash·1", "a2"),
+      permission("Bash·2", "a2"),
+    ];
+    const wait = PERMISSION_REPORTED_AFTER_MS + 10;
+    const mainAgent = [...asked, toolEnd("Bash·3")];
+    expect(standing(mainAgent, autonomous, wait).state).toEqual({ is: "permission", request: "Bash·serve" });
+    const movedOn = [...mainAgent, toolEnd("Bash·4", "a1")];
+    expect(standing(movedOn, autonomous, wait).state).toEqual({ is: "permission", request: "Bash·1" });
+    const besideAnswered = [...movedOn, toolEnd("Bash·1", "a2")];
+    expect(standing(besideAnswered, autonomous, wait).state).toEqual({ is: "permission", request: "Bash·2" });
+    expect(standing([...besideAnswered, toolEnd("Read·1", "a2")], autonomous, wait).state).toEqual({ is: "working" });
+  });
+
+  test("a turn end clears every request but a running sub-agent's, a denied one included, showing the state underneath", () => {
+    const asked = [...started(), permission("Bash·1"), permission("Bash·2", "a1"), permission("Bash·3", "a2")];
+    const wait = PERMISSION_REPORTED_AFTER_MS + 10;
+    const ended = [...asked, turnEnd(2, ["a2"])];
+    expect(standing(ended, interactive, wait).state).toEqual({ is: "permission", request: "Bash·3" });
+    expect(standing([...ended, turnEnd()], interactive, wait).state).toEqual({ is: "waiting" });
     const held = [...started(), prompt(), permission("Bash·2")];
     expect(standing(held, autonomous, wait).state).toMatchObject({ is: "permission" });
     expect(standing([...held, toolEnd("Bash·2")], autonomous, wait).state).toEqual({ is: "held", delivered: false });

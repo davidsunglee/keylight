@@ -119,9 +119,13 @@ describe("hook payloads recorded from live sessions", () => {
     expect(read("codex", "prompt")).toEqual({ event: "prompt", by: "person" });
   });
 
-  test("a Claude Code turn end counts the sub-agents and background commands still running", () => {
+  test("a Claude Code turn end counts the sub-agents and background commands still running, naming the sub-agents", () => {
     expect(read("claude", "turn-end")).toEqual({ event: "turn-end", background: 0 });
-    expect(read("claude", "turn-end", "turn-end-background")).toEqual({ event: "turn-end", background: 3 });
+    expect(read("claude", "turn-end", "turn-end-background")).toEqual({
+      event: "turn-end",
+      background: 3,
+      agents: ["a3197060741b0cc6a", "a22d929151d9cf19f"],
+    });
     expect(read("codex", "turn-end")).toEqual({ event: "turn-end", background: 0 });
   });
 

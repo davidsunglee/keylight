@@ -109,6 +109,24 @@ describe("preparing a session", () => {
     expect(told.argv.slice(-2)).toEqual(["thread-1", "Mind it"]);
   });
 
+  test("Codex runs the pull request step with full access, so it can push, unless the profile names a sandbox", () => {
+    const pr = (launch: Launch) =>
+      HARNESSES[launch.harness].prepare({ ...request(launch, "headless"), step: "pr" }).argv;
+    const sandbox = (argv: string[]) => argv[argv.indexOf("-s") + 1];
+    expect(sandbox(pr({ harness: "codex" }))).toBe("danger-full-access");
+    expect(sandbox(pr({ harness: "codex", permissions: "workspace-write" }))).toBe("workspace-write");
+    const claude = pr({ harness: "claude" });
+    expect(claude.filter((arg) => arg.startsWith("--"))).toEqual([
+      "--session-id",
+      "--output-format",
+      "--verbose",
+      "--permission-mode",
+      "--name",
+      "--add-dir",
+    ]);
+    expect(claude[claude.indexOf("--permission-mode") + 1]).toBe("auto");
+  });
+
   test("only Claude Code takes sub-agent settings, and only then does the label name them", () => {
     const subagents = { model: "haiku", effort: "low" };
     expect(HARNESSES.claude.prepare(request({ harness: "claude", subagents }, "headless"))).toMatchObject({
@@ -248,7 +266,10 @@ describe.serial("an interactive Codex session", () => {
   });
 });
 
-/** Help text in the shape both CLIs print: the command's usage, then options with their descriptions after them. */
+/**
+ * Help text in the shape both CLIs print: the command's usage, then options
+ * with their descriptions after them, and the permission modes each CLI names.
+ */
 function helpListing(command: string, options: string[]): string {
   const lines = options.map((option) => `  ${option.padEnd(30)}What it does`);
   return [
@@ -257,6 +278,7 @@ function helpListing(command: string, options: string[]): string {
     "Options:",
     ...lines,
     "                                --resume <id>, mentioned in a description",
+    `                                ${command.startsWith("claude") ? '(choices: "auto")' : "[possible values: workspace-write, danger-full-access]"}`,
     "",
   ].join("\n");
 }
@@ -310,7 +332,10 @@ describe.serial("check:harness", () => {
     expect(result.stdout).toContain("ok    codex headless: -m -c -s --add-dir  (`codex exec --help`)");
     expect(result.stdout).toContain("ok    codex waking a supervisor: --thread --message  (`codex queue --help`)");
     expect(result.stdout).toContain("ok    codex reopened with a message: -m -c -s --add-dir  (`codex resume --help`)");
-    expect(result.stdout.trim().split("\n")).toHaveLength(20);
+    expect(result.stdout).toContain(
+      "ok    codex supervised pr step, default permissions: -s -a -c --add-dir danger-full-access  (`codex --help`)",
+    );
+    expect(result.stdout.trim().split("\n")).toHaveLength(22);
     expect(harness.launches()).toEqual([]);
   });
 
@@ -346,6 +371,21 @@ describe.serial("check:harness", () => {
     );
     expect(result.stdout).toContain("ok    claude headless:");
     expect(result.stdout).toContain("ok    codex interactive:");
+  });
+
+  test("reports a permission mode keylight picks that the CLI no longer names", async () => {
+    using harness = fakeHarness();
+    harness.help("claude", helpListing("claude", CLAUDE_OPTIONS));
+    for (const command of ["codex", "codex exec", "codex resume"]) {
+      harness.help(command, helpListing(command, CODEX_OPTIONS).replace(", danger-full-access", ""));
+    }
+
+    const result = await checkHarness();
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(
+      "FAIL  codex supervised pr step, default permissions: `codex --help` does not list danger-full-access\n",
+    );
+    expect(result.stdout).toContain("ok    claude supervised pr step, default permissions:");
   });
 
   test("fails a subcommand whose help is the top-level help, as Codex prints for one it does not know", async () => {
