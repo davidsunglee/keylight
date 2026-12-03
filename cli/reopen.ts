@@ -55,15 +55,15 @@ function checkWorktree(record: TaskRecord, name: string, step: Step) {
 }
 
 /**
- * The step's launch, or, when the profile now launches the step in the other
- * harness, the recorded harness with the permissions the profile gives every
- * session in it.
+ * The step's launch, or the bare recorded harness when the profile now
+ * launches the step in the other one. Codex then gets its ordinary sandbox:
+ * the pr step's full access belongs to the profile's own Codex launch, not
+ * to a session the profile has moved elsewhere.
  */
 function launchOf(record: TaskRecord, settings: Settings, name: string, harness: Launch["harness"]): Launch {
   const { launch } = resolveStep(settings, name, record.profile);
   if (launch?.harness === harness) return launch;
-  const permissions = settings.profiles[record.profile]?.[harness]?.permissions;
-  return { harness, ...(permissions && { permissions }) };
+  return harness === "codex" ? { harness, permissions: "workspace-write" } : { harness };
 }
 
 /**

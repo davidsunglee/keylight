@@ -121,9 +121,9 @@ describe.serial("keylight step reopen", () => {
     expect(rex.splits()[1]?.command.at(-1)).toBe("r1");
   }, 30_000);
 
-  test("keeps the profile's sandbox for the recorded harness when the profile now launches the step in the other one", async () => {
+  test("reopens a Codex pr session the profile has moved to Claude Code in Codex's own sandbox, not the pr step's full access", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    const profile = "profiles:\n  default:\n    codex: { permissions: workspace-write }\n    pr: { harness: claude }\n";
+    const profile = "profiles:\n  default:\n    pr: { harness: claude, permissions: auto }\n";
     using fixture = supervised(repo, `${PAIR}${profile}`);
     const { rex } = fixture;
     rex.plan([{ idle: true }]);
@@ -133,6 +133,21 @@ describe.serial("keylight step reopen", () => {
     const [split] = rex.splits();
     const resume = split!.command.indexOf("codex");
     expect(split?.command.slice(resume, resume + 4)).toEqual(["codex", "resume", "-s", "workspace-write"]);
+  }, 30_000);
+
+  test("reopens a session in the harness the profile has moved its step from without that harness's profile permissions", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    const profile =
+      "profiles:\n  default:\n    claude: { permissions: bypassPermissions }\n    research: { harness: codex }\n";
+    using fixture = supervised(repo, `${PAIR}${profile}`);
+    const { rex } = fixture;
+    rex.plan([{ idle: true }]);
+    researched(repo, "claude");
+
+    await keylight("step", "reopen", "research");
+    const [split] = rex.splits();
+    expect(split?.command).toContain("r1");
+    expect(split?.command).not.toContain("--permission-mode");
   }, 30_000);
 
   test("points at the pane a session is open in: the running step's and a retained one", async () => {
