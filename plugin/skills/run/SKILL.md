@@ -111,7 +111,7 @@ The person talks to you in their own words; each thing they can say about the ta
 
 - **`done` is refused while the step's evidence is missing.** Tell them what is missing.
 - **A note given with an answer is recorded first,** since `done` opens the next step at once and the note must already be waiting. Tell them which step will receive it.
-- **Every request to reopen is `keylight step reopen`,** a repeated one included: it opens the session, or says which pane already has it open.
+- **Every request to reopen is `keylight step reopen`,** a repeated one included. Tell the person what it answered, a refusal included.
 - **Reopening suits a document brought up to date,** such as after `main` moved: favour the most recent session, which read the earlier documents, unless the person names another. Say which pane it opened in.
 - **Conversation within a step belongs in its pane:** the PRD's and TDD's questions, the outline's review, steering an autonomous step. Point the person there rather than answering for the step.
 

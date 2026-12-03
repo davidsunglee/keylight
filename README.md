@@ -213,8 +213,8 @@ which you can watch and type into.
   working, as blocked on a question or a permission, as done once the last
   step concludes, or as an error.
 - **A step's session may ask something in its pane before it starts.** Codex
-  asks once to trust keylight's hooks ("Hooks need review"), in the first
-  supervised step's pane. Claude Code may ask to trust a checkout it has not
+  asks to trust keylight's hooks ("Hooks need review") in a Codex step's pane
+  until they are trusted. Claude Code may ask to trust a checkout it has not
   seen, or to add the task folder, which keylight passes with `--add-dir`
   ("Adding a new directory"). A session no hook has reported from 15 seconds
   after its launch counts as not started, which is how a session at such a
