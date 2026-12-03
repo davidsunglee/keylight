@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 // bun run check:harness: every flag keylight passes to Claude Code and Codex
-// is still one the installed CLI lists in its help. The commands come from
-// cli/harness.ts, the code the runner launches with, for each mode keylight
-// uses, with every option keylight itself can emit set. No session starts.
+// is still one the installed CLI lists in its help, and so is each permission
+// mode keylight picks itself. The commands come from cli/harness.ts, the code
+// the runner launches with, for each mode keylight uses, with every option
+// keylight itself can emit set. No session starts.
 
 import { HARNESSES, namingCommand, queueCommand, type Resumption, type SessionRequest } from "../harness";
 import { reopenedSession } from "../reopen";
@@ -14,6 +15,8 @@ const SESSION = "00000000-0000-4000-8000-000000000000";
 interface Command {
   mode: string;
   argv: string[];
+  /** Values keylight picks for a flag, which the help must name. */
+  values?: string[];
 }
 
 const LAUNCH = { model: "MODEL", effort: "EFFORT", permissions: "PERMISSIONS" };
@@ -23,17 +26,27 @@ function sessionArgv(
   mode: Step["mode"],
   resume?: Resumption,
   supervised = false,
+  { step = "STEP", launch = LAUNCH }: { step?: string; launch?: Partial<Launch> } = {},
 ): string[] {
   const target = {
-    step: "STEP",
+    step,
     task: "TASK",
     folder: "/FOLDER",
     mode,
-    launch: { harness, ...LAUNCH },
+    launch: { harness, ...launch },
     supervised,
   };
   const request: SessionRequest = resume ? { ...target, resume } : { ...target, start: { skill: MESSAGE, parts: [] } };
   return HARNESSES[harness].prepare(request).argv;
+}
+
+const PERMISSIONS_FLAG = { claude: "--permission-mode", codex: "-s" };
+
+/** The built-in pull request step under a profile that names no permissions, which keylight picks per harness. */
+function prStep(harness: Launch["harness"]): Command {
+  const argv = sessionArgv(harness, "headless", undefined, true, { step: "pr", launch: {} });
+  const values = [argv[argv.indexOf(PERMISSIONS_FLAG[harness]) + 1]!];
+  return { mode: `${harness} supervised pr step, default permissions`, argv, values };
 }
 
 const COMMANDS: Command[] = [
@@ -62,6 +75,7 @@ const COMMANDS: Command[] = [
         argv: sessionArgv(harness, mode, { id: SESSION, message: MESSAGE }, true),
       },
     ]),
+    prStep(harness),
   ]),
 ];
 
@@ -89,13 +103,15 @@ function advertised(help: string): Set<string> {
   return names;
 }
 
-const helpTexts = new Map<string, { options: Set<string> } | { problem: string }>();
+type Help = { options: Set<string>; text: string } | { problem: string };
 
-function readHelp(command: string[]): { options: Set<string> } | { problem: string } {
+const helpTexts = new Map<string, Help>();
+
+function readHelp(command: string[]): Help {
   const key = command.join(" ");
   const known = helpTexts.get(key);
   if (known) return known;
-  let read: { options: Set<string> } | { problem: string };
+  let read: Help;
   try {
     const result = Bun.spawnSync([...command, "--help"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
     const why = result.stderr.toString().trim().split("\n").at(-1);
@@ -106,7 +122,7 @@ function readHelp(command: string[]): { options: Set<string> } | { problem: stri
       read = { problem: `\`${key} --help\` exited with status ${result.exitCode}${why ? `: ${why}` : ""}` };
     else if (!`${usage} `.startsWith(`${key} `))
       read = { problem: `\`${key} --help\` printed no usage for \`${key}\`${usage ? `: Usage: ${usage}` : ""}` };
-    else read = { options: advertised(help) };
+    else read = { options: advertised(help), text: help };
   } catch {
     read = { problem: `${command[0]} is not installed` };
   }
@@ -115,17 +131,20 @@ function readHelp(command: string[]): { options: Set<string> } | { problem: stri
 }
 
 let failed = false;
-for (const { mode, argv } of COMMANDS) {
+for (const { mode, argv, values = [] } of COMMANDS) {
   const command = helpCommand(argv);
   const help = readHelp(command);
   const flags = [...new Set(argv.filter((arg) => /^--?\w/.test(arg)))];
-  const missing = "options" in help ? flags.filter((flag) => !help.options.has(flag)) : [];
+  const missing =
+    "options" in help
+      ? [...flags.filter((flag) => !help.options.has(flag)), ...values.filter((value) => !help.text.includes(value))]
+      : [];
   const problem =
     "problem" in help
       ? help.problem
       : missing.length && `\`${command.join(" ")} --help\` does not list ${missing.join(", ")}`;
   if (!problem) {
-    console.log(`ok    ${mode}: ${flags.join(" ")}  (\`${command.join(" ")} --help\`)`);
+    console.log(`ok    ${mode}: ${[...flags, ...values].join(" ")}  (\`${command.join(" ")} --help\`)`);
     continue;
   }
   failed = true;

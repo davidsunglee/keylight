@@ -253,8 +253,13 @@ workflows:
 
 Entries combine field by field: a step's own entry wins over its harness's
 entry (`claude`, `codex`), which wins over `"*"`. `subagents` sets the model
-and effort for the sub-agents a step's session dispatches, in Claude Code. Pick a profile per task with `--profile`. A step can name any installed skill, so
-your own skills can be steps.
+and effort for the sub-agents a step's session dispatches, in Claude Code.
+`permissions` is Claude Code's permission mode (`auto` for an autonomous step)
+or Codex's sandbox (`workspace-write`). Codex runs the `pr` step with full
+access (`danger-full-access`) unless your profile names a sandbox for it,
+since its sandbox has no network and can't write the git directory that
+pushing updates. Pick a profile per task with `--profile`. A step can name
+any installed skill, so your own skills can be steps.
 
 ### Prompts you always add
 

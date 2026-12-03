@@ -69,12 +69,18 @@ export interface SessionResult {
 /** What a supervised session's hook reports, named the same in both harnesses. */
 export type HookKind = "prompt" | "turn-end" | "permission" | "tool-end";
 
+/** The background work a turn end lists: how much, and the sub-agents among it by id. */
+interface StillRunning {
+  background: number;
+  agents?: string[];
+}
+
 /** What a hook reports, in keylight's terms: the harness's payload read once, where it arrives. */
 export type HookObservation =
   /** A prompt reached the session: one the person typed, or one the harness wrote, such as a sub-agent's return. */
   | { event: "prompt"; session?: string; by: "person" | "harness" }
-  /** The session's turn ended, with this much background work still running. */
-  | { event: "turn-end"; session?: string; background: number }
+  /** The session's turn ended, with this much background work still running, `agents` naming its sub-agents. */
+  | ({ event: "turn-end"; session?: string } & StillRunning)
   /** A permission request appeared, or a tool call finished: `request` names the call, `agent` its sub-agent. */
   | { event: "permission" | "tool-end"; session?: string; agent?: string; request: string };
 
@@ -177,13 +183,13 @@ function requestOf(payload: HookPayload): { agent?: string; request: string } {
 /** Reads a hook with what differs between the harnesses: who wrote a prompt, and the background work at a turn end. */
 function hookReader(
   writtenBy: (prompt: string) => "person" | "harness",
-  background: (payload: HookPayload) => number,
+  stillRunning: (payload: HookPayload) => StillRunning,
 ): Harness["readHook"] {
   return (kind, raw) => {
     const payload = (raw ?? {}) as HookPayload;
     const session = sessionOf(payload);
     if (kind === "prompt") return { event: kind, ...session, by: writtenBy(text(payload.prompt) ?? "") };
-    if (kind === "turn-end") return { event: kind, ...session, background: background(payload) };
+    if (kind === "turn-end") return { event: kind, ...session, ...stillRunning(payload) };
     return { event: kind, ...session, ...requestOf(payload) };
   };
 }
@@ -199,13 +205,21 @@ const CLAUDE_WRITES = ["<task-notification>", "<agent-message "];
 const readClaudeHook = hookReader(
   (prompt) => (CLAUDE_WRITES.some((opening) => prompt.startsWith(opening)) ? "harness" : "person"),
   // Lists each sub-agent and background command still running when the main agent's turn ends.
-  ({ background_tasks }) => (Array.isArray(background_tasks) ? background_tasks.length : 0),
+  ({ background_tasks }) => {
+    const tasks: unknown[] = Array.isArray(background_tasks) ? background_tasks : [];
+    const agents = tasks.flatMap((task) => {
+      const { type, id } = (task ?? {}) as { type?: unknown; id?: unknown };
+      const agent = text(id);
+      return type === "subagent" && agent ? [agent] : [];
+    });
+    return { background: tasks.length, ...(agents.length && { agents }) };
+  },
 );
 
 // Codex fires no prompt hook for a sub-agent's return, and lists no background work at a turn end.
 const readCodexHook = hookReader(
   () => "person",
-  () => 0,
+  () => ({ background: 0 }),
 );
 
 /** Claude Code's one-shot call that proposes a title and a task name. */
@@ -391,6 +405,14 @@ function codexSupervision({ mode, supervised }: SessionRequest): string[] {
   return [...(mode === "headless" ? ["-a", "never"] : []), ...codexHooks()];
 }
 
+/**
+ * Codex's sandbox when the profile names none. The built-in pull request step
+ * pushes and runs gh, which workspace-write blocks: it has no network, and
+ * pushing writes to the git directory outside the task worktree.
+ */
+const codexSandbox = ({ step, launch }: SessionRequest) =>
+  launch.permissions ?? (step === "pr" ? "danger-full-access" : "workspace-write");
+
 function prepareCodex(request: SessionRequest): PreparedSession {
   const { folder, launch, start, resume } = request;
   const oneShot = isOneShot(request);
@@ -398,7 +420,7 @@ function prepareCodex(request: SessionRequest): PreparedSession {
   if (launch.model) argv.push("-m", launch.model);
   if (launch.effort) argv.push("-c", `model_reasoning_effort="${launch.effort}"`);
   // Codex refuses --add-dir unless the sandbox allows writing, so the task folder needs this in both modes.
-  argv.push("-s", launch.permissions ?? "workspace-write", ...codexSupervision(request));
+  argv.push("-s", codexSandbox(request), ...codexSupervision(request));
   argv.push("--add-dir", folder, ...(launch.args ?? []));
   if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));
   else argv.push(resume.id, ...(resume.message ? [resume.message] : []));

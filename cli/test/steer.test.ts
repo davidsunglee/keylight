@@ -219,7 +219,7 @@ describe.serial("interruptions", () => {
     expect(await started).toBe(`${STEP} is working in pane ${PANE}.\n`);
   }, 30_000);
 
-  test("parallel permission requests stand until each tool call finishes or a turn ends with nothing running", async () => {
+  test("parallel permission requests stand until each tool call finishes or a turn ends without their sub-agent running", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(
       repo,

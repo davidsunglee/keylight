@@ -44,8 +44,16 @@ interface Launched {
   background: number;
   /** How it exited, and whether that was after the person last sent its delivery back. */
   exit?: { code: number; at: string; standing: boolean };
-  /** Permission requests with no finished tool call yet, by agent and request, each with when it appeared. */
-  pending: Map<string, string[]>;
+  /** Permission requests their agent has not yet moved past, by agent and request. */
+  pending: Map<string, PendingRequest>;
+}
+
+interface PendingRequest {
+  /** The sub-agent that asked, or "" for the session's main agent. */
+  agent: string;
+  request: string;
+  /** When each identical request appeared, oldest first. */
+  times: string[];
 }
 
 function launched(launch?: { at: string; prompted: boolean }): Launched {
@@ -61,22 +69,32 @@ function launched(launch?: { at: string; prompted: boolean }): Launched {
   };
 }
 
-const requestKey = (event: { agent?: string; request: string }) => `${event.agent ?? ""} ${event.request}`;
-
-/** A permission request stands until a tool call by the same agent with the same request finishes. */
+/**
+ * A permission request stands until its agent finishes a tool call: the one it
+ * asked for, or any other, which shows the agent has moved past its requests.
+ * That clears a denied request, and one whose call never reports finishing,
+ * such as a server Codex leaves running.
+ */
 function trackRequest(pending: Launched["pending"], event: Extract<StepEvent, { request: string }>) {
-  const key = requestKey(event);
-  const times = pending.get(key) ?? [];
-  const rest = event.event === "permission" ? [...times, event.at] : times.slice(1);
-  if (rest.length) pending.set(key, rest);
-  else pending.delete(key);
+  const agent = event.agent ?? "";
+  const key = `${agent} ${event.request}`;
+  const asked = pending.get(key);
+  if (event.event === "permission") {
+    pending.set(key, { agent, request: event.request, times: [...(asked?.times ?? []), event.at] });
+  } else if (asked) {
+    asked.times.shift();
+    if (!asked.times.length) pending.delete(key);
+  } else {
+    for (const [other, { agent: asker }] of pending) if (asker === agent) pending.delete(other);
+  }
 }
 
 function endTurn(session: Launched, event: Extract<StepEvent, { event: "turn-end" }>) {
   session.background = event.background ?? 0;
   if (session.delivered) session.finishedAt ??= event.at;
-  // A turn that ends with nothing left running has answered every request, a denied one included.
-  if (!session.background) session.pending.clear();
+  // Once the main agent's turn ends, only a sub-agent still running can be waiting on a request.
+  const running = new Set(event.agents);
+  for (const [key, { agent }] of session.pending) if (!running.has(agent)) session.pending.delete(key);
 }
 
 /** Applies a hook's event to the session. Returns when the person typed it, for a prompt they typed. */
@@ -128,8 +146,8 @@ function readLaunches(events: StepEvent[], sentBack: string | undefined) {
 /** The oldest permission request that has stood long enough to be asking the person, if any. */
 function standingRequest(pending: Launched["pending"], now: number): string | undefined {
   let oldest: { at: string; request: string } | undefined;
-  for (const [key, times] of pending) {
-    if (!oldest || times[0]! < oldest.at) oldest = { at: times[0]!, request: key.slice(key.indexOf(" ") + 1) };
+  for (const { request, times } of pending.values()) {
+    if (!oldest || times[0]! < oldest.at) oldest = { at: times[0]!, request };
   }
   return oldest && now - Date.parse(oldest.at) >= scaled(PERMISSION_REPORTED_AFTER_MS) ? oldest.request : undefined;
 }
