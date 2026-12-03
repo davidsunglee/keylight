@@ -54,10 +54,16 @@ function checkWorktree(record: TaskRecord, name: string, step: Step) {
   throw new TaskError(missing.next ? `${why}\n${nextLine(missing.next)}` : why);
 }
 
-/** The step's launch, or the bare recorded harness when the profile now launches the step in the other one. */
+/**
+ * The step's launch, or, when the profile now launches the step in the other
+ * harness, the recorded harness with the permissions the profile gives every
+ * session in it.
+ */
 function launchOf(record: TaskRecord, settings: Settings, name: string, harness: Launch["harness"]): Launch {
   const { launch } = resolveStep(settings, name, record.profile);
-  return launch?.harness === harness ? launch : { harness };
+  if (launch?.harness === harness) return launch;
+  const permissions = settings.profiles[record.profile]?.[harness]?.permissions;
+  return { harness, ...(permissions && { permissions }) };
 }
 
 /**
