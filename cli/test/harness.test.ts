@@ -266,19 +266,27 @@ describe.serial("an interactive Codex session", () => {
   });
 });
 
+/** The permission modes each CLI names in its permission option's description. */
+const CHOICES: Record<string, string> = {
+  "--permission-mode <mode>": '(choices: "acceptEdits", "auto")',
+  "-s, --sandbox <SANDBOX_MODE>": "[possible values: workspace-write, danger-full-access]",
+};
+
 /**
  * Help text in the shape both CLIs print: the command's usage, then options
- * with their descriptions after them, and the permission modes each CLI names.
+ * with their descriptions after them.
  */
 function helpListing(command: string, options: string[]): string {
-  const lines = options.map((option) => `  ${option.padEnd(30)}What it does`);
+  const lines = options.flatMap((option) => [
+    `  ${option.padEnd(30)}What it does`,
+    ...(CHOICES[option] ? [`${" ".repeat(32)}${CHOICES[option]}`] : []),
+  ]);
   return [
     `Usage: ${command} [options]`,
     "",
     "Options:",
     ...lines,
     "                                --resume <id>, mentioned in a description",
-    `                                ${command.startsWith("claude") ? '(choices: "auto")' : "[possible values: workspace-write, danger-full-access]"}`,
     "",
   ].join("\n");
 }
@@ -373,19 +381,27 @@ describe.serial("check:harness", () => {
     expect(result.stdout).toContain("ok    codex interactive:");
   });
 
-  test("reports a permission mode keylight picks that the CLI no longer names", async () => {
+  test("reports a permission mode keylight picks that the CLI no longer names for its permission option", async () => {
     using harness = fakeHarness();
-    harness.help("claude", helpListing("claude", CLAUDE_OPTIONS));
+    harness.help(
+      "claude",
+      helpListing("claude", [...CLAUDE_OPTIONS, "--autocompact <auto|tokens>"]).replace('"auto"', '"default"'),
+    );
     for (const command of ["codex", "codex exec", "codex resume"]) {
-      harness.help(command, helpListing(command, CODEX_OPTIONS).replace(", danger-full-access", ""));
+      harness.help(
+        command,
+        helpListing(command, [...CODEX_OPTIONS, "--profile <danger-full-access>"]).replace(", danger-full-access", ""),
+      );
     }
 
     const result = await checkHarness();
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(
-      "FAIL  codex supervised pr step, default permissions: `codex --help` does not list danger-full-access\n",
+      "FAIL  claude supervised pr step, default permissions: `claude --help` does not list --permission-mode auto\n",
     );
-    expect(result.stdout).toContain("ok    claude supervised pr step, default permissions:");
+    expect(result.stderr).toContain(
+      "FAIL  codex supervised pr step, default permissions: `codex --help` does not list -s danger-full-access\n",
+    );
   });
 
   test("fails a subcommand whose help is the top-level help, as Codex prints for one it does not know", async () => {
