@@ -121,6 +121,20 @@ describe.serial("keylight step reopen", () => {
     expect(rex.splits()[1]?.command.at(-1)).toBe("r1");
   }, 30_000);
 
+  test("keeps the profile's sandbox for the recorded harness when the profile now launches the step in the other one", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    const profile = "profiles:\n  default:\n    codex: { permissions: workspace-write }\n    pr: { harness: claude }\n";
+    using fixture = supervised(repo, `${PAIR}${profile}`);
+    const { rex } = fixture;
+    rex.plan([{ idle: true }]);
+    writeRecord(repo, { pr: { harness: "codex", session: "p1" } }, { taskWorktree: { path: repo.checkout } });
+
+    await keylight("step", "reopen", "pr");
+    const [split] = rex.splits();
+    const resume = split!.command.indexOf("codex");
+    expect(split?.command.slice(resume, resume + 4)).toEqual(["codex", "resume", "-s", "workspace-write"]);
+  }, 30_000);
+
   test("points at the pane a session is open in: the running step's and a retained one", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo);
