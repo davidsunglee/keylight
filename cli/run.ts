@@ -16,7 +16,7 @@ import type { Config } from "./config";
 import { ConfigError, TaskError } from "./errors";
 import { type EvidenceContext, missingEvidence, stepCwd, stepEnv } from "./evidence";
 import { HARNESSES, type PreparedSession, type Problem, type SessionRequest, sessionStartupProblem } from "./harness";
-import { type AnswerOutcome, TaskRecord } from "./record";
+import { type AnswerOutcome, type StepRecord, TaskRecord } from "./record";
 import { ask, choose, nextLine, shellQuote } from "./say";
 import {
   asksPerson,
@@ -158,6 +158,7 @@ export interface RunMode {
   recovery: string;
   /** Whether a step's open session is resumed, rather than a new one started. */
   resumes(step: Step): boolean;
+  openingStep(configured: Step, previous: StepRecord | undefined): Step;
   /** The request with what this mode tells a session on top of the step's own message. */
   request(request: SessionRequest, step: Step): SessionRequest;
   /** From the session's launch until the step is concluded or left open. */
@@ -335,6 +336,7 @@ const manualRun: RunMode = {
   begin() {},
   recovery: "keylight task run",
   resumes: (step) => step.mode === "interactive",
+  openingStep: (configured) => configured,
   request: (request) => request,
   async runSession({ name, step, launch, cwd, session, notes, env, ctx, conclude }) {
     // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
@@ -352,16 +354,18 @@ const manualRun: RunMode = {
   end() {},
 };
 
-async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mode: RunMode): Promise<Outcome> {
-  const { name, step, launch } = resolved;
-  if (step.code === "worktree") return runWorktreeStep(name, ctx, run.dryRun);
-  if (!launch) return { problem: resolved.problem ?? "it has no launch" };
+async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, mode: RunMode): Promise<Outcome> {
+  const { name, launch } = configured;
+  if (configured.step.code === "worktree") return runWorktreeStep(name, ctx, run.dryRun);
+  if (!launch) return { problem: configured.problem ?? "it has no launch" };
 
+  // For the notes kept since the record was last read, such as from the supervisor.
+  ctx.record.reload();
+  const step = mode.openingStep(configured.step, run.entry === "fresh" ? undefined : ctx.record.step(name));
+  const resolved = { ...configured, step };
   const missing = step.in === "worktree" && !run.dryRun ? worktreeProblem(ctx.record) : null;
   if (missing) return missing;
   const cwd = stepCwd(step, ctx.record);
-  // For the notes kept since the record was last read, such as from the supervisor.
-  ctx.record.reload();
   const notes = ctx.record.notes(name);
   const request = sessionRequest(resolved, launch, cwd, ctx, run.entry, mode, notes);
   const session = HARNESSES[launch.harness].prepare(request);

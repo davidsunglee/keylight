@@ -35,7 +35,9 @@ export function stepVars(
 
 /** The runner's environment for a step's session or check, without what would point either at the runner's pane. */
 export function stepEnv(ctx: EvidenceContext, name?: string): Record<string, string> {
-  const inherited = Object.entries(process.env).filter(([key]) => !REX_SESSION_VARS.includes(key));
+  const inherited = Object.entries(process.env).filter(
+    ([key]) => !REX_SESSION_VARS.includes(key) && key !== "KEYLIGHT_STEP_OCCURRENCE",
+  );
   return { ...(Object.fromEntries(inherited) as Record<string, string>), ...stepVars(ctx, name) };
 }
 

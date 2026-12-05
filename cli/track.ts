@@ -95,14 +95,15 @@ function nextLaunch(event: Extract<StepEvent, { event: "launch" }>, previous: La
 
 function readLaunches(events: StepEvent[], occurrence: string | undefined, sentBack: string | undefined) {
   let latest = launched();
-  let current = occurrence === undefined;
+  let opened = occurrence === undefined;
   for (const event of events) {
+    if (event.occurrence !== occurrence) continue;
     if (event.event === "launch") {
-      current = event.occurrence === occurrence;
-      latest = nextLaunch(event, current ? latest : undefined);
+      opened = true;
+      latest = nextLaunch(event, latest);
       continue;
     }
-    if (!current) continue;
+    if (!opened) continue;
     latest.session ??= event.session;
     if (latest.session && event.session && event.session !== latest.session) continue;
     const standing = sentBack === undefined || event.at > sentBack;
@@ -132,15 +133,15 @@ function restingState(
   return step.mode === "headless" ? { is: "stalled" } : { is: "waiting" };
 }
 
-function sessionEnd({ exit, finishedAt, delivered }: Launched, step: Step) {
+function sessionEnd({ exit, finishedAt, delivered, idle }: Launched, step: Step) {
   // A session that quit before the person sent its delivery back has not delivered again.
   const quitAt = exit?.code === 0 && exit.standing ? exit.at : undefined;
   const endedAt = finishedAt ?? (step.mode !== "headless" || delivered ? quitAt : undefined);
-  if (exit && exit.code !== 0 && !finishedAt)
-    return { endedAt, problem: `the session exited with status ${exit.code}` };
+  if (exit && exit.code !== 0 && (!finishedAt || (!idle && step.mode === "headless")))
+    return { quitAt, endedAt, problem: `the session exited with status ${exit.code}` };
   if (quitAt !== undefined && endedAt === undefined)
-    return { endedAt, problem: "the session exited without delivering" };
-  return { endedAt };
+    return { quitAt, endedAt, problem: "the session exited without delivering" };
+  return { quitAt, endedAt };
 }
 
 /**
@@ -159,12 +160,12 @@ export function deriveStepState(
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
   const latest = readLaunches(events, occurrence, sentBack);
   const { session } = latest;
-  const { endedAt, problem } = sessionEnd(latest, step);
+  const { quitAt, endedAt, problem } = sessionEnd(latest, step);
   const held = step.mode === "headless" && heldAt !== undefined;
   const state = restingState(latest, step, held, endedAt, now);
   if (answer && answer.outcome !== "open") return { state, session, conclude: answer.outcome };
   if (problem) return { state: { is: "problem", problem }, session };
-  const ready = endedAt !== undefined && !asksPerson(step) && (latest.idle || latest.exit !== undefined);
+  const ready = endedAt !== undefined && !asksPerson(step) && (latest.idle || quitAt !== undefined);
   if (ready && !held) return { state, session, conclude: "done" };
   const request = latest.permissionPrompt;
   return { state: request ? { is: "permission", request } : state, session, ...(ready && { awaitingRelease: true }) };
@@ -182,6 +183,11 @@ export interface Tracking {
   report: (state: StepState) => void;
 }
 
+export interface Tracked extends Derived {
+  events: StepEvent[];
+  recorded?: StepProgress;
+}
+
 /**
  * Follows the step's log and what the person says in the record until the
  * step concludes, its session has failed, or the step needs a session while
@@ -189,16 +195,18 @@ export interface Tracking {
  * quit. A delivery waiting for release or an answer needs no session. Keeps the
  * step's state and session id in the record current.
  */
-export async function trackStep({ events, name, step, record, sessionRunning, report }: Tracking): Promise<Derived> {
+export async function trackStep({ events, name, step, record, sessionRunning, report }: Tracking): Promise<Tracked> {
   for (;;) {
     record.reload();
     const recorded = record.step(name);
-    const derived = deriveStepState(events(), step, recorded);
+    const observed = events();
+    const derived = deriveStepState(observed, step, recorded);
     if (derived.session && !recorded?.session?.id) record.recordSession(name, derived.session);
     if (!sameState(recorded?.state, derived.state)) record.recordState(name, derived.state, recorded);
     report(derived.state);
     const unattended = derived.state.is !== "delivered" && !derived.awaitingRelease && !sessionRunning();
-    if (derived.conclude || derived.state.is === "problem" || unattended) return derived;
+    if (derived.conclude || derived.state.is === "problem" || unattended)
+      return { ...derived, events: observed, recorded };
     await Bun.sleep(scaled(PASS_INTERVAL_MS));
   }
 }

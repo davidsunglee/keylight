@@ -486,7 +486,7 @@ describe.serial("keylight task run --supervised", () => {
     expect(fixture.rex.splits()).toEqual([]);
   }, 30_000);
 
-  test.each(["delivered", "answered", "implicitly held"] as const)(
+  test.each(["delivered", "answered", "implicitly held", "delivered without a recorded id"] as const)(
     "a replacement runner concludes a %s step without a usable launch",
     async (finished) => {
       using repo = tempRepo({ tasks: ["demo"] });
@@ -494,11 +494,8 @@ describe.serial("keylight task run --supervised", () => {
       using fixture = inPane(repo, PAIR + profile);
       fixture.rex.plan([{ idle: true }]);
       fixture.harness.help("codex resume", "Usage: codex resume [OPTIONS]\n  -s, --sandbox <SANDBOX>\n");
-      writeRecord(
-        repo,
-        { "research-questions": { status: "open", harness: "codex", session: "s1" } },
-        { workflow: "pair" },
-      );
+      const session = finished === "delivered without a recorded id" ? undefined : "s1";
+      writeRecord(repo, { "research-questions": { status: "open", harness: "codex", session } }, { workflow: "pair" });
       const folder = repo.folder("demo");
       appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
       if (finished === "answered") {
@@ -513,21 +510,25 @@ describe.serial("keylight task run --supervised", () => {
           prior.state = { is: "held", delivered: true };
           writeFileSync(file, JSON.stringify(data));
         }
+        const occurrence = stepRecords(repo)["research-questions"]?.occurrence;
         appendEvent(folder, "research-questions", {
           event: "launch",
           prompted: true,
-          session: "s1",
-          occurrence: stepRecords(repo)["research-questions"]?.occurrence,
+          session,
+          occurrence,
         });
-        appendEvent(folder, "research-questions", { event: "prompt", session: "s1", by: "person" });
-        appendEvent(folder, "research-questions", { event: "prompt", session: "s1", by: "person" });
-        appendEvent(folder, "research-questions", { event: "delivery", session: "s1" });
-        appendEvent(folder, "research-questions", { event: "turn-end", session: "s1", background: 0 });
+        appendEvent(folder, "research-questions", { event: "prompt", session: "s1", by: "person", occurrence });
+        appendEvent(folder, "research-questions", { event: "prompt", session: "s1", by: "person", occurrence });
+        appendEvent(folder, "research-questions", { event: "delivery", session: "s1", occurrence });
+        appendEvent(folder, "research-questions", { event: "turn-end", session: "s1", background: 0, occurrence });
       }
 
       expect((await keylight("task", "run", "--supervised")).code).toBe(0);
       expect(fixture.harness.launches()).toEqual([]);
-      expect(stepRecords(repo)["research-questions"]?.status).toBe("done");
+      expect(stepRecords(repo)["research-questions"]).toMatchObject({
+        status: "done",
+        session: { harness: "codex", id: "s1" },
+      });
     },
     30_000,
   );

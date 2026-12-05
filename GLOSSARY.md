@@ -122,6 +122,9 @@ The state of an autonomous step whose session is idle after a turn ended without
 A step that has begun and is not finished; its session can be resumed or its evidence is missing.
 _Avoid_: started, unfinished
 
+**Step occurrence**:
+One opening of a step. It keeps the same identity when the runner or session is replaced. Rerunning a completed step or starting it afresh creates another occurrence.
+
 **Done step**:
 A step whose evidence was there and, for an interactive step, that the person confirmed complete.
 
