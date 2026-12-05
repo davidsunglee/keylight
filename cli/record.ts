@@ -77,6 +77,7 @@ export interface Runner {
 export interface Supervisor {
   pane: string;
   told?: string;
+  permissionReports?: Record<string, string>;
 }
 
 /** The pane whose runner keeps the session of `step`, the run's last and done, open for follow-up work. */
@@ -100,6 +101,10 @@ interface Stored {
   notes?: Record<string, string[] | string>;
   runner?: Runner;
   supervisor?: Supervisor;
+  /** The last confirmed permission prompt reported for each step, in its event log. */
+  permissionReports?: Record<string, string>;
+  /** The wait process delivering a permission alert to the supervisor. */
+  permissionReporter?: number;
   retained?: Retained;
   /** The pane each step's session was last reopened in by `keylight step reopen`, outside the run, until another session replaces it. */
   reopened?: Record<string, string>;
@@ -134,6 +139,16 @@ function writeStored(folder: string, stored: Stored) {
 }
 
 const now = () => new Date().toISOString();
+
+function reporterIsAlive(pid: number | undefined): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
 
 function notesIn(stored: Stored, step: string): string[] {
   const notes = stored.notes?.[step];
@@ -294,6 +309,10 @@ export class TaskRecord {
     return this.stored.supervisor;
   }
 
+  get permissionReports(): Readonly<Record<string, string>> {
+    return this.stored.permissionReports ?? {};
+  }
+
   get retained(): Retained | undefined {
     return this.stored.retained;
   }
@@ -302,9 +321,13 @@ export class TaskRecord {
     return this.stored.stopped?.problem;
   }
 
-  /** The steps done, in the order they were first recorded, whichever workflow they belong to. */
+  /** The steps in the order they were first recorded, whichever workflow they belong to. */
+  recordedSteps(): string[] {
+    return Object.keys(this.stored.steps);
+  }
+
   doneSteps(): string[] {
-    return Object.keys(this.stored.steps).filter((name) => this.isDone(name));
+    return this.recordedSteps().filter((name) => this.isDone(name));
   }
 
   isDone(name: string): boolean {
@@ -490,6 +513,32 @@ export class TaskRecord {
       told = true;
     });
     return told;
+  }
+
+  /** Claims one outstanding prompt for this wait, without keeping the record locked while it wakes the supervisor. */
+  claimPermissionReport(pane: string, step: string, id: string): boolean {
+    const previous = this.permissionReports[step];
+    let claimed = false;
+    this.change((stored) => {
+      const supervisor = stored.supervisor;
+      if (supervisor?.pane !== pane || supervisor.permissionReports?.[step] === id) return;
+      if (stored.permissionReports?.[step] !== previous || reporterIsAlive(stored.permissionReporter)) return;
+      stored.permissionReporter = process.pid;
+      claimed = true;
+    });
+    return claimed;
+  }
+
+  /** Releases the wait's claim and acknowledges the prompt once it reached the supervisor. */
+  finishPermissionReport(pane: string, step: string, id: string, delivered: boolean) {
+    this.change((stored) => {
+      if (stored.permissionReporter !== process.pid) return;
+      stored.permissionReporter = undefined;
+      if (!delivered) return;
+      stored.permissionReports = { ...stored.permissionReports, [step]: id };
+      const supervisor = stored.supervisor;
+      if (supervisor?.pane === pane) supervisor.permissionReports = { ...supervisor.permissionReports, [step]: id };
+    });
   }
 
   /** Gives up the runner's place as the runner in `pane` exits, unless another runner has taken it since. */

@@ -112,11 +112,11 @@ A supervised run's runner opening the next step's pane as it exits.
 The last step's session, which a supervised run keeps open in its pane once the step is done, for follow-up work, until the person quits it or the task continues on another workflow.
 
 **Hold**:
-The state of an autonomous step the person typed into, which is not concluded until they hand it back with `keylight step release`, quit its session, or answer done.
+The state of an autonomous step the person typed into. They hand it back with `keylight step release` or by quitting its session after it delivers. An answer of done concludes the step once its evidence is present.
 _Avoid_: pause, steer lock
 
 **Stall**:
-The state of an autonomous step whose session ended its turn with no delivery and nothing left running.
+The state of an autonomous step whose session is idle after a turn ended without delivering and with no background work.
 
 **Open step**:
 A step that has begun and is not finished; its session can be resumed or its evidence is missing.

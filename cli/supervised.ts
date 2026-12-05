@@ -17,7 +17,7 @@
 import { join } from "node:path";
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { appendEvent, readEvents, resetEvents } from "./events";
+import { appendEvent, readEvents } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import {
   HARNESS_HOME_VARS,
@@ -473,9 +473,15 @@ interface LiveSession {
   running: boolean;
 }
 
-function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSession): LiveSession {
+function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSession, fresh = false): LiveSession {
   const { record, folder } = ctx;
-  appendEvent(folder, name, { event: "launch", session: session.id, prompted: true });
+  appendEvent(folder, name, {
+    event: "launch",
+    session: session.id,
+    pane: currentPane(),
+    prompted: true,
+    ...(fresh && { fresh: true }),
+  });
   record.recordState(name, { is: "working" });
   const live: LiveSession = { child: startSession(session, { cwd, env }), running: true };
   void live.child.exited.then((code) => {
@@ -573,7 +579,7 @@ function keptWord(run: SessionRun, previous: StepRecord | undefined, replayed: D
 
 async function runSession(run: SessionRun): Promise<Outcome> {
   const { name, launch, session, ctx } = run;
-  const { record, folder } = ctx;
+  const { record } = ctx;
   const previous = record.step(name);
   const replayed = replay(run, previous);
   if (replayed?.conclude) return finish(run, undefined, replayed.conclude);
@@ -582,8 +588,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   if (startupProblem) return { problem: startupProblem };
   const taken = first ? run.notes : [];
   record.openStep(name, { harness: launch.harness, id: session.id }, keptWord(run, previous, replayed), taken);
-  if (!run.resumed) resetEvents(folder, name);
-  const live = first && launchSession(run, first);
+  const live = first && launchSession(run, first, !run.resumed);
   // Past the launch, which throws when its program cannot be spawned, so a step that never starts leaves it open.
   if (record.retained) record.takeOverRetained();
   return trackSession(run, live);

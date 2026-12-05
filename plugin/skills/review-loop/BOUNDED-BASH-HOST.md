@@ -4,11 +4,11 @@ Host branch for [`SKILL.md`](SKILL.md). Use this branch from HumanLayer, CodeLay
 
 ## Run the reviewer
 
-Launch step 2's `codex exec` argv through the bundled launcher; it owns stdin and log redirection:
+Launch step 2's reviewer command through the detached launcher. The detached launcher owns stdin and log redirection.
 
 ```bash
 "$SKILL/scripts/detached-reviewer.sh" \
-  launch "$ROUND" -- codex exec ...
+  launch "$ROUND" -- sh "$SKILL/scripts/reviewer.sh" "$WORKTREE" ...
 ```
 
 The launcher returns after recording `$ROUND/reviewer.pid`. It publishes `$ROUND/reviewer.done` atomically when the detached process exits; the file contains its numeric exit status.
@@ -34,7 +34,7 @@ Immediately enter one blocking wait, setting the Bash tool's `timeout` to `36000
 
 ```bash
 "$SKILL/scripts/detached-reviewer.sh" \
-  retry "$ROUND" -- codex exec ...
+  retry "$ROUND" -- sh "$SKILL/scripts/reviewer.sh" "$WORKTREE" ...
 ```
 
 Retry archives the prior state under `$ROUND/reviewer-attempts/<NN>/` before relaunching. It accepts terminal or lost state and refuses running or unverifiable state.

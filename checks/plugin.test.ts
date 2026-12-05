@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
+import { tempDir } from "../cli/test/support";
 import { BUILT_IN_KINDS } from "../core/documents";
 
 const root = join(import.meta.dir, "..");
@@ -69,6 +70,48 @@ describe("skill links", () => {
       }
     }
     expect(broken).toEqual([]);
+  });
+});
+
+describe("reviewer launch", () => {
+  function launch(report: string, args: readonly string[] = ["review"]) {
+    using worktree = tempDir();
+    writeFileSync(
+      join(worktree.path, "codex"),
+      `#!/bin/sh
+case "$1" in
+  app-server) printf '%s\\n' "$STARTUP_REPORT" ;;
+  exec) printf '%s\\n' "$@" ;;
+  *) exit 64 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    return Bun.spawnSync(["sh", join(pluginDir, "skills/review-loop/scripts/reviewer.sh"), worktree.path, ...args], {
+      env: { ...process.env, PATH: `${worktree.path}:${process.env.PATH}`, STARTUP_REPORT: report },
+    });
+  }
+
+  test.each([{ args: ["review"] }, { args: ["resume", "thread-id", "review"] }])(
+    "pins the reviewer flags for $args",
+    ({ args }) => {
+      const result = launch('{"appServerVersion":"0.174.0","configRequirements":{"requirements":null}}', args);
+      expect(result.exitCode).toBe(0);
+      const argv = result.stdout.toString().trimEnd().split("\n");
+      expect(argv.slice(3)).toEqual(["-s", "read-only", "-c", 'approval_policy="never"', "--ignore-rules", ...args]);
+    },
+  );
+
+  test.each([
+    '{"appServerVersion":"0.174.0","configRequirements":{"requirements":{"allowedApprovalPolicies":["on-request"]}}}',
+    '{"appServerVersion":"0.174.0","configRequirements":{"requirements":{}}}',
+    '{"appServerVersion":"0.174.0","configRequirements":{}}',
+    "null",
+  ])("refuses to execute with startup report %s", (report) => {
+    const result = launch(report);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString()).toBe("");
+    expect(result.stderr.toString()).toContain("Cannot verify read-only, never-approval reviewer execution");
   });
 });
 

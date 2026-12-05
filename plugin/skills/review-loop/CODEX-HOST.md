@@ -4,7 +4,7 @@ Host branch for [`SKILL.md`](SKILL.md). Use these mechanics for the reviewer pro
 
 ## Run the reviewer
 
-Run step 2's `codex exec` command with `</dev/null >"$ROUND/codex.log" 2>&1` appended, using `exec_command` with a short initial yield. Request escalated permissions for it at launch: inside the workspace sandbox the nested Codex cannot start. When it returns a live `session_id`, continue that same session with `write_stdin` until it exits. Poll in intervals no longer than 60 seconds and keep the user updated between polls. The live session owns the process and its final exit status; starting a replacement process would duplicate the round.
+Run step 2's reviewer command with `</dev/null >"$ROUND/codex.log" 2>&1` appended, using `exec_command` with a short initial yield. Request escalated permissions for it at launch: inside the workspace sandbox the nested Codex cannot start. When it returns a live `session_id`, continue that same session with `write_stdin` until it exits. Poll in intervals no longer than 60 seconds and keep the user updated between polls. The live session owns the process and its final exit status; starting a replacement process would duplicate the round.
 
 The unified shell session handles the long runtime, so the command itself stays in the foreground rather than being suffixed with `&`.
 

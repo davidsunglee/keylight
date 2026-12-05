@@ -424,7 +424,7 @@ async function captured(action: () => number | Promise<number>): Promise<Output>
 /** Runs the installed entry as a separate process, in this process's working directory and environment. */
 export async function spawnKeylight(
   argv: string[],
-  options: { env?: Record<string, string | undefined>; stdin?: string } = {},
+  options: { env?: Record<string, string | undefined>; stdin?: string; signal?: AbortSignal } = {},
 ): Promise<Output> {
   // Passed explicitly: Bun gives a child the environment this process started
   // with, not process.env as a fixture has changed it since.
@@ -437,6 +437,7 @@ export async function spawnKeylight(
     stdin: new Blob([options.stdin ?? ""]),
     stdout: "pipe",
     stderr: "pipe",
+    signal: options.signal,
   });
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),

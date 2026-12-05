@@ -54,8 +54,16 @@ describe("deriveStepState", () => {
     expect(deriveStepState(deliveredAgain, interactive).state).toEqual({ is: "delivered", at: turnEndAt });
     const quit = [launch("s"), at({ event: "exit", session: "s", code: 0 })];
     expect(deriveStepState(quit, interactive).state).toEqual({ is: "delivered", at: quit[1]!.at });
-    expect(deriveStepState(quit, autonomous).conclude).toBe("done");
     expect(deriveStepState(ended, { ...interactive, confirm: false }).conclude).toBe("done");
+  });
+
+  test("an autonomous session must deliver before a clean exit can conclude it", () => {
+    const quit = () => at({ event: "exit", session: "s", code: 0 });
+    expect(deriveStepState([...started(), quit()], autonomous)).toEqual({
+      state: { is: "problem", problem: "the session exited without delivering" },
+      session: "s",
+    });
+    expect(deriveStepState([...started(), delivery(), quit()], autonomous).conclude).toBe("done");
   });
 
   test("the person's answer concludes a step from any state, or sends back the deliveries before it", () => {
@@ -93,7 +101,12 @@ describe("deriveStepState", () => {
     expect(deriveStepState([...earlier, launch("s"), turnEnd()], autonomous).conclude).toBeUndefined();
     const stale = [launch("s"), at({ event: "delivery", session: "old" }), turnEnd()];
     expect(deriveStepState(stale, autonomous).conclude).toBeUndefined();
-    const codex = [launch(), at({ event: "prompt", session: "t1", by: "person" }), at({ event: "exit", code: 0 })];
+    const codex = [
+      launch(),
+      at({ event: "prompt", session: "t1", by: "person" }),
+      at({ event: "delivery", session: "t1" }),
+      at({ event: "exit", code: 0 }),
+    ];
     expect(deriveStepState(codex, autonomous)).toMatchObject({ session: "t1", conclude: "done" });
   });
 });
@@ -135,12 +148,14 @@ describe("holding an autonomous step", () => {
     });
   });
 
-  test("a hold survives the session being resumed, and quitting the session concludes it", () => {
+  test("a hold survives a resume, and quitting a delivered session concludes it", () => {
     const steered = [...started(), prompt(), turnEnd()];
     const resumed = [...steered, launch("s"), prompt(), delivery(), turnEnd()];
     expect(deriveStepState(resumed, autonomous).state).toEqual({ is: "held", delivered: true });
-    const quit = [...steered, at({ event: "exit", session: "s", code: 0 })];
+    const quit = [...resumed, at({ event: "exit", session: "s", code: 0 })];
     expect(deriveStepState(quit, autonomous).conclude).toBe("done");
+    const fresh = [...steered, at({ event: "launch", session: "s", prompted: true, fresh: true }), prompt()];
+    expect(deriveStepState(fresh, autonomous).state).toEqual({ is: "working" });
   });
 });
 

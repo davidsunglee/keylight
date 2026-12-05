@@ -4,12 +4,22 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { appendEvent } from "../events";
 import type { StepState, TaskRecord } from "../record";
 import { loadSettings } from "../settings";
 import { taskCondition } from "../wait";
 import { done, readRecord, writeRecord, writeWorkflows } from "./run-support";
 import { stillPending } from "./supervised-support";
-import { fakeHarness, fakeRex, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
+import {
+  eventually,
+  fakeHarness,
+  fakeRex,
+  keylight,
+  scopedEnv,
+  spawnKeylight,
+  type TempRepo,
+  tempRepo,
+} from "./support";
 
 const TWO = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [research, tdd] }\n";
 const SUPERVISOR = "block:me";
@@ -78,6 +88,7 @@ describe("what a task needs", () => {
     expect(condition({ is: "permission", request: "Bash·1" })).toEqual({
       key: "research:permission:Bash·1",
       line: "research waits at a permission prompt in pane block:runner.",
+      permissionPrompt: { step: "research", id: "Bash·1", pane: "block:runner" },
     });
     record.finishStep("research");
     record.openStep("tdd", { harness: "claude" });
@@ -233,9 +244,93 @@ describe.serial("keylight task wait", () => {
     record.recordState("tdd", { is: "waiting" });
     expect(await stillPending(idle)).toBe(true);
     expect(readRecord(repo).supervisor?.told).toBe("tdd:waiting");
-    record.recordState("tdd", { is: "permission", request: "Bash·1" });
-    expect((await idle).stdout).toBe(`tdd waits at a permission prompt in pane ${runner}.\n`);
+    appendEvent(repo.folder("demo"), "tdd", { event: "launch", prompted: true, pane: runner });
+    appendEvent(repo.folder("demo"), "tdd", { event: "permission-prompt", id: "prompt-1" });
+    expect((await idle).stdout).toBe(
+      `tdd had a confirmed permission prompt. Check pane ${runner} if it is still open.\n`,
+    );
   });
+
+  test("reports each confirmation after other work completes or the step's session changes", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    using _pane = inSupervisor();
+    const record = supervisedTask(repo, rex);
+    const folder = repo.folder("demo");
+    const firstPane = record.runner?.pane;
+    appendEvent(folder, "research", { event: "launch", prompted: true, pane: firstPane });
+    appendEvent(folder, "research", { event: "permission-prompt", id: "first" });
+    appendEvent(folder, "research", { event: "permission-prompt", id: "second" });
+    appendEvent(folder, "research", { event: "tool-end", request: "unrelated" });
+    appendEvent(folder, "research", { event: "turn-end", background: 0 });
+    appendEvent(folder, "research", { event: "launch", prompted: true, pane: "block:new", fresh: true });
+    record.finishStep("research");
+    record.openStep("tdd", { harness: "claude" });
+
+    const alert = `research had a confirmed permission prompt. Check pane ${firstPane} if it is still open.\n`;
+    expect((await keylight("task", "wait")).stdout).toBe(alert);
+    expect(readRecord(repo).permissionReports).toEqual({ research: "first" });
+    expect((await keylight("task", "wait")).stdout).toBe(alert);
+    expect(readRecord(repo).permissionReports).toEqual({ research: "second" });
+    expect((await keylight("task", "wait")).stdout).toBe(
+      `tdd is open in pane ${firstPane} for the person to work in.\n`,
+    );
+  });
+
+  test("a replacement supervisor hears an existing live permission prompt once", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    using _pane = inSupervisor();
+    const record = supervisedTask(repo, rex);
+    const runner = record.runner?.pane;
+    appendEvent(repo.folder("demo"), "research", { event: "launch", prompted: true, pane: runner });
+    appendEvent(repo.folder("demo"), "research", { event: "permission-prompt", id: "ask" });
+    record.recordState("research", { is: "permission", request: "ask" });
+    const alert = `research had a confirmed permission prompt. Check pane ${runner} if it is still open.\n`;
+    expect((await keylight("task", "wait")).stdout).toBe(alert);
+
+    record.recordSupervisor("block:replacement", () => null);
+    using _replacement = scopedEnv({ REX_BLOCK: "block:replacement" });
+    expect((await keylight("task", "wait")).stdout).toBe(alert);
+    const next = keylight("task", "wait");
+    expect(await stillPending(next)).toBe(true);
+    record.recordState("research", { is: "problem", problem: "it failed" });
+    expect((await next).stdout).toBe("research stopped at a problem: it failed.\nNext:  keylight step open\n");
+  });
+
+  test("concurrent waits cannot wake the supervisor twice for one confirmation", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    using harness = fakeHarness();
+    using _pane = inSupervisor({ CODEX_THREAD_ID: "thread-3" });
+    const record = supervisedTask(repo, rex);
+    const runner = record.runner?.pane;
+    appendEvent(repo.folder("demo"), "research", { event: "launch", prompted: true, pane: runner });
+    appendEvent(repo.folder("demo"), "research", { event: "permission-prompt", id: "ask" });
+    record.recordState("research", { is: "permission", request: "ask" });
+    harness.plan({ queue: [{ session: [{ awaitCue: "woken" }, { exit: 0 }] }, {}] });
+    const abort = new AbortController();
+    const first = spawnKeylight(["task", "wait"], { signal: abort.signal });
+    const waits = [first];
+    try {
+      await eventually(() => harness.launches()[0], "the first wait to wake the supervisor", 4000);
+      const second = spawnKeylight(["task", "wait"], { signal: abort.signal });
+      waits.push(second);
+      expect(await stillPending(second)).toBe(true);
+      expect(harness.launches()).toHaveLength(1);
+
+      harness.cue("woken");
+      expect((await first).stdout).toContain("research had a confirmed permission prompt.");
+      expect(await stillPending(second)).toBe(true);
+      record.recordState("research", { is: "problem", problem: "it failed" });
+      expect((await second).stdout).toContain("research stopped at a problem:");
+      expect(harness.launches()).toHaveLength(2);
+    } finally {
+      harness.cue("woken");
+      abort.abort();
+      await Promise.allSettled(waits);
+    }
+  }, 15_000);
 
   test("hears nothing of a hold the person has released, and reports a later one", async () => {
     using repo = tempRepo({ tasks: ["demo"] });

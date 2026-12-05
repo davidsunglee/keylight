@@ -245,7 +245,7 @@ describe.serial("interruptions", () => {
         },
       ],
     });
-    const asking = `tdd waits at a permission prompt in pane ${PANE}.\n`;
+    const asking = `tdd had a confirmed permission prompt. Check pane ${PANE} if it is still open.\n`;
 
     await keylight("step", "open");
     const first = await eventually(() => requested(repo), "the confirmed prompt");
@@ -259,6 +259,32 @@ describe.serial("interruptions", () => {
     expect((await next).stdout).toBe(asking);
     harness.cue("approved");
     await eventually(() => state(repo, "tdd")?.is === "working", "the session to move past approval");
+  }, 30_000);
+
+  test("an autonomous clean exit without delivery fails even when local evidence exists", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    const { harness, rex } = fixture;
+    harness.plan({
+      [STEP]: [
+        {
+          session: [
+            { hook: "prompt" },
+            { write: DOCUMENT },
+            { hook: "permission", payload: "permission" },
+            { exit: 0 },
+          ],
+        },
+      ],
+    });
+
+    expect((await keylight("step", "open")).code).toBe(0);
+    const problem = "the session exited without delivering";
+    await eventually(() => state(repo)?.is === "problem", "the runner to reject the clean exit");
+    expect(stepRecords(repo)[STEP]).toMatchObject({ status: "open", state: { is: "problem", problem } });
+    expect(await wait()).toBe(`${STEP} stopped at a problem: ${problem}.\nNext:  keylight step open\n`);
+    expect(rex.splits()).toHaveLength(1);
+    expect(rex.statuses(PANE).filter(({ kind }) => kind === "permission")).toEqual([]);
   }, 30_000);
 
   test.each(["recovers", "stalls"] as const)(
