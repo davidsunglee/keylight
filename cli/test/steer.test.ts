@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { eventReader } from "../events";
 import { splitPane } from "../rex";
 import type { Move } from "./fakes/harness";
-import { statusFacts, stepRecords, writeRecord, writeWorkflows } from "./run-support";
+import { readRecord, statusFacts, stepRecords, writeRecord, writeWorkflows } from "./run-support";
 import { PAIR, SUPERVISOR, stillPending, supervised } from "./supervised-support";
 import { eventually, type FakeRex, keylight, spawnKeylight, tempRepo } from "./support";
 
@@ -30,7 +30,7 @@ const requested = (repo: ReturnType<typeof tempRepo>) => {
   return now?.is === "permission" ? now.request : undefined;
 };
 const held = (delivered = false) =>
-  `${STEP} is held in pane ${PANE}${delivered ? " and has delivered" : ""}.\nNext:  keylight step release ${STEP}\n`;
+  `${STEP} is held in pane ${PANE}${delivered ? " and has delivered" : ""}.\nNext:  keylight step release --task demo ${STEP}\n`;
 const hold = () => keylight("step", "hold", STEP, "--task", "demo");
 const release = () => keylight("step", "release", STEP);
 
@@ -58,7 +58,7 @@ describe.serial("holding an autonomous step", () => {
 
     await keylight("step", "open");
     await eventually(() => state(repo)?.is === "working", "the step to start");
-    expect((await hold()).stdout).toBe(`Held ${STEP}. Release it with keylight step release ${STEP}.\n`);
+    expect((await hold()).stdout).toBe(`Held ${STEP}. Release it with keylight step release --task demo ${STEP}.\n`);
     const heldAt = stepRecords(repo)[STEP]?.heldAt;
     expect((await hold()).stdout).toBe(`${STEP} is already held.\n`);
     expect(stepRecords(repo)[STEP]?.heldAt).toBe(heldAt);
@@ -246,8 +246,8 @@ describe.serial("holding an autonomous step", () => {
     30_000,
   );
 
-  test("the hold and its printed release command target a later step started with --from", async () => {
-    using repo = tempRepo({ tasks: ["demo"] });
+  test("the printed release and recovery commands target the same later opening in a shared checkout", async () => {
+    using repo = tempRepo({ tasks: ["demo", "other"] });
     const name = "-review changes";
     using fixture = supervised(
       repo,
@@ -258,7 +258,7 @@ steps:
   "${name}": { mode: headless, skill: kl:create-research }
 `,
     );
-    const { harness } = fixture;
+    const { harness, rex } = fixture;
     writeRecord(repo, {}, { workflow: "pair" });
     harness.plan({
       [name]: [
@@ -278,26 +278,47 @@ steps:
       cwd: repo.checkout,
       label: name,
       focus: false,
-      command: ["keylight", "task", "run", "--supervised", `--from=${name}`],
+      command: ["keylight", "task", "run", "--task", "demo", "--supervised", `--from=${name}`],
     });
     await eventually(() => state(repo, name)?.is === "working", "the later step to start");
-    await keylight("step", "open");
-    const release = `keylight step release -- '${name}'`;
-    expect((await keylight("step", "hold", "--", name)).stdout).toBe(`Held ${name}. Release it with ${release}.\n`);
-    expect(await wait()).toBe(`${name} is held in pane ${pane}.\nNext:  ${release}\n`);
+    expect((await keylight("step", "open", "--task", "demo")).code).toBe(0);
+    const release = `keylight step release --task demo -- '${name}'`;
+    expect((await keylight("step", "hold", "--task", "demo", "--", name)).stdout).toBe(
+      `Held ${name}. Release it with ${release}.\n`,
+    );
+    const waitForDemo = () => keylight("task", "wait", "--task", "demo");
+    expect((await waitForDemo()).stdout).toBe(`${name} is held in pane ${pane}.\nNext:  ${release}\n`);
     const events = eventReader(repo.folder("demo"), name);
     harness.cue("deliver");
     await eventually(() => events().at(-1)?.event === "exit", "the held session to exit");
     expect(harness.runs()[0]?.stdout).toContain(release);
-    expect(Bun.spawnSync(["sh", "-c", release], { env: process.env }).exitCode).toBe(0);
+    rex.close(pane);
+    await eventually(() => !rex.alive(pane), "the first runner to close");
+    readRecord(repo).releaseRunner(pane);
+    const reopen = "keylight step open --task demo";
+    expect((await waitForDemo()).stdout).toBe(`${name} is open, and no runner is running it.\nNext:  ${reopen}\n`);
+    const listed = await keylight("task", "list");
+    expect(Bun.YAML.parse(listed.stdout)).toMatchObject({
+      tasks: expect.arrayContaining([expect.objectContaining({ task: "demo", step: name })]),
+    });
+    const env = { ...process.env, KEYLIGHT_TASK: "other" };
+    const released = Bun.spawnSync(["sh", "-c", release], { env });
+    expect(released.exitCode).toBe(0);
+    expect(released.stdout.toString()).toBe(`Released ${name}, whose pane has closed.\nNext:  ${reopen}\n`);
+    expect(Bun.spawnSync(["sh", "-c", reopen], { env }).exitCode).toBe(0);
     await eventually(() => stepRecords(repo)[name]?.status === "done", "the held step to finish");
     expect(stepRecords(repo)[STEP]).toBeUndefined();
+    expect(harness.launches()).toHaveLength(1);
   }, 30_000);
 
-  test("affirmative answers check evidence and can end a held step after answer open", async () => {
+  test("answers check evidence and act on the held step running after an earlier open step", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo);
+    using fixture = supervised(
+      repo,
+      "default: pair\nworkflows:\n  pair: { description: A test workflow., steps: [research, research-questions, tdd] }\n",
+    );
     const { harness } = fixture;
+    writeRecord(repo, { research: { status: "open" } }, { workflow: "pair" });
     harness.plan({
       [STEP]: [
         {
@@ -312,7 +333,13 @@ steps:
         },
       ],
     });
-    await keylight("step", "open");
+    splitPane(SUPERVISOR, {
+      side: "right",
+      cwd: repo.checkout,
+      label: STEP,
+      focus: false,
+      command: ["keylight", "task", "run", "--supervised", "--from", STEP],
+    });
     await eventually(() => state(repo)?.is === "working", "the step to start");
     expect((await hold()).code).toBe(0);
     expect((await keylight("step", "answer", "done")).code).toBe(1);
@@ -326,7 +353,9 @@ steps:
     );
     expect((await keylight("step", "answer", "done-stop")).code).toBe(0);
     await eventually(() => stepRecords(repo)[STEP]?.status === "done", "the held step to conclude");
-    expect(stepRecords(repo).research).toBeUndefined();
+    expect(stepRecords(repo).research).toMatchObject({ status: "open" });
+    expect(stepRecords(repo).research?.answer).toBeUndefined();
+    expect(stepRecords(repo).tdd).toBeUndefined();
   }, 30_000);
 
   test.each([true, false])(
@@ -350,7 +379,7 @@ steps:
       );
       const stderr =
         "keylight: tdd is interactive. Holds apply to autonomous steps.\n" +
-        (confirm ? "Next:  keylight step answer <done | done-stop | open>\n" : "");
+        (confirm ? "Next:  keylight step answer --task demo <done | done-stop | open>\n" : "");
       for (const command of ["hold", "release"])
         expect(await keylight("step", command, "tdd")).toMatchObject({ code: 1, stderr });
     },
@@ -381,7 +410,7 @@ describe.serial("interruptions", () => {
       ],
       research: [{ session: [{ hook: "prompt" }, STAYS] }],
     });
-    const stalled = `${STEP} stalled in pane ${PANE}: its session stopped without delivering. The person can carry it on there, or say it is done.\nNext:  keylight step answer done\n`;
+    const stalled = `${STEP} stalled in pane ${PANE}: its session stopped without delivering. The person can carry it on there, or say it is done.\nNext:  keylight step answer --task demo done\n`;
 
     await keylight("step", "open");
     await eventually(() => state(repo)?.is === "stalled", "the step to stall");
@@ -488,7 +517,7 @@ describe.serial("interruptions", () => {
     const problem = "the session exited without delivering";
     await eventually(() => state(repo)?.is === "problem", "the runner to reject the clean exit");
     expect(stepRecords(repo)[STEP]).toMatchObject({ status: "open", state: { is: "problem", problem } });
-    expect(await wait()).toBe(`${STEP} stopped at a problem: ${problem}.\nNext:  keylight step open\n`);
+    expect(await wait()).toBe(`${STEP} stopped at a problem: ${problem}.\nNext:  keylight step open --task demo\n`);
     expect(rex.splits()).toHaveLength(1);
     expect(rex.statuses(PANE).filter(({ kind }) => kind === "permission")).toEqual([]);
   }, 30_000);

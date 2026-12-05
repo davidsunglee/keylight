@@ -55,7 +55,7 @@ describe("what a task needs", () => {
     expect(conditionOf(repo, () => true)).toEqual({
       key: "tdd:delivered:2026-12-01T10:00:00.000Z",
       line: "tdd is delivered and awaits the person's confirmation.",
-      next: "keylight step answer <done | done-stop | open>",
+      next: "keylight step answer --task demo <done | done-stop | open>",
     });
     writeFileSync(join(repo.folder("demo"), "03-tdd-demo.md"), "");
     expect(conditionOf(repo, () => true)?.line).toBe(
@@ -81,13 +81,16 @@ describe("what a task needs", () => {
     expect(condition({ is: "held", delivered: false })).toEqual({
       key: `research:held:${heldAt}`,
       line: "research is held in pane block:runner.",
-      next: "keylight step release research",
+      next: "keylight step release --task demo research",
     });
     expect(condition({ is: "held", delivered: true })).toMatchObject({
       key: `research:held:${heldAt}:delivered`,
       line: "research is held in pane block:runner and has delivered.",
     });
-    expect(condition({ is: "stalled" })).toMatchObject({ key: "research:stalled", next: "keylight step answer done" });
+    expect(condition({ is: "stalled" })).toMatchObject({
+      key: "research:stalled",
+      next: "keylight step answer --task demo done",
+    });
     expect(condition({ is: "not-started" })).toMatchObject({ key: "research:not-started" });
     expect(condition({ is: "permission", request: "Bash·1" })).toEqual({
       key: "research:permission:Bash·1",
@@ -142,13 +145,13 @@ describe("what a task needs", () => {
     expect(conditionOf(repo, () => false)).toEqual({
       key: "research:no-pane",
       line: "research is open, and no runner is running it.",
-      next: "keylight step open",
+      next: "keylight step open --task demo",
     });
     record.recordState("research", { is: "problem", problem: "the session exited with status 3" });
     expect(conditionOf(repo, () => false)).toEqual({
       key: `research:problem:${record.runner?.since}`,
       line: "research stopped at a problem: the session exited with status 3.",
-      next: "keylight step open",
+      next: "keylight step open --task demo",
     });
 
     record.finishStep("research");
@@ -238,7 +241,9 @@ describe.serial("keylight task wait", () => {
     const waiting = keylight("task", "wait");
     expect(await stillPending(waiting)).toBe(true);
     record.recordState("research", { is: "problem", problem: "it failed" });
-    expect((await waiting).stdout).toBe("research stopped at a problem: it failed.\nNext:  keylight step open\n");
+    expect((await waiting).stdout).toBe(
+      "research stopped at a problem: it failed.\nNext:  keylight step open --task demo\n",
+    );
 
     const quiet = keylight("task", "wait");
     record.recordState("research", { is: "working" });
@@ -325,7 +330,9 @@ describe.serial("keylight task wait", () => {
     const next = keylight("task", "wait");
     expect(await stillPending(next)).toBe(true);
     record.recordState("research", { is: "problem", problem: "it failed" });
-    expect((await next).stdout).toBe("research stopped at a problem: it failed.\nNext:  keylight step open\n");
+    expect((await next).stdout).toBe(
+      "research stopped at a problem: it failed.\nNext:  keylight step open --task demo\n",
+    );
   });
 
   test("a new session in the same pane reattaches as a new supervisor", async () => {
@@ -419,7 +426,7 @@ describe.serial("keylight task wait", () => {
     using rex = fakeRex(repo.home);
     using _pane = inSupervisor();
     const record = supervisedTask(repo, rex);
-    const held = `research is held in pane ${record.runner?.pane}.\nNext:  keylight step release research\n`;
+    const held = `research is held in pane ${record.runner?.pane}.\nNext:  keylight step release --task demo research\n`;
     expect((await keylight("step", "hold", "research")).code).toBe(0);
     expect((await keylight("task", "wait")).stdout).toBe(held);
 

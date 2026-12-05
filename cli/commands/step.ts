@@ -24,7 +24,7 @@ function holdCommand(action: "hold" | "release", summary: string, details: strin
 export const step: Entity = {
   commands: {
     open: {
-      summary: "open a pane for the first step not done, and supervise the task from this one",
+      summary: "open a pane to resume or start a step, and supervise the task from this one",
       options: {
         ...TASK,
         "take-over": { about: "supervise the task even while another live pane supervises it" },
@@ -34,6 +34,7 @@ export const step: Entity = {
         },
       },
       details: [
+        "Resumes the open supervised step or starts at the first unfinished step.",
         "Each step's runner opens the next step's pane below its own, and the last step's session stays open.",
         "While a runner is already driving the task, this pane supervises it and nothing else opens.",
         "When a finished run keeps its last session open, the pane opens below it, and that session closes once the new step starts.",

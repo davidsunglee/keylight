@@ -61,6 +61,14 @@ export function shellQuote(argv: string[]): string {
   return argv.map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)).join(" ");
 }
 
-export function stepReleaseCommand(name: string): string {
-  return shellQuote(["keylight", "step", "release", ...(name.startsWith("-") ? ["--"] : []), name]);
+export function stepOpenCommand(task: string): string {
+  return shellQuote(["keylight", "step", "open", "--task", task]);
+}
+
+export function stepAnswerCommand(task: string, answer = "<done | done-stop | open>"): string {
+  return `${shellQuote(["keylight", "step", "answer", "--task", task])} ${answer}`;
+}
+
+export function stepReleaseCommand(task: string, name: string): string {
+  return shellQuote(["keylight", "step", "release", "--task", task, ...(name.startsWith("-") ? ["--"] : []), name]);
 }

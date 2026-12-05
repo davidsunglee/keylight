@@ -10,7 +10,7 @@ import { permissionPromptReader } from "./events";
 import { currentSession } from "./harness";
 import { openedStep, type StepState, TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
-import { nextLine, stepReleaseCommand } from "./say";
+import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "./settings";
 import { runnerTaken } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
@@ -25,7 +25,13 @@ export interface Condition {
   permissionPrompt?: { step: string; id: string; pane?: string };
 }
 
-function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, settings: Settings, pane: string) {
+function openStepCondition(
+  task: string,
+  { name, step }: ResolvedStep,
+  record: TaskRecord,
+  settings: Settings,
+  pane: string,
+) {
   const opening = record.step(name);
   const { state = { is: "working" }, heldAt, problemAt } = opening ?? {};
   const key = `${name}:${state.is}`;
@@ -33,7 +39,7 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
     return {
       key: problemAt ? `${key}:${problemAt}` : key,
       line: `${name} stopped at a problem: ${state.problem}.`,
-      next: "keylight step open",
+      next: stepOpenCommand(task),
     };
   if (state.is === "delivered") {
     const kind = step.produces ?? step.phases;
@@ -42,7 +48,7 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
       // Each delivery is news, including one made again after the person sent the last back.
       key: `${key}:${state.at}`,
       line: `${name} is delivered and awaits the person's confirmation${document ? `: ${document}` : ""}.`,
-      next: "keylight step answer <done | done-stop | open>",
+      next: stepAnswerCommand(task),
     };
   }
   if (state.is === "permission") {
@@ -53,21 +59,27 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
     };
   }
   const hold = state.is === "held" ? `:${heldAt}${state.delivered ? ":delivered" : ""}` : "";
-  return { key: key + hold, ...sessionCondition(name, openedStep(step, opening), state, pane) };
+  return { key: key + hold, ...sessionCondition(task, name, openedStep(step, opening), state, pane) };
 }
 
 /** What an open step's live session needs from the person, if anything, while it is neither delivered nor stopped. */
-function sessionCondition(name: string, step: Step, state: StepState, pane: string): Omit<Condition, "key"> {
+function sessionCondition(
+  task: string,
+  name: string,
+  step: Step,
+  state: StepState,
+  pane: string,
+): Omit<Condition, "key"> {
   switch (state.is) {
     case "held":
       return {
         line: `${name} is held in pane ${pane}${state.delivered ? " and has delivered" : ""}.`,
-        next: stepReleaseCommand(name),
+        next: stepReleaseCommand(task, name),
       };
     case "stalled":
       return {
         line: `${name} stalled in pane ${pane}: its session stopped without delivering. The person can carry it on there, or say it is done.`,
-        next: "keylight step answer done",
+        next: stepAnswerCommand(task, "done"),
       };
     case "not-started":
       return {
@@ -98,22 +110,22 @@ export function taskCondition(
 ): Condition | null {
   const runner = record.runningStep(workflow);
   const running = runner && alive(runner.pane) ? runner : undefined;
-  const current = running ?? record.nextStep(workflow);
+  const current = running ?? record.supervisedStep(workflow);
   if (!current)
     return { key: `finished:${record.workflow}`, line: `${task}: the ${record.workflow} workflow is finished.` };
   const { name } = current;
   const progress = record.step(name);
   const open = progress?.status === "open";
   if (open && running)
-    return progress.changedAt < running.since ? null : openStepCondition(current, record, settings, running.pane);
+    return progress.changedAt < running.since ? null : openStepCondition(task, current, record, settings, running.pane);
   if (runnerTaken(undefined, alive)(record.runner, record.retained)) return null;
   const why = record.stopped;
-  if (open && progress.state?.is === "problem" && !why) return openStepCondition(current, record, settings, "");
+  if (open && progress.state?.is === "problem" && !why) return openStepCondition(task, current, record, settings, "");
   if (open && !why)
     return {
       key: `${name}:no-pane`,
       line: `${name} is open, and no runner is running it.`,
-      next: "keylight step open",
+      next: stepOpenCommand(task),
     };
   return {
     key: `stopped-before:${name}${record.stoppedAt ? `:${record.stoppedAt}` : ""}`,

@@ -117,6 +117,7 @@ interface Stored {
   /** Each step's notes in the order given; a record written before notes accumulated holds one as a string. */
   notes?: Record<string, string[] | string>;
   runner?: Runner;
+  lastSupervisedStep?: string;
   supervisor?: Supervisor;
   /** The last confirmed permission prompt reported for each step, in its event log. */
   permissionReports?: Record<string, string>;
@@ -380,13 +381,14 @@ export class TaskRecord {
 
   /**
    * The step this runner drives, which can start later than the first
-   * unfinished step with --from. The first unfinished step is the fallback
-   * for a code step or a runner recorded before it named its step.
+   * unfinished step with --from. The step to resume is the fallback for a
+   * code step or a runner recorded before it named its step.
    */
   runningStep(workflow: ResolvedWorkflow): (ResolvedStep & { pane: string; since: string }) | undefined {
     const runner = this.stored.runner;
-    const next = runner?.step ? workflow.steps.find(({ name }) => name === runner.step) : this.nextStep(workflow);
+    const next = this.supervisedStep(workflow);
     if (!next || !runner?.pane || runner.pane === this.stored.retained?.pane) return undefined;
+    if (runner.step !== undefined && runner.step !== next.name) return undefined;
     const driven = next.step.code !== undefined || this.step(next.name)?.status === "open";
     return driven ? { ...next, pane: runner.pane, since: runner.since } : undefined;
   }
@@ -416,6 +418,16 @@ export class TaskRecord {
     return workflow.steps.find(({ name }) => !this.isDone(name));
   }
 
+  /** Resumes the supervised opening, or starts with the first unfinished step. */
+  supervisedStep(workflow: ResolvedWorkflow): ResolvedStep | undefined {
+    const last = this.stored.runner?.step ?? this.stored.lastSupervisedStep;
+    const opening =
+      last && workflow.workflow === this.workflow && this.stored.steps[last]?.status === "open"
+        ? workflow.steps.find(({ name }) => name === last)
+        : undefined;
+    return opening ?? this.nextStep(workflow);
+  }
+
   /** Changes the workflow or profile; a name the settings do not define is refused before anything is written. */
   retarget(target: Partial<Target>, settings: Settings) {
     this.change((stored) => {
@@ -424,6 +436,7 @@ export class TaskRecord {
       const resolved = resolveWorkflow(settings, workflow, profile);
       // The profile already recorded may have gone from the settings; only a newly given one is refused here.
       if (target.profile && resolved.unknownProfile) throw new ConfigError(resolved.unknownProfile);
+      if (workflow !== stored.workflow) stored.lastSupervisedStep = undefined;
       Object.assign(stored, { workflow, profile });
     });
   }
@@ -459,7 +472,10 @@ export class TaskRecord {
         state: kept?.state,
         problemAt: kept?.problemAt,
       };
-      if (pane && stored.runner?.pane === pane) stored.runner.step = name;
+      if (pane && stored.runner?.pane === pane) {
+        stored.runner.step = name;
+        stored.lastSupervisedStep = name;
+      }
       dropTaken(stored, name, taken);
       stored.stopped = undefined;
     });
@@ -489,8 +505,12 @@ export class TaskRecord {
     });
   }
 
-  recordAnswer(name: string, outcome: AnswerOutcome) {
-    this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, answer: { outcome, at: now() } }));
+  recordAnswer(name: string, outcome: AnswerOutcome, occurrence = this.step(name)?.occurrence) {
+    this.changeStep(name, (step) => {
+      if (step?.status !== "open" || step.occurrence !== occurrence)
+        throw new TaskError(`${name} is no longer the targeted open step.`);
+      return { ...step, answer: { outcome, at: now() } };
+    });
   }
 
   setHold(

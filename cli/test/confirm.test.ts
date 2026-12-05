@@ -14,7 +14,7 @@ import { eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo
 
 const TWO = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [tdd, structure-outline] }\n";
 const AWAITS = "tdd is delivered and awaits the person's confirmation: 03-tdd-demo.md.\n";
-const ANSWER = "Next:  keylight step answer <done | done-stop | open>\n";
+const ANSWER = "Next:  keylight step answer --task demo <done | done-stop | open>\n";
 const STAYS: Move = { awaitCue: "never" };
 
 /** The tdd session: it starts, waits for the cue to deliver, delivers, and stays open. */
@@ -246,12 +246,12 @@ describe.serial("a runner that stops while a step waits for the person", () => {
 
     expect(await wait()).toEqual({
       code: 0,
-      stdout: "tdd is open, and no runner is running it.\nNext:  keylight step open\n",
+      stdout: "tdd is open, and no runner is running it.\nNext:  keylight step open --task demo\n",
       stderr: "",
     });
     expect(await keylight("step", "answer", "done")).toEqual({
       code: 0,
-      stdout: "Answered done for tdd, whose pane has closed.\nNext:  keylight step open\n",
+      stdout: "Answered done for tdd, whose pane has closed.\nNext:  keylight step open --task demo\n",
       stderr: "",
     });
     expect((await keylight("step", "open")).code).toBe(0);
@@ -278,7 +278,7 @@ describe.serial("a runner that stops while a step waits for the person", () => {
 
     expect(await keylight("step", "answer", "open")).toEqual({
       code: 0,
-      stdout: "Answered open for tdd, whose pane has closed.\nNext:  keylight step open\n",
+      stdout: "Answered open for tdd, whose pane has closed.\nNext:  keylight step open --task demo\n",
       stderr: "",
     });
   }, 30_000);
@@ -290,7 +290,7 @@ describe.serial("a runner that stops while a step waits for the person", () => {
 
     expect(await keylight("step", "answer", "open")).toEqual({
       code: 0,
-      stdout: "Answered open for tdd, whose pane has closed.\nNext:  keylight step open\n",
+      stdout: "Answered open for tdd, whose pane has closed.\nNext:  keylight step open --task demo\n",
       stderr: "",
     });
     readRecord(repo).keepNote("tdd", "Mind the cache");

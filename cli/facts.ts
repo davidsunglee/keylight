@@ -189,7 +189,7 @@ function progress(folder: string, settings: Settings) {
   const record = TaskRecord.open(folder);
   if (!record) return { started: false as const };
   try {
-    const step = record.nextStep(record.resolved(settings))?.name;
+    const step = record.supervisedStep(record.resolved(settings))?.name;
     return { workflow: record.workflow, ...(step ? { step } : { finished: true as const }) };
   } catch (err) {
     if (!(err instanceof ConfigError)) throw err;
