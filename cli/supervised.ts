@@ -19,7 +19,14 @@ import type { Config } from "./config";
 import { TaskError } from "./errors";
 import { appendEvent, readEvents, resetEvents } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
-import { HARNESS_HOME_VARS, type PreparedSession, type StartedSession, startSession, stepHarness } from "./harness";
+import {
+  HARNESS_HOME_VARS,
+  type PreparedSession,
+  type StartedSession,
+  sessionStartupProblem,
+  startSession,
+  stepHarness,
+} from "./harness";
 import { type AnswerOutcome, type Retained, type Runner, type StepRecord, type StepState, TaskRecord } from "./record";
 import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
@@ -565,18 +572,29 @@ function keptWord(run: SessionRun, previous: StepRecord | undefined, replayed: D
 }
 
 async function runSession(run: SessionRun): Promise<Outcome> {
-  const { name, step, launch, session, ctx } = run;
+  const { name, launch, session, ctx } = run;
   const { record, folder } = ctx;
   const previous = record.step(name);
   const replayed = replay(run, previous);
   if (replayed?.conclude) return finish(run, undefined, replayed.conclude);
   const first = firstLaunch(run, previous, replayed);
+  const startupProblem = first && sessionStartupProblem(first, run);
+  if (startupProblem) return { problem: startupProblem };
   const taken = first ? run.notes : [];
   record.openStep(name, { harness: launch.harness, id: session.id }, keptWord(run, previous, replayed), taken);
   if (!run.resumed) resetEvents(folder, name);
-  let live = first && launchSession(run, first);
+  const live = first && launchSession(run, first);
   // Past the launch, which throws when its program cannot be spawned, so a step that never starts leaves it open.
   if (record.retained) record.takeOverRetained();
+  return trackSession(run, live);
+}
+
+async function trackSession(run: SessionRun, live: LiveSession | undefined): Promise<Outcome> {
+  const {
+    name,
+    step,
+    ctx: { folder, record },
+  } = run;
   const report = statusReporter(run);
   for (;;) {
     const sessionRunning = () => live?.running ?? false;
@@ -589,7 +607,10 @@ async function runSession(run: SessionRun): Promise<Outcome> {
     const id = record.step(name)?.session?.id;
     if (!id) return { problem: "its session ended before its harness named it, so it cannot be resumed" };
     const notes = record.notes(name);
-    live = launchSession(run, run.resumption(id, SENT_BACK, notes));
+    const resumed = run.resumption(id, SENT_BACK, notes);
+    const startupProblem = sessionStartupProblem(resumed, run);
+    if (startupProblem) return { problem: startupProblem };
+    live = launchSession(run, resumed);
     record.takeNotes(name, notes);
   }
 }

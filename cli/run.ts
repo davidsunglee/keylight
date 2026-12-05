@@ -351,6 +351,8 @@ const manualRun: RunMode = {
     // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
     if (step.mode === "interactive" && !(process.stdin.isTTY && process.stdout.isTTY))
       return { problem: "it is interactive, and there is no terminal for its session" };
+    const startupProblem = sessionStartupProblem(session, { cwd, env });
+    if (startupProblem) return { problem: startupProblem };
     ctx.record.openStep(name, { harness: launch.harness, id: session.id }, {}, notes);
     const result = await HARNESSES[launch.harness].run(session, { cwd, env, log: () => logFile(ctx, name) });
     if (result.id) ctx.record.recordSession(name, result.id);
@@ -382,10 +384,6 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
     return "done";
   }
   const env = { ...stepEnv(ctx, name), ...session.env };
-  const program = session.argv[0]!;
-  if (!Bun.which(program, { PATH: env.PATH, cwd })) return { problem: `${program} is not on PATH` };
-  const startupProblem = sessionStartupProblem(session, { cwd, env });
-  if (startupProblem) return { problem: startupProblem };
   return mode.runSession({
     name,
     step,

@@ -421,10 +421,15 @@ function codexHooks(): string[] {
 }
 
 const APPROVE_FOR_ME = "--approve-for-me";
+
+export const isCodexSandbox = (mode: string | undefined): boolean =>
+  mode === "read-only" || mode === "workspace-write" || mode === "danger-full-access";
+
 const CODEX_PERMISSION_OPTIONS = new Set([
   "--sandbox",
   "--ask-for-approval",
   APPROVE_FOR_ME,
+  "--not-so-yolo",
   "--full-auto",
   "--dangerously-bypass-approvals-and-sandbox",
   "--yolo",
@@ -460,7 +465,7 @@ function codexPermissionFlags({ launch, mode, supervised, step }: SessionRequest
     throw new ConfigError(
       `Codex argument ${JSON.stringify(conflict)} conflicts with keylight's permission settings for "${step}". In the Keylight profile, remove it from args and use permissions to select an explicit sandbox.`,
     );
-  if (launch.permissions === undefined) return [APPROVE_FOR_ME];
+  if (launch.permissions == null) return [APPROVE_FOR_ME];
   return ["-s", launch.permissions, ...(supervised && mode === "headless" ? ["-a", "never"] : [])];
 }
 
@@ -478,15 +483,16 @@ function prepareCodex(request: SessionRequest): PreparedSession {
   return { argv, env: harnessEnv(request), id: resume?.id, label: label(request, {}), oneShot };
 }
 
-/** Checks the chosen Codex command before opening a session that needs automatic review. */
+/** Checks that the session can launch, including Codex support for automatic review when selected. */
 export function sessionStartupProblem(
   session: PreparedSession,
   io: { cwd: string; env: NodeJS.ProcessEnv },
 ): string | undefined {
-  const [program, subcommand] = session.argv;
-  if (program !== "codex" || !session.argv.includes(APPROVE_FOR_ME)) return;
+  const program = session.argv[0]!;
+  const subcommand = session.argv[1];
   const binary = Bun.which(program, { PATH: io.env.PATH, cwd: io.cwd });
-  if (!binary) return "`codex` is not on PATH.";
+  if (!binary) return `\`${program}\` is not on PATH.`;
+  if (program !== "codex" || !session.argv.includes(APPROVE_FOR_ME)) return;
   const command = [program, ...(subcommand === "exec" || subcommand === "resume" ? [subcommand] : [])];
   const help = Bun.spawnSync([binary, ...command.slice(1), "--help"], {
     ...io,

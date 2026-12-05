@@ -85,11 +85,14 @@ describe.serial("a supervised run", () => {
     expect(rex.splits()).toHaveLength(1);
 
     await eventually(() => stepRecords(repo)["research-questions"]?.state?.is === "working", "the step to start");
+    const record = readRecord(repo);
+    record.recordTold(SUPERVISOR, "research-questions:working");
     expect(await keylight("step", "open")).toEqual({
       code: 0,
       stdout: "demo is already running: its runner is live in pane block:fake-1. This pane supervises it.\n",
       stderr: "",
     });
+    expect(readRecord(repo).supervisor?.told).toBe("research-questions:working");
     expect(rex.splits()).toHaveLength(1);
 
     rex.down(true);
@@ -482,9 +485,14 @@ describe.serial("keylight task run --supervised", () => {
 
   test("a runner taking over a step concludes it without a launch when its session had already finished", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = inPane(repo);
+    using fixture = inPane(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
     fixture.rex.plan([{ idle: true }]);
-    writeRecord(repo, { "research-questions": { status: "open", session: "s1" } }, { workflow: "pair" });
+    fixture.harness.help("codex resume", "Usage: codex resume [OPTIONS]\n  -s, --sandbox <SANDBOX>\n");
+    writeRecord(
+      repo,
+      { "research-questions": { status: "open", harness: "codex", session: "s1" } },
+      { workflow: "pair" },
+    );
     const folder = repo.folder("demo");
     appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
     appendEvent(folder, "research-questions", { event: "delivery", session: "s1" });

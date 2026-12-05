@@ -670,7 +670,7 @@ describe.serial("profiles", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     harness.help("codex exec", "Usage: codex exec [OPTIONS]\n  -s, --sandbox <SANDBOX>\n");
-    writeWorkflows(repo, 'profiles:\n  default:\n    "*": { harness: codex }\n');
+    writeWorkflows(repo, 'profiles:\n  default:\n    "*":\n      harness: codex\n      permissions:\n');
 
     const unsupported = await keylight("task", "run", "--until", "research-questions");
     expect(unsupported.code).toBe(1);

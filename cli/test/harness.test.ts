@@ -133,6 +133,7 @@ describe("preparing a session", () => {
       ["-a=never"],
       ["--ask-for-approval=never"],
       ["--approve-for-me"],
+      ["--not-so-yolo"],
       ["--full-auto"],
       ["--yolo"],
       ["--dangerously-bypass-approvals-and-sandbox"],

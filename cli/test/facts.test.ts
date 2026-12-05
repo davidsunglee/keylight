@@ -121,6 +121,19 @@ describe.serial("keylight task status", () => {
     ]);
     expect(wrong.problems).toEqual(['profile "default", step "review": harness must be claude or codex, not "gemini"']);
     expect(wrong.next).toEqual(["keylight step open"]);
+
+    writeWorkflows(repo, 'profiles:\n  default:\n    pr: { harness: codex, args: ["--sandbox=read-only"] }\n');
+    const conflict = await statusFacts();
+    expect(conflict.needs).toBe("Stopped before review.");
+    expect(conflict.steps.slice(3)).toEqual([
+      { step: "review", status: "not started", launch: "claude · headless" },
+      { step: "pr", status: "not started" },
+    ]);
+    expect(conflict.problems).toEqual([
+      expect.stringContaining(
+        'Codex argument "--sandbox=read-only" conflicts with keylight\'s permission settings for "pr"',
+      ),
+    ]);
   });
 
   test("names the supervisor and the open step's pane, with whether each is alive, and the step's state", async () => {
