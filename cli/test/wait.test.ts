@@ -337,6 +337,39 @@ describe.serial("keylight task wait", () => {
     expect((await keylight("task", "wait")).stdout).toBe(alert);
   }, 15_000);
 
+  test("the same supervisor session keeps its acknowledgments when it moves to a new pane", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    using _pane = inSupervisor({ CLAUDE_CODE_SESSION_ID: "moving-supervisor" });
+    const record = supervisedTask(repo, rex);
+    const runner = record.runner?.pane;
+    expect((await keylight("step", "open")).stdout).toContain("This pane supervises it.");
+    expect((await keylight("task", "wait")).stdout).toContain("research is working");
+    appendEvent(repo.folder("demo"), "research", { event: "launch", prompted: true, pane: runner });
+    appendEvent(repo.folder("demo"), "research", { event: "permission-prompt", id: "ask" });
+    record.recordState("research", { is: "permission", request: "ask" });
+    expect((await keylight("task", "wait")).stdout).toContain("research had a confirmed permission prompt.");
+
+    using _replacement = scopedEnv({ REX_BLOCK: "block:replacement" });
+    expect((await keylight("step", "open")).stdout).toContain("This pane supervises it.");
+    expect(readRecord(repo).supervisor).toEqual({
+      pane: "block:replacement",
+      session: "claude:moving-supervisor",
+      told: "research:working",
+      permissionReports: { research: "ask" },
+    });
+    const abort = new AbortController();
+    const waiting = spawnKeylight(["task", "wait"], { signal: abort.signal });
+    try {
+      expect(await stillPending(waiting)).toBe(true);
+      record.recordState("research", { is: "problem", problem: "it failed" });
+      expect((await waiting).stdout).toContain("research stopped at a problem:");
+    } finally {
+      abort.abort();
+      await Promise.allSettled([waiting]);
+    }
+  }, 15_000);
+
   test("concurrent waits cannot wake the supervisor twice for one confirmation", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using rex = fakeRex(repo.home);

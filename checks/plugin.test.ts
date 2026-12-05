@@ -74,31 +74,90 @@ describe("skill links", () => {
 });
 
 describe("reviewer launch", () => {
-  function launch(report: string, args: readonly string[] = ["review"]) {
+  const startup = '{"appServerVersion":"0.174.0","configRequirements":{"requirements":null}}';
+  function launch(
+    report: string,
+    args: readonly string[] = ["review"],
+    servers: Record<string, { enabled?: boolean }> = {},
+    acceptsOverrides = true,
+  ) {
     using worktree = tempDir();
     writeFileSync(
       join(worktree.path, "codex"),
+      `#!/usr/bin/env bun
+import { createInterface } from "node:readline";
+const args = Bun.argv.slice(2);
+if (args[0] === "exec") console.log(args.join("\\n"));
+else if (args[1] === "--print-startup-config") console.log(process.env.STARTUP_REPORT);
+else {
+  const servers = JSON.parse(process.env.MCP_SERVERS ?? "{}");
+  if (process.env.ACCEPTS_OVERRIDES === "true") {
+    const switches = args.find((arg) => arg.startsWith("mcp_servers=")) ?? "";
+    for (const [name, options] of Object.entries(servers))
+      if (switches.includes(JSON.stringify(name) + "={enabled=false}")) options.enabled = false;
+  }
+  for await (const line of createInterface({ input: process.stdin })) {
+    const request = JSON.parse(line);
+    if (request.id === 1) console.log(JSON.stringify({ id: 1, result: {} }));
+    if (request.id === 2)
+      console.log(JSON.stringify({ id: 2, result: { config: { mcp_servers: servers } } }));
+  }
+}
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(worktree.path, "sh"),
       `#!/bin/sh
 case "$1" in
-  app-server) printf '%s\\n' "$STARTUP_REPORT" ;;
-  exec) printf '%s\\n' "$@" ;;
-  *) exit 64 ;;
+  */check-system-rules.sh)
+    [ "$2" = /etc/codex ] || exit 64
+    exec /bin/sh "$1" "$FIXTURE_SYSTEM_CONFIG"
+    ;;
+  *) exec /bin/sh "$@" ;;
 esac
 `,
       { mode: 0o755 },
     );
-    return Bun.spawnSync(["sh", join(pluginDir, "skills/review-loop/scripts/reviewer.sh"), worktree.path, ...args], {
-      env: { ...process.env, PATH: `${worktree.path}:${process.env.PATH}`, STARTUP_REPORT: report },
-    });
+    return Bun.spawnSync(
+      ["/bin/sh", join(pluginDir, "skills/review-loop/scripts/reviewer.sh"), worktree.path, ...args],
+      {
+        env: {
+          ...process.env,
+          PATH: `${worktree.path}:${process.env.PATH}`,
+          FIXTURE_SYSTEM_CONFIG: join(worktree.path, "system"),
+          STARTUP_REPORT: report,
+          MCP_SERVERS: JSON.stringify(servers),
+          ACCEPTS_OVERRIDES: String(acceptsOverrides),
+        },
+      },
+    );
   }
 
   test.each([{ args: ["review"] }, { args: ["resume", "thread-id", "review"] }])(
     "pins the reviewer flags for $args",
     ({ args }) => {
-      const result = launch('{"appServerVersion":"0.174.0","configRequirements":{"requirements":null}}', args);
+      const result = launch(startup, args, { "project.tools": {}, local_fs: { enabled: true } });
       expect(result.exitCode).toBe(0);
       const argv = result.stdout.toString().trimEnd().split("\n");
-      expect(argv.slice(3)).toEqual(["-s", "read-only", "-c", 'approval_policy="never"', "--ignore-rules", ...args]);
+      expect(argv.slice(3)).toEqual([
+        "-s",
+        "read-only",
+        "-c",
+        'approval_policy="never"',
+        "--ignore-rules",
+        "--disable",
+        "apps",
+        "--disable",
+        "plugins",
+        "--disable",
+        "hooks",
+        "--disable",
+        "skill_mcp_dependency_install",
+        "-c",
+        'mcp_servers={"project.tools"={enabled=false},"local_fs"={enabled=false}}',
+        ...args,
+      ]);
     },
   );
 
@@ -113,6 +172,13 @@ esac
     expect(result.exitCode).toBe(1);
     expect(result.stdout.toString()).toBe("");
     expect(result.stderr.toString()).toContain("Cannot verify read-only, never-approval reviewer execution");
+  });
+
+  test("refuses to launch while any inherited MCP server remains enabled", () => {
+    const result = launch(startup, ["review"], { writer: { enabled: true } }, false);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString()).toBe("");
+    expect(result.stderr.toString()).toContain("Cannot verify that the reviewer has no enabled MCP servers");
   });
 
   test("checks system rule discovery through a symlinked rules directory", () => {

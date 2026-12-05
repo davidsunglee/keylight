@@ -26,4 +26,13 @@ case "$(uname -s)" in
   *) echo 'Cannot verify system command rules on this platform. Use an approved macOS or Linux reviewer host.' >&2; exit 1 ;;
 esac
 
+if ! verified_args=$(bun "$scripts/reviewer-mcp.ts"); then
+  exit 1
+fi
+while IFS= read -r arg; do
+  set -- "$arg" "$@"
+done <<EOF
+$verified_args
+EOF
+
 exec codex exec -C "$PWD" -s read-only -c 'approval_policy="never"' --ignore-rules "$@"

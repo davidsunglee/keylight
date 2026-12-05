@@ -161,6 +161,10 @@ function isSupervisor(
   return supervisor?.pane === pane && (supervisor.session === undefined || supervisor.session === session);
 }
 
+function sameSupervisorSession(supervisor: Supervisor | undefined, session: string | undefined): boolean {
+  return session !== undefined && supervisor?.session === session;
+}
+
 function notesIn(stored: Stored, step: string): string[] {
   const notes = stored.notes?.[step];
   return typeof notes === "string" ? [notes] : [...(notes ?? [])];
@@ -523,8 +527,9 @@ export class TaskRecord {
     this.change((stored) => {
       const why = blocked(stored.supervisor);
       if (why) throw new TaskError(why);
-      if (stored.supervisor?.pane !== pane || stored.supervisor.session !== session)
-        stored.supervisor = { pane, session };
+      const previous = stored.supervisor;
+      if (previous && sameSupervisorSession(previous, session)) previous.pane = pane;
+      else if (previous?.pane !== pane || previous.session !== session) stored.supervisor = { pane, session };
     });
   }
 
@@ -532,8 +537,10 @@ export class TaskRecord {
   recordTold(pane: string, condition: string, session?: string): boolean {
     let told = false;
     this.change((stored) => {
-      if (!isSupervisor(stored.supervisor, pane, session)) return;
-      stored.supervisor.told = condition;
+      const supervisor = stored.supervisor;
+      if (!supervisor || (!isSupervisor(supervisor, pane, session) && !sameSupervisorSession(supervisor, session)))
+        return;
+      supervisor.told = condition;
       told = true;
     });
     return told;
@@ -561,8 +568,10 @@ export class TaskRecord {
       if (!delivered) return;
       stored.permissionReports = { ...stored.permissionReports, [step]: id };
       const supervisor = stored.supervisor;
-      if (isSupervisor(supervisor, pane, session))
+      if (supervisor && (isSupervisor(supervisor, pane, session) || sameSupervisorSession(supervisor, session))) {
         supervisor.permissionReports = { ...supervisor.permissionReports, [step]: id };
+        supervisor.told ??= `${step}:permission:${id}`;
+      }
     });
   }
 
