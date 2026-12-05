@@ -44,6 +44,32 @@ describe("TaskRecord", () => {
     expect(reread.step("research")).toMatchObject({ status: "open", session: { harness: "claude", id: "abc" } });
   });
 
+  test("an in-flight hold or release stays bound to the opening it resolved", () => {
+    using folder = tempDir();
+    const runner = TaskRecord.create(folder.path, TARGET, settings)!;
+    const name = "research-questions";
+    const pane = "block:runner";
+    const session = { harness: "claude", id: "s" } as const;
+    runner.takeRunner(pane, () => null);
+    runner.openStep(name, session, { pane });
+    const supervisor = TaskRecord.open(folder.path)!;
+    const targeted = supervisor.step(name)!.occurrence;
+    const working = () => ({ is: "working" as const });
+    runner.finishStep(name);
+    expect(() => supervisor.setHold(name, targeted, settings, supervisor.runner, working)).toThrow(
+      "no longer the targeted open step",
+    );
+    runner.openStep(name, session, { pane });
+    expect(runner.step(name)?.occurrence).not.toBe(targeted);
+    expect(() => supervisor.setHold(name, targeted, settings, undefined, working)).toThrow(
+      "no longer the targeted open step",
+    );
+    expect(() => supervisor.setHold(name, targeted, settings, supervisor.runner, working)).toThrow(
+      "no longer the targeted open step",
+    );
+    expect(runner.step(name)?.heldAt).toBeUndefined();
+  });
+
   test("the file groups each step's session and the task worktree", () => {
     using folder = tempDir();
     const record = TaskRecord.create(folder.path, TARGET, settings)!;
@@ -57,7 +83,12 @@ describe("TaskRecord", () => {
       ...TARGET,
       taskWorktree: { path: "/worktree", baseCommit: "123" },
       steps: {
-        tdd: { status: "open", changedAt: at, session: { harness: "codex", id: "abc" } },
+        tdd: {
+          status: "open",
+          changedAt: at,
+          occurrence: expect.any(String),
+          session: { harness: "codex", id: "abc" },
+        },
         worktree: { status: "done", changedAt: at },
       },
       notes: { pr: ["Mention the migration"] },

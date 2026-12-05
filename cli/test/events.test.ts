@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, eventReader, readEvents, type StepEvent } from "../events";
+import { appendEvent, eventReader, type StepEvent } from "../events";
 import { HARNESSES, type HookKind } from "../harness";
 import { writeRecord, writeWorkflows } from "./run-support";
 import { FIXTURES, keylight, pipedStdin, scopedEnv, tempDir, tempRepo } from "./support";
@@ -17,10 +17,10 @@ describe("the event log", () => {
     appendEvent(folder.path, "tdd", { event: "launch", session: "s1", prompted: true });
     appendFileSync(join(folder.path, ".keylight-events", "tdd.jsonl"), '{"at":"x","event":"prom\n["not an event"]\n');
     appendEvent(folder.path, "tdd", { event: "delivery", session: "s1" });
-    const events = readEvents(folder.path, "tdd");
+    const events = eventReader(folder.path, "tdd")();
     expect(kinds(events)).toEqual(["launch", "delivery"]);
     expect(events[0]).toMatchObject({ session: "s1", prompted: true, at: expect.stringMatching(/^\d{4}-/) });
-    expect(readEvents(folder.path, "research")).toEqual([]);
+    expect(eventReader(folder.path, "research")()).toEqual([]);
   });
 
   test("is read again only once its size has changed", () => {
@@ -57,7 +57,7 @@ describe("keylight step event", () => {
       using _stdin = pipedStdin("not json");
       expect((await keylight("step", "event", "tool-end")).code).toBe(0);
     }
-    const events = readEvents(folder.path, "tdd");
+    const events = eventReader(folder.path, "tdd")();
     expect(events.map(({ at: _, ...rest }) => rest)).toEqual([
       { event: "prompt", session: "thread-1", by: "person" },
       { event: "turn-end", background: 0 },
@@ -179,16 +179,16 @@ describe("keylight step deliver", () => {
       stderr:
         "keylight: research-questions is not finished: no research-questions document was written to the task folder. Put that right, then deliver it again.\n",
     });
-    expect(readEvents(folder, "research-questions")).toEqual([]);
+    expect(eventReader(folder, "research-questions")()).toEqual([]);
 
     appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
     expect(await keylight("step", "deliver")).toEqual({
       code: 0,
       stdout:
-        "research-questions is delivered. keylight concludes it once this turn ends, or, if the person has typed into this session, once they have also handed it back with keylight step release.\n",
+        "research-questions is delivered. keylight concludes it once this turn ends and any hold is cleared with keylight step release research-questions.\n",
       stderr: "",
     });
-    expect(readEvents(folder, "research-questions")).toEqual([
+    expect(eventReader(folder, "research-questions")()).toEqual([
       { at: expect.any(String), event: "delivery", session: "s1" },
     ]);
   });
@@ -203,7 +203,7 @@ describe("keylight step deliver", () => {
     expect((await keylight("step", "deliver")).stdout).toBe(
       "tdd is delivered. Once this turn ends, it waits for the person to confirm it in the supervisor.\n",
     );
-    expect(readEvents(folder, "tdd")[0]).toMatchObject({ event: "delivery", session: "thread-9" });
+    expect(eventReader(folder, "tdd")()[0]).toMatchObject({ event: "delivery", session: "thread-9" });
   });
 
   test("tells an interactive step that asks no answer it concludes at turn end, without a release", async () => {

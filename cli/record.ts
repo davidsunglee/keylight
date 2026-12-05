@@ -26,7 +26,7 @@ export interface StepSession {
 
 /**
  * What an open step's supervised run is waiting for. The step's runner keeps it
- * current; a release also records it, derived the same way, with the release.
+ * current. A hold or release also records the resulting state.
  */
 export type StepState =
   | { is: "working" }
@@ -34,7 +34,7 @@ export type StepState =
   | { is: "waiting" }
   /** An interactive step its session delivered at `at`, awaiting the person's answer. */
   | { is: "delivered"; at: string }
-  /** An autonomous step the person typed into, which waits for them to hand it back; `delivered` once it has finished. */
+  /** An explicitly held autonomous step, with `delivered` once its delivery is ready. */
   | { is: "held"; delivered: boolean }
   /** An autonomous session that stopped without delivering. */
   | { is: "stalled" }
@@ -56,23 +56,24 @@ export interface StepAnswer {
 export interface StepRecord {
   status: "open" | "done";
   changedAt: string;
+  /** Identifies this opening of the step across runner and session replacements. */
+  occurrence?: string;
   session?: StepSession;
   state?: StepState;
   /** Identifies the run that reported the current problem. */
   problemAt?: string;
   /** Kept once the step is done, to say whether the person's answer ended it. */
   answer?: StepAnswer;
-  /** When the person last handed a held step back, through `keylight step release`. */
-  releasedAt?: string;
+  heldAt?: string;
 }
 
-/** What the person said about a step that a runner resuming its session keeps. */
-export type PersonsWord = Pick<StepRecord, "answer" | "releasedAt">;
+export type StepProgress = Pick<StepRecord, "answer" | "heldAt" | "occurrence">;
 
 /** The pane whose supervised runner drives the task, or, without a pane, one being opened since `since`. */
 export interface Runner {
   pane?: string;
   since: string;
+  step?: string;
 }
 
 /** The pane of the session supervising the task, and the condition `keylight task wait` last reported to it. */
@@ -188,7 +189,7 @@ function forgetReopened(stored: Stored, step: string) {
 }
 
 /** Runs `action` holding the folder's lock, which every change to the record takes for its read and write. */
-function withRecordLock<T>(folder: string, action: () => T): T {
+export function withRecordLock<T>(folder: string, action: () => T): T {
   const lock = join(folder, LOCK_FILE);
   for (;;) {
     try {
@@ -313,7 +314,9 @@ export class TaskRecord {
   }
 
   step(name: string): StepRecord | undefined {
-    return this.stored.steps[name];
+    const step = this.stored.steps[name];
+    // Older task records can still cache a hold inferred from prompts.
+    return step?.state?.is === "held" && !step.heldAt ? { ...step, state: undefined } : step;
   }
 
   get runner(): Runner | undefined {
@@ -417,16 +420,29 @@ export class TaskRecord {
   /**
    * Opens a step in a session, which takes the notes its opening carries, so a
    * note reaches one session; a note kept since the session was prepared
-   * waits for the step's next one. A runner resuming the session keeps what
-   * the person said about it: the answer that sent it back, which tells its
-   * deliveries since from the ones the person has seen, and the last release,
-   * which tells a hold since from one already handed back. A new session
-   * forgets the pane the step's old one was reopened in.
+   * waits for the step's next one. Recovery keeps the open step's identity,
+   * answer and hold, even when it needs a different session.
    */
-  openStep(name: string, session: StepSession, kept: PersonsWord = {}, taken: string[] = []) {
+  openStep(
+    name: string,
+    session: StepSession,
+    { continuing = false, taken = [], pane }: { continuing?: boolean; taken?: string[]; pane?: string } = {},
+  ) {
     this.change((stored) => {
-      if (stored.steps[name]?.session?.id !== session.id) forgetReopened(stored, name);
-      stored.steps[name] = { status: "open", changedAt: now(), session, ...kept };
+      const previous = stored.steps[name];
+      if (previous?.session?.id !== session.id) forgetReopened(stored, name);
+      const kept = continuing && previous?.status === "open" ? previous : undefined;
+      stored.steps[name] = {
+        status: "open",
+        changedAt: now(),
+        session,
+        occurrence: kept ? kept.occurrence : crypto.randomUUID(),
+        answer: kept?.answer,
+        heldAt: kept?.heldAt,
+        state: kept?.state,
+        problemAt: kept?.problemAt,
+      };
+      if (pane && stored.runner?.pane === pane) stored.runner.step = name;
       dropTaken(stored, name, taken);
       stored.stopped = undefined;
     });
@@ -447,9 +463,10 @@ export class TaskRecord {
     }));
   }
 
-  recordState(name: string, state: StepState) {
+  recordState(name: string, state: StepState, observed?: StepRecord) {
     this.change((stored) => {
       const step = stored.steps[name];
+      if (observed && (step?.heldAt !== observed.heldAt || step?.occurrence !== observed.occurrence)) return false;
       const problemAt = state.is === "problem" ? (stored.runner?.since ?? step?.problemAt ?? now()) : undefined;
       stored.steps[name] = { status: "open", changedAt: now(), ...step, state, problemAt };
     });
@@ -459,21 +476,46 @@ export class TaskRecord {
     this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, answer: { outcome, at: now() } }));
   }
 
-  /** Records the person's release with the step's state once released, so no reader sees the hold it lifted. */
-  recordRelease(name: string, released: (word: PersonsWord) => StepState) {
-    this.changeStep(name, (step) => {
-      const releasedAt = now();
-      return { status: "open", changedAt: now(), ...step, releasedAt, state: released({ ...step, releasedAt }) };
+  setHold(
+    name: string,
+    occurrence: string | undefined,
+    settings: Settings,
+    liveRunner: Runner | undefined,
+    stateOf: (step: StepRecord) => StepState,
+  ): boolean {
+    let changed = false;
+    this.change((stored) => {
+      const step = stored.steps[name];
+      const workflow = resolveWorkflow(settings, stored.workflow, stored.profile);
+      const current = workflow.steps.find(({ name }) => stored.steps[name]?.status !== "done");
+      if (current?.name !== name || step?.status !== "open" || step.occurrence !== occurrence)
+        throw new TaskError(`${name} is no longer the targeted open step.`);
+      if (current.step.mode !== "headless") throw new TaskError(`${name} is interactive.`);
+      const runner = stored.runner;
+      if (
+        liveRunner &&
+        (runner?.pane !== liveRunner.pane || runner?.since !== liveRunner.since || runner?.step !== name)
+      )
+        throw new TaskError(`${name} has no live supervised runner.`);
+      if (Boolean(step.heldAt) === Boolean(liveRunner)) return false;
+      step.heldAt = liveRunner ? now() : undefined;
+      step.state = stateOf(step);
+      changed = true;
     });
+    return changed;
   }
 
-  finishStep(name: string) {
-    this.changeStep(name, (step) => ({
-      status: "done",
-      changedAt: now(),
-      ...(step?.session && { session: step.session }),
-      ...(step?.answer && { answer: step.answer }),
-    }));
+  finishStep(name: string, ready: (step: StepRecord | undefined) => boolean = () => true) {
+    this.change((stored) => {
+      const step = stored.steps[name];
+      if (!ready(step)) return false;
+      stored.steps[name] = {
+        status: "done",
+        changedAt: now(),
+        ...(step?.session && { session: step.session }),
+        ...(step?.answer && { answer: step.answer }),
+      };
+    });
   }
 
   /**
@@ -643,14 +685,16 @@ export class TaskRecord {
   /**
    * Applies one change to the record as it is on disk, holding the lock, so a
    * change another process made meanwhile is kept. A change that throws writes
-   * nothing.
+   * nothing. Returning false leaves the record as read.
    */
-  private change(apply: (stored: Stored) => void) {
-    if (this.dryRun) return apply(this.stored);
+  private change<T>(apply: (stored: Stored) => T) {
+    if (this.dryRun) {
+      apply(this.stored);
+      return;
+    }
     withRecordLock(this.folder, () => {
       const stored = structuredClone(readStored(this.folder) ?? this.stored);
-      apply(stored);
-      writeStored(this.folder, stored);
+      if (apply(stored) !== false) writeStored(this.folder, stored);
       this.stored = stored;
     });
   }

@@ -69,21 +69,25 @@ describe("what a task needs", () => {
     writeRecord(repo, {}, { workflow: "two" });
     const record = readRecord(repo);
     record.takeRunner("block:runner", () => null);
-    record.openStep("research", { harness: "claude" });
+    record.openStep("research", { harness: "claude" }, { pane: "block:runner" });
     const condition = (state: StepState) => {
       record.recordState("research", state);
       return conditionOf(repo, () => true);
     };
+    const settings = loadSettings(repo.configDir);
+    const occurrence = record.step("research")?.occurrence;
+    record.setHold("research", occurrence, settings, record.runner, () => ({ is: "held", delivered: false }));
+    const heldAt = record.step("research")?.heldAt;
     expect(condition({ is: "held", delivered: false })).toEqual({
-      key: "research:held:",
-      line: "research is held in pane block:runner: the person typed into it, so it waits for them to hand it back.",
-      next: "keylight step release",
+      key: `research:held:${heldAt}`,
+      line: "research is held in pane block:runner.",
+      next: "keylight step release research",
     });
     expect(condition({ is: "held", delivered: true })).toMatchObject({
-      key: "research:held:delivered:",
-      line: expect.stringMatching(/, and it has delivered\.$/),
+      key: `research:held:${heldAt}:delivered`,
+      line: "research is held in pane block:runner and has delivered.",
     });
-    expect(condition({ is: "stalled" })).toMatchObject({ key: "research:stalled:", next: "keylight step answer done" });
+    expect(condition({ is: "stalled" })).toMatchObject({ key: "research:stalled", next: "keylight step answer done" });
     expect(condition({ is: "not-started" })).toMatchObject({ key: "research:not-started" });
     expect(condition({ is: "permission", request: "Bash·1" })).toEqual({
       key: "research:permission:Bash·1",
@@ -99,28 +103,31 @@ describe("what a task needs", () => {
     });
   });
 
-  test("a hold or stall after a release, or another request, is news again, and one that stands is not", async () => {
+  test("a new hold or permission request changes the condition key", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeWorkflows(repo, TWO);
     writeRecord(repo, {}, { workflow: "two" });
     const record = readRecord(repo);
     record.takeRunner("block:runner", () => null);
-    record.openStep("research", { harness: "claude" });
+    record.openStep("research", { harness: "claude" }, { pane: "block:runner" });
     const key = (state: StepState) => {
       record.recordState("research", state);
       return conditionOf(repo, () => true)?.key;
     };
+    const settings = loadSettings(repo.configDir);
+    const occurrence = record.step("research")?.occurrence;
+    const setHold = (held: boolean) =>
+      record.setHold("research", occurrence, settings, held ? record.runner : undefined, () =>
+        held ? { is: "held", delivered: false } : { is: "working" },
+      );
+    setHold(true);
     const held = key({ is: "held", delivered: false });
     key({ is: "permission", request: "Bash·1" });
     expect(key({ is: "held", delivered: false })).toBe(held);
-    record.recordRelease("research", () => ({ is: "working" }));
-    expect(key({ is: "held", delivered: false })).not.toBe(held);
-
-    const stalled = key({ is: "stalled" });
-    expect(key({ is: "stalled" })).toBe(stalled);
+    setHold(false);
     await Bun.sleep(2);
-    record.recordRelease("research", () => ({ is: "working" }));
-    expect(key({ is: "stalled" })).not.toBe(stalled);
+    setHold(true);
+    expect(key({ is: "held", delivered: false })).not.toBe(held);
 
     const asking = key({ is: "permission", request: "Bash·1" });
     expect(key({ is: "permission", request: "Bash·2" })).not.toBe(asking);
@@ -197,8 +204,9 @@ describe.serial("keylight task wait", () => {
     writeWorkflows(repo, TWO);
     writeRecord(repo, {}, { workflow: "two" });
     const record = readRecord(repo);
-    record.takeRunner(rex.standIn(), () => null);
-    record.openStep("research", { harness: "claude" });
+    const pane = rex.standIn();
+    record.takeRunner(pane, () => null);
+    record.openStep("research", { harness: "claude" }, { pane });
     record.recordSupervisor(SUPERVISOR, () => null);
     return record;
   }
@@ -263,7 +271,7 @@ describe.serial("keylight task wait", () => {
     appendEvent(folder, "research", { event: "permission-prompt", id: "second" });
     appendEvent(folder, "research", { event: "tool-end", request: "unrelated" });
     appendEvent(folder, "research", { event: "turn-end", background: 0 });
-    appendEvent(folder, "research", { event: "launch", prompted: true, pane: "block:new", fresh: true });
+    appendEvent(folder, "research", { event: "launch", prompted: true, pane: "block:new" });
     record.finishStep("research");
     record.openStep("tdd", { harness: "claude" });
 
@@ -409,15 +417,15 @@ describe.serial("keylight task wait", () => {
     using rex = fakeRex(repo.home);
     using _pane = inSupervisor();
     const record = supervisedTask(repo, rex);
-    const held = `research is held in pane ${record.runner?.pane}: the person typed into it, so it waits for them to hand it back.\nNext:  keylight step release\n`;
-    record.recordState("research", { is: "held", delivered: false });
+    const held = `research is held in pane ${record.runner?.pane}.\nNext:  keylight step release research\n`;
+    expect((await keylight("step", "hold", "research")).code).toBe(0);
     expect((await keylight("task", "wait")).stdout).toBe(held);
 
     const waiting = keylight("task", "wait");
-    expect((await keylight("step", "release")).code).toBe(0);
+    expect((await keylight("step", "release", "research")).code).toBe(0);
     expect(await stillPending(waiting)).toBe(true);
     expect(readRecord(repo).supervisor?.told).toBe("research:working");
-    record.recordState("research", { is: "held", delivered: false });
+    expect((await keylight("step", "hold", "research")).code).toBe(0);
     expect((await waiting).stdout).toBe(held);
   });
 

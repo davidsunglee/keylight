@@ -136,6 +136,7 @@ export interface SessionRun {
   session: PreparedSession;
   /** Whether the session resumes the step's recorded one. */
   resumed: boolean;
+  fresh: boolean;
   /** The notes `session` carries, which the step's first launch takes, whether of `session` or a resumption. */
   notes: string[];
   /** The step's environment, with what the harness reads on top. */
@@ -145,12 +146,8 @@ export interface SessionRun {
   ctx: RunContext;
   /** The step's recorded session prepared for resuming, with `message` first and then the `notes` it takes. */
   resumption(id: string, message: string, notes: string[]): PreparedSession;
-  /**
-   * Checks the evidence, then settles the step by the answer: done, done and
-   * stopping, or left open. Without one, a manual run's interactive step asks
-   * at the terminal.
-   */
-  conclude(answer?: Answer): Outcome;
+  checkEvidence(): string | null;
+  conclude(): Outcome;
 }
 
 /** What differs between a manual run and a supervised one. The loop and its steps never ask which it is. */
@@ -309,19 +306,11 @@ function printDryRun(cwd: string, session: PreparedSession) {
   console.log(`  ${prefix}${shellQuote(session.argv)}`);
 }
 
-function concludeStep(
-  name: string,
-  step: Step,
-  ctx: RunContext,
-  cwd: string,
-  next: string | undefined,
-  given: Answer | undefined,
-): Outcome {
+function concludeStep(name: string, step: Step, ctx: RunContext, cwd: string, next: string | undefined): Outcome {
   const problem = missingEvidence(name, step, ctx, cwd);
   if (problem) return { problem };
   const noteFor = next && noteTarget(name, ctx);
-  const answer: Answer =
-    given ?? (asksPerson(step) ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" });
+  const answer: Answer = asksPerson(step) ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" };
   // Left as started, so the next run resumes this session instead of moving on.
   if (answer.outcome === "open") return "open";
   if (answer.note && noteFor) ctx.record.keepNote(noteFor, answer.note);
@@ -353,7 +342,7 @@ const manualRun: RunMode = {
       return { problem: "it is interactive, and there is no terminal for its session" };
     const startupProblem = sessionStartupProblem(session, { cwd, env });
     if (startupProblem) return { problem: startupProblem };
-    ctx.record.openStep(name, { harness: launch.harness, id: session.id }, {}, notes);
+    ctx.record.openStep(name, { harness: launch.harness, id: session.id }, { taken: notes });
     const result = await HARNESSES[launch.harness].run(session, { cwd, env, log: () => logFile(ctx, name) });
     if (result.id) ctx.record.recordSession(name, result.id);
     return result.problem ?? conclude();
@@ -392,6 +381,7 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
     cwd,
     session,
     resumed: request.resume !== undefined,
+    fresh: run.entry === "fresh",
     notes,
     env,
     next: run.next,
@@ -406,7 +396,8 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
           step,
         ),
       ),
-    conclude: (answer) => concludeStep(name, step, ctx, cwd, run.next, answer),
+    checkEvidence: () => missingEvidence(name, step, ctx, cwd),
+    conclude: () => concludeStep(name, step, ctx, cwd, run.next),
   });
 }
 

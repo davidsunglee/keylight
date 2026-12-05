@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Observation, StepEvent } from "../events";
-import type { PersonsWord } from "../record";
+import type { StepProgress } from "../record";
 import type { Step } from "../settings";
 import { deriveStepState } from "../track";
 import { scopedEnv } from "./support";
@@ -27,8 +27,8 @@ const permission = (request: string, agent?: string) =>
 const toolEnd = (request: string, agent?: string) =>
   at({ event: "tool-end", session: "s", request, ...(agent && { agent }) });
 const permissionPrompt = (id: string) => at({ event: "permission-prompt", session: "s", id });
-const answer = (outcome: "done" | "done-stop" | "open"): PersonsWord => ({ answer: { outcome, at: tick() } });
-const release = (): PersonsWord => ({ releasedAt: tick() });
+const answer = (outcome: "done" | "done-stop" | "open"): StepProgress => ({ answer: { outcome, at: tick() } });
+const hold = (): StepProgress => ({ heldAt: tick() });
 
 /** A launched session whose opening message has arrived. */
 const started = () => [launch("s"), prompt()];
@@ -112,50 +112,56 @@ describe("deriveStepState", () => {
 });
 
 describe("holding an autonomous step", () => {
-  test("the person typing holds it, and the opening message and harness-written prompts do not", () => {
-    expect(deriveStepState([...started(), prompt("harness"), turnEnd(1)], autonomous).state).toEqual({
-      is: "working",
-    });
-    expect(deriveStepState([...started(), prompt()], autonomous).state).toEqual({ is: "held", delivered: false });
-    expect(deriveStepState([...started(), prompt()], interactive).state).toEqual({ is: "working" });
-    const resumed = [...started(), turnEnd(), launch("s"), prompt()];
-    expect(deriveStepState(resumed, autonomous).state).toEqual({ is: "working" });
+  test("ordinary and harness prompts track the turn without holding the step", () => {
+    for (const by of ["person", "harness"] as const) {
+      const working = [...started(), delivery(), turnEnd(), prompt(by)];
+      expect(deriveStepState(working, autonomous).conclude).toBeUndefined();
+      expect(deriveStepState([...working, turnEnd()], autonomous).conclude).toBe("done");
+    }
   });
 
-  test("a hold keeps a finished session open until a release, which concludes it once its turn has ended", () => {
-    const steered = [...started(), prompt(), delivery(), turnEnd()];
-    expect(deriveStepState(steered, autonomous)).toEqual({ state: { is: "held", delivered: true }, session: "s" });
-    expect(deriveStepState(steered, autonomous, release())).toMatchObject({ conclude: "done" });
-
-    const busy = [...started(), prompt(), delivery(), turnEnd(), prompt()];
-    const released = release();
-    expect(deriveStepState(busy, autonomous, released).conclude).toBeUndefined();
-    expect(deriveStepState([...busy, turnEnd()], autonomous, released).conclude).toBe("done");
-    expect(deriveStepState([...busy, prompt(), turnEnd()], autonomous, released).state).toEqual({
-      is: "held",
-      delivered: true,
+  test("release waits for an active follow-up turn and keeps its earlier delivery", () => {
+    const delivered = [...started(), delivery(), turnEnd()];
+    const held = hold();
+    expect(deriveStepState(delivered, autonomous, held)).toMatchObject({
+      state: { is: "held", delivered: true },
+      awaitingRelease: true,
     });
+    expect(deriveStepState(delivered, autonomous).conclude).toBe("done");
+
+    const busy = [...delivered, prompt()];
+    expect(deriveStepState(busy, autonomous, held).awaitingRelease).toBeUndefined();
+    expect(deriveStepState(busy, autonomous).conclude).toBeUndefined();
+    const promptedAgain = [...busy, turnEnd(), prompt()];
+    expect(deriveStepState(promptedAgain, autonomous).conclude).toBeUndefined();
+    expect(deriveStepState([...promptedAgain, turnEnd()], autonomous).conclude).toBe("done");
   });
 
-  test("a release before the delivery re-arms the step, and typing after it holds the step again", () => {
-    const steered = [...started(), prompt()];
-    const released = release();
-    expect(deriveStepState(steered, autonomous, released).state).toEqual({ is: "working" });
-    expect(deriveStepState([...steered, delivery(), turnEnd()], autonomous, released).conclude).toBe("done");
-    expect(deriveStepState([...steered, prompt()], autonomous, released).state).toEqual({
-      is: "held",
-      delivered: false,
+  test("a held delivery stands after exit and across a resumed launch", () => {
+    const held = hold();
+    const delivered = [...started(), delivery(), turnEnd()];
+    const quit = at({ event: "exit", session: "s", code: 0 });
+    expect(deriveStepState([...delivered, quit], autonomous, held)).toMatchObject({
+      state: { is: "held", delivered: true },
+      awaitingRelease: true,
     });
+    expect(deriveStepState([...started(), delivery(), quit], autonomous, held).awaitingRelease).toBe(true);
+    const resume = at({ event: "launch", session: "s", prompted: true, resumed: true });
+    expect(
+      deriveStepState([...delivered, prompt(), resume, prompt(), turnEnd()], autonomous, held).awaitingRelease,
+    ).toBe(true);
+    expect(deriveStepState([...delivered, quit], autonomous, held).conclude).toBeUndefined();
+    expect(deriveStepState([...delivered, quit], autonomous).conclude).toBe("done");
   });
 
-  test("a hold survives a resume, and quitting a delivered session concludes it", () => {
-    const steered = [...started(), prompt(), turnEnd()];
-    const resumed = [...steered, launch("s"), prompt(), delivery(), turnEnd()];
-    expect(deriveStepState(resumed, autonomous).state).toEqual({ is: "held", delivered: true });
-    const quit = [...resumed, at({ event: "exit", session: "s", code: 0 })];
-    expect(deriveStepState(quit, autonomous).conclude).toBe("done");
-    const fresh = [...steered, at({ event: "launch", session: "s", prompted: true, fresh: true }), prompt()];
-    expect(deriveStepState(fresh, autonomous).state).toEqual({ is: "working" });
+  test("replay starts at the current opening even when a rerun resumes the same session", () => {
+    const prior = [...started(), delivery(), turnEnd()];
+    const occurrence = "new-opening";
+    const fresh = at({ event: "launch", session: "s", prompted: true, occurrence });
+    expect(deriveStepState(prior, autonomous, { occurrence }).conclude).toBeUndefined();
+    expect(deriveStepState([...prior, fresh, prompt(), turnEnd()], autonomous, { occurrence }).state).toEqual({
+      is: "stalled",
+    });
   });
 });
 
@@ -165,10 +171,7 @@ describe("a session that stops or never starts", () => {
     expect(deriveStepState([...started(), turnEnd(2)], autonomous).state).toEqual({ is: "working" });
     const returned = [...started(), turnEnd(), prompt("harness")];
     expect(deriveStepState(returned, autonomous).state).toEqual({ is: "working" });
-    expect(deriveStepState([...started(), turnEnd(), prompt()], autonomous).state).toEqual({
-      is: "held",
-      delivered: false,
-    });
+    expect(deriveStepState([...started(), turnEnd(), prompt()], autonomous).state).toEqual({ is: "working" });
   });
 
   test("an interactive turn that ends with no delivery waits for the person in its pane", () => {
@@ -199,7 +202,7 @@ describe("a session that stops or never starts", () => {
     const steered = [...started(), prompt(), turnEnd()];
     const resumed = launch("s");
     const later = Date.parse(resumed.at) + NOT_STARTED_AFTER_MS;
-    expect(deriveStepState([...steered, resumed], autonomous, {}, later).state).toEqual({ is: "not-started" });
+    expect(deriveStepState([...steered, resumed], autonomous, hold(), later).state).toEqual({ is: "not-started" });
     const quit = [launch("s"), at({ event: "exit", session: "s", code: 0 })];
     expect(deriveStepState(quit, interactive, {}, Date.parse(quit[0]!.at) + NOT_STARTED_AFTER_MS).state).toEqual({
       is: "delivered",

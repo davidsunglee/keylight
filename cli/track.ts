@@ -2,8 +2,8 @@
 // log. The runner keeps no state of its own: a runner that replaces another
 // reads the same log and reaches the same conclusion.
 
-import { eventReader, type StepEvent } from "./events";
-import type { PersonsWord, StepState, TaskRecord } from "./record";
+import type { eventReader, StepEvent } from "./events";
+import type { StepProgress, StepState, TaskRecord } from "./record";
 import { asksPerson, type Step } from "./settings";
 
 /** How often the runner and `keylight task wait` look again. */
@@ -22,6 +22,8 @@ export interface Derived {
   session?: string;
   /** How the runner concludes the step now: on its finished session, or on the person's word. */
   conclude?: "done" | "done-stop";
+  /** A delivery ready to conclude once its hold is released, even without a live session. */
+  awaitingRelease?: true;
 }
 
 /** What the latest launch's session has done. */
@@ -63,8 +65,7 @@ function endTurn(session: Launched, event: Extract<StepEvent, { event: "turn-end
   session.permissionPrompt = undefined;
 }
 
-/** Applies a hook's event to the session. Returns when the person typed it, for a prompt they typed. */
-function applyHook(session: Launched, event: StepEvent, standing: boolean): string | undefined {
+function applyHook(session: Launched, event: StepEvent, standing: boolean) {
   session.heard = true;
   session.idle = event.event === "turn-end";
   if (event.event === "prompt") {
@@ -73,7 +74,6 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean): stri
     else if (event.by !== "harness") {
       // Interrupting a permission prompt fires no hook, so the person's next prompt is the first sign it was answered.
       session.permissionPrompt = undefined;
-      return event.at;
     }
   } else if (event.event === "delivery") {
     session.delivered ||= standing;
@@ -81,26 +81,28 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean): stri
   } else if (event.event === "turn-end") endTurn(session, event);
   else if (event.event === "permission-prompt") session.permissionPrompt = event.id;
   else if (event.event === "tool-end") session.permissionPrompt = undefined;
-  return undefined;
 }
 
-/**
- * What the latest launch's session did, and when the person last typed into
- * the step's session in any launch. A launch starts the session's turn over,
- * so what an earlier launch's session said is superseded. A hold survives a
- * resume. A line naming another session is left out, and so is a delivery
- * the person sent back at `sentBack`.
- */
-function readLaunches(events: StepEvent[], sentBack: string | undefined) {
+function nextLaunch(event: Extract<StepEvent, { event: "launch" }>, previous: Launched | undefined): Launched {
+  const session = launched(event);
+  session.session = event.session;
+  if (event.resumed && previous && event.session === previous.session) {
+    session.delivered = previous.delivered;
+    session.finishedAt = previous.finishedAt;
+  }
+  return session;
+}
+
+function readLaunches(events: StepEvent[], occurrence: string | undefined, sentBack: string | undefined) {
   let latest = launched();
-  let typedAt: string | undefined;
+  let current = occurrence === undefined;
   for (const event of events) {
     if (event.event === "launch") {
-      latest = launched({ at: event.at, prompted: event.prompted });
-      latest.session = event.session;
-      if (event.fresh) typedAt = undefined;
+      current = event.occurrence === occurrence;
+      latest = nextLaunch(event, current ? latest : undefined);
       continue;
     }
+    if (!current) continue;
     latest.session ??= event.session;
     if (latest.session && event.session && event.session !== latest.session) continue;
     const standing = sentBack === undefined || event.at > sentBack;
@@ -108,9 +110,9 @@ function readLaunches(events: StepEvent[], sentBack: string | undefined) {
       latest.exit = { code: event.code, at: event.at, standing };
       // A session that has exited asks nothing, even one whose prompt the person dismissed without a hook.
       latest.permissionPrompt = undefined;
-    } else typedAt = applyHook(latest, event, standing) ?? typedAt;
+    } else applyHook(latest, event, standing);
   }
-  return { latest, typedAt };
+  return latest;
 }
 
 /** The state of a session that has neither concluded nor failed, before a permission request overlays it. */
@@ -135,39 +137,43 @@ function sessionEnd({ exit, finishedAt, delivered }: Launched, step: Step) {
   const quitAt = exit?.code === 0 && exit.standing ? exit.at : undefined;
   const endedAt = finishedAt ?? (step.mode !== "headless" || delivered ? quitAt : undefined);
   if (exit && exit.code !== 0 && !finishedAt)
-    return { quitAt, endedAt, problem: `the session exited with status ${exit.code}` };
+    return { endedAt, problem: `the session exited with status ${exit.code}` };
   if (quitAt !== undefined && endedAt === undefined)
-    return { quitAt, endedAt, problem: "the session exited without delivering" };
-  return { quitAt, endedAt };
+    return { endedAt, problem: "the session exited without delivering" };
+  return { endedAt };
 }
 
 /**
  * The step's state at `now` from its log and what the person said in the
  * record. An affirmative answer concludes the step whatever its session did.
  * A clean exit hands back an interactive step. An autonomous step requires
- * delivery, and concludes when its delivered session is idle and released or
- * has quit. An exit before that has a problem.
+ * delivery, an idle or exited session, and no hold.
  */
-export function deriveStepState(events: StepEvent[], step: Step, word: PersonsWord = {}, now = Date.now()): Derived {
-  const { answer, releasedAt = "" } = word;
+export function deriveStepState(
+  events: StepEvent[],
+  step: Step,
+  progress: StepProgress = {},
+  now = Date.now(),
+): Derived {
+  const { answer, heldAt, occurrence } = progress;
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
-  const { latest, typedAt } = readLaunches(events, sentBack);
+  const latest = readLaunches(events, occurrence, sentBack);
   const { session } = latest;
-  const { quitAt, endedAt, problem } = sessionEnd(latest, step);
-  const held = step.mode === "headless" && quitAt === undefined && typedAt !== undefined && typedAt > releasedAt;
+  const { endedAt, problem } = sessionEnd(latest, step);
+  const held = step.mode === "headless" && heldAt !== undefined;
   const state = restingState(latest, step, held, endedAt, now);
   if (answer && answer.outcome !== "open") return { state, session, conclude: answer.outcome };
   if (problem) return { state: { is: "problem", problem }, session };
-  const concludes = endedAt !== undefined && !asksPerson(step) && !held && (latest.idle || quitAt !== undefined);
-  if (concludes) return { state, session, conclude: "done" };
+  const ready = endedAt !== undefined && !asksPerson(step) && (latest.idle || latest.exit !== undefined);
+  if (ready && !held) return { state, session, conclude: "done" };
   const request = latest.permissionPrompt;
-  return { state: request ? { is: "permission", request } : state, session };
+  return { state: request ? { is: "permission", request } : state, session, ...(ready && { awaitingRelease: true }) };
 }
 
 const sameState = (a: StepState | undefined, b: StepState) => JSON.stringify(a) === JSON.stringify(b);
 
 export interface Tracking {
-  folder: string;
+  events: ReturnType<typeof eventReader>;
   name: string;
   step: Step;
   record: TaskRecord;
@@ -180,19 +186,18 @@ export interface Tracking {
  * Follows the step's log and what the person says in the record until the
  * step concludes, its session has failed, or the step needs a session while
  * none runs, as when the person sent back the delivery of a session they had
- * quit. A delivery waiting for the person's answer needs none. Keeps the
+ * quit. A delivery waiting for release or an answer needs no session. Keeps the
  * step's state and session id in the record current.
  */
-export async function trackStep({ folder, name, step, record, sessionRunning, report }: Tracking): Promise<Derived> {
-  const events = eventReader(folder, name);
+export async function trackStep({ events, name, step, record, sessionRunning, report }: Tracking): Promise<Derived> {
   for (;;) {
     record.reload();
     const recorded = record.step(name);
     const derived = deriveStepState(events(), step, recorded);
     if (derived.session && !recorded?.session?.id) record.recordSession(name, derived.session);
-    if (!sameState(recorded?.state, derived.state)) record.recordState(name, derived.state);
+    if (!sameState(recorded?.state, derived.state)) record.recordState(name, derived.state, recorded);
     report(derived.state);
-    const unattended = derived.state.is !== "delivered" && !sessionRunning();
+    const unattended = derived.state.is !== "delivered" && !derived.awaitingRelease && !sessionRunning();
     if (derived.conclude || derived.state.is === "problem" || unattended) return derived;
     await Bun.sleep(scaled(PASS_INTERVAL_MS));
   }

@@ -213,7 +213,7 @@ describe.serial("a note for the next step", () => {
       notes: ["Run the review on every phase"],
     });
 
-    readRecord(repo).openStep("implement-outline", { harness: "claude" }, {}, ["Run the review on every phase"]);
+    readRecord(repo).openStep("implement-outline", { harness: "claude" }, { taken: ["Run the review on every phase"] });
     expect(await stepFacts()).toEqual({ step: "implement-outline", status: "open" });
   });
 

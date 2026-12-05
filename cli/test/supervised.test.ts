@@ -4,9 +4,9 @@
 // handed. The test plays the supervisor and reads the task record.
 
 import { describe, expect, test } from "bun:test";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, readEvents } from "../events";
+import { appendEvent, eventReader } from "../events";
 import { readRecord, stepRecords, valueAfter, writeRecord } from "./run-support";
 import { delivers, PAIR, SUPERVISOR, supervised } from "./supervised-support";
 import { atTerminal, eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";
@@ -213,7 +213,8 @@ describe.serial("a supervised run", () => {
       stderr:
         "keylight: research-questions is not finished: no research-questions document was written to the task folder. Put that right, then deliver it again.\n",
     });
-    const events = () => readEvents(repo.folder("demo"), "research-questions").map(({ event }) => event);
+    const read = eventReader(repo.folder("demo"), "research-questions");
+    const events = () => read().map(({ event }) => event);
     await eventually(() => events().includes("turn-end"), "the turn to end");
     expect(events()).toEqual(["launch", "prompt", "turn-end"]);
     await eventually(() => stepRecords(repo)["research-questions"]?.state?.is === "stalled", "the step to stall");
@@ -251,7 +252,8 @@ describe.serial("a supervised run", () => {
     await eventually(() => harness.runs()[0], "the delivery");
     appendEvent(folder, "research-questions", { event: "delivery", session: "an-old-session" });
     harness.cue("stale");
-    await eventually(() => readEvents(folder, "research-questions").length === 5, "the stale turn end");
+    const read = eventReader(folder, "research-questions");
+    await eventually(() => read().length === 5, "the stale turn end");
     await Bun.sleep(300);
     expect(stepRecords(repo)["research-questions"]).toMatchObject({ status: "open", state: { is: "working" } });
 
@@ -311,7 +313,8 @@ describe.serial("a supervised run", () => {
     });
 
     await keylight("step", "open");
-    const events = () => readEvents(repo.folder("demo"), "research-questions").map(({ event }) => event);
+    const read = eventReader(repo.folder("demo"), "research-questions");
+    const events = () => read().map(({ event }) => event);
     await eventually(() => events().includes("prompt"), "the session to start");
     rex.close("block:fake-1");
     await eventually(() => !rex.alive("block:fake-1"), "the pane to close");
@@ -483,7 +486,7 @@ describe.serial("keylight task run --supervised", () => {
     expect(fixture.rex.splits()).toEqual([]);
   }, 30_000);
 
-  test.each(["delivered", "answered"] as const)(
+  test.each(["delivered", "answered", "implicitly held"] as const)(
     "a replacement runner concludes a %s step without a usable launch",
     async (finished) => {
       using repo = tempRepo({ tasks: ["demo"] });
@@ -498,11 +501,28 @@ describe.serial("keylight task run --supervised", () => {
       );
       const folder = repo.folder("demo");
       appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
-      if (finished === "delivered") {
+      if (finished === "answered") {
+        readRecord(repo).recordAnswer("research-questions", "done");
+      } else {
+        if (finished === "implicitly held") {
+          const file = join(folder, ".keylight.json");
+          const data = JSON.parse(readFileSync(file, "utf8"));
+          const prior = data.steps["research-questions"];
+          delete prior.occurrence;
+          prior.releasedAt = "2000-01-01T00:00:00.000Z";
+          prior.state = { is: "held", delivered: true };
+          writeFileSync(file, JSON.stringify(data));
+        }
+        appendEvent(folder, "research-questions", {
+          event: "launch",
+          prompted: true,
+          session: "s1",
+          occurrence: stepRecords(repo)["research-questions"]?.occurrence,
+        });
+        appendEvent(folder, "research-questions", { event: "prompt", session: "s1", by: "person" });
+        appendEvent(folder, "research-questions", { event: "prompt", session: "s1", by: "person" });
         appendEvent(folder, "research-questions", { event: "delivery", session: "s1" });
         appendEvent(folder, "research-questions", { event: "turn-end", session: "s1", background: 0 });
-      } else {
-        readRecord(repo).recordAnswer("research-questions", "done");
       }
 
       expect((await keylight("task", "run", "--supervised")).code).toBe(0);

@@ -1,8 +1,25 @@
-import type { Entity } from "../commands";
+import type { Command, Entity } from "../commands";
 import { TaskError } from "../errors";
 import { nextLine } from "../say";
 
 const TASK = { task: { value: "TASK", about: "the task, when several are linked here; KEYLIGHT_TASK" } };
+
+function holdCommand(action: "hold" | "release", summary: string, details: string[]): Command {
+  return {
+    summary,
+    args: "<step>",
+    options: TASK,
+    details,
+    run: async ({ config, task, positionals }) => {
+      if (positionals.length !== 1)
+        throw new TaskError(
+          `keylight step ${action} takes one step name.\n${nextLine(`keylight step ${action} --help`)}`,
+        );
+      const [{ loadSettings }, { setStepHold }] = await Promise.all([import("../settings"), import("../supervised")]);
+      return setStepHold(config, loadSettings(config.configDir), task, positionals[0]!, action === "hold");
+    },
+  };
+}
 
 export const step: Entity = {
   commands: {
@@ -54,18 +71,12 @@ export const step: Entity = {
         return answerStep(config, loadSettings(config.configDir), task, positionals[0] ?? "");
       },
     },
-    release: {
-      summary: "hand a held autonomous step back, so it concludes once it delivers",
-      options: TASK,
-      details: [
-        "Typing in an autonomous step's pane holds it: it is not concluded until the person hands it back, quits its session or answers done.",
-        "A released step concludes once it has delivered and its turn has ended, at once when that has already happened; typing again holds it again.",
-      ],
-      run: async ({ config, task }) => {
-        const [{ loadSettings }, { releaseStep }] = await Promise.all([import("../settings"), import("../supervised")]);
-        return releaseStep(config, loadSettings(config.configDir), task);
-      },
-    },
+    hold: holdCommand("hold", "hold the named running autonomous step", [
+      "The step can work and deliver while held. The hold survives runner and session restarts.",
+    ]),
+    release: holdCommand("release", "release the named held autonomous step", [
+      "The step concludes once it has delivered and its turn has ended. You can release it while its runner is down.",
+    ]),
     note: {
       summary: "leave a note for a later step's session",
       args: '"<text>"',

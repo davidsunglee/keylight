@@ -210,8 +210,7 @@ function hookReader(
 /**
  * How Claude Code opens a prompt it writes itself, when a sub-agent or a
  * background command returns. Nothing documents these, so a message they miss
- * reads as the person's, which holds an autonomous step for the person to
- * hand back rather than closing anything.
+ * reads as the person's for tracking the session's turn.
  */
 const CLAUDE_WRITES = ["<task-notification>", "<agent-message "];
 

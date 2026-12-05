@@ -18,7 +18,7 @@ describe.serial("help", () => {
     expect(help.stderr).toBe("");
     expect(help.stdout.split("\n").slice(0, 4)).toEqual([
       "keylight task       show · list · link · next · start · run · status · wait · worktree · scratch",
-      "keylight step       open · deliver · answer · release · note · reopen · event · gate",
+      "keylight step       open · deliver · answer · hold · release · note · reopen · event · gate",
       "keylight workflow   list",
       "keylight viewer     serve · stop · open · url",
     ]);
@@ -58,7 +58,8 @@ describe.serial("help", () => {
     expect(step).toStartWith("keylight step open    ");
     expect(step).toContain("\n       [--task TASK] [--take-over] [--workflow NAME]\nkeylight step deliver ");
     expect(step).toContain("\nkeylight step answer <done | done-stop | open>   ");
-    expect(step).toContain("\nkeylight step release   ");
+    expect(step).toContain("\nkeylight step hold <step>");
+    expect(step).toContain("\nkeylight step release <step>");
     expect(step).toContain("\nkeylight step event <prompt | turn-end | permission | permission-prompt | tool-end>   ");
     expect(step).toContain("\nkeylight step gate [step] <gate>   ");
     const viewer = (await keylight("viewer", "--help")).stdout;
