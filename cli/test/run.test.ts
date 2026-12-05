@@ -662,6 +662,7 @@ describe.serial("profiles", () => {
     expect(readRecord(repo).step("tdd")).toEqual({
       status: "open",
       changedAt: expect.any(String),
+      occurrence: expect.any(String),
       session: { harness: "codex" },
     });
   });

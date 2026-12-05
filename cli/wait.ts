@@ -26,7 +26,7 @@ export interface Condition {
 }
 
 function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, settings: Settings, pane: string) {
-  const { state = { is: "working" }, releasedAt = "", problemAt } = record.step(name) ?? {};
+  const { state = { is: "working" }, heldAt, problemAt } = record.step(name) ?? {};
   const key = `${name}:${state.is}`;
   if (state.is === "problem")
     return {
@@ -51,19 +51,8 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
       permissionPrompt: { step: name, id: state.request, pane },
     };
   }
-  return { key: key + occurrence(state, releasedAt), ...sessionCondition(name, step, state, pane) };
-}
-
-/**
- * Tells a held, stalled or asking state from the one the supervisor last heard
- * of. A hold or stall comes back only once the person has handed the step
- * back, so the last release names it; a held step that delivers is news too,
- * being ready to hand back.
- */
-function occurrence(state: StepState, releasedAt: string): string {
-  if (state.is === "held") return `${state.delivered ? ":delivered" : ""}:${releasedAt}`;
-  if (state.is === "stalled") return `:${releasedAt}`;
-  return "";
+  const hold = state.is === "held" ? `:${heldAt}${state.delivered ? ":delivered" : ""}` : "";
+  return { key: key + hold, ...sessionCondition(name, step, state, pane) };
 }
 
 /** What an open step's live session needs from the person, if anything, while it is neither delivered nor stopped. */
@@ -71,8 +60,8 @@ function sessionCondition(name: string, step: Step, state: StepState, pane: stri
   switch (state.is) {
     case "held":
       return {
-        line: `${name} is held in pane ${pane}: the person typed into it, so it waits for them to hand it back${state.delivered ? ", and it has delivered" : ""}.`,
-        next: "keylight step release",
+        line: `${name} is held in pane ${pane}${state.delivered ? " and has delivered" : ""}.`,
+        next: `keylight step release ${name}`,
       };
     case "stalled":
       return {

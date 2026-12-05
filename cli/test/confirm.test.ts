@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readEvents } from "../events";
+import { eventReader } from "../events";
 import type { Move } from "./fakes/harness";
 import { done, readRecord, statusFacts, stepRecords, valueAfter, writeRecord } from "./run-support";
 import { delivers, stillPending, supervised } from "./supervised-support";
@@ -168,7 +168,7 @@ describe.serial("confirming a step from the supervisor", () => {
     expect((await keylight("step", "answer", "done")).code).toBe(0);
     await eventually(() => stepRecords(repo)["structure-outline"]?.state?.is === "working", "the next step");
     expect(stepRecords(repo).tdd?.status).toBe("done");
-    expect(readEvents(repo.folder("demo"), "tdd").map(({ event }) => event)).not.toContain("delivery");
+    expect(eventReader(repo.folder("demo"), "tdd")().map(({ event }) => event)).not.toContain("delivery");
   }, 30_000);
 
   test("done-stop on the workflow's last step finishes the workflow", async () => {

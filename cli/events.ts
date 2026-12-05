@@ -1,16 +1,16 @@
 // A step's event log: <task folder>/.keylight-events/<step>.jsonl, one short
 // JSON line per thing a supervised session's hooks, its delivery or its runner
-// observed. Many writers append, each line in one write. The runner and
-// `keylight step release` read the step's state, and the supervisor's wait
+// observed. The runner and hold commands read the step's state, and the supervisor's wait
 // reads confirmed permission prompts. A line holds no prompt text or tool input.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type HookObservation, isHookKind, stepHarness } from "./harness";
+import { withRecordLock } from "./record";
 
 export type Observation =
   /** The runner started or resumed the session in its pane, with a message when `prompted`. */
-  | { event: "launch"; session?: string; pane?: string; prompted: boolean; fresh?: true }
+  | { event: "launch"; session?: string; pane?: string; prompted: boolean; occurrence?: string; resumed?: true }
   | HookObservation
   /** The session ran `keylight step deliver` with its evidence present. */
   | { event: "delivery"; session?: string }
@@ -24,8 +24,11 @@ const EVENTS_DIR = ".keylight-events";
 const logFile = (folder: string, step: string) => join(folder, EVENTS_DIR, `${step}.jsonl`);
 
 export function appendEvent(folder: string, step: string, observation: Observation) {
-  mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
-  appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
+  // A prompt and automatic completion must agree on which arrived first.
+  withRecordLock(folder, () => {
+    mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
+    appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
+  });
 }
 
 function parseLine(line: string): StepEvent | null {
@@ -38,7 +41,7 @@ function parseLine(line: string): StepEvent | null {
 }
 
 /** The step's events, oldest first. A line cut short or otherwise unreadable is skipped. */
-export function readEvents(folder: string, step: string): StepEvent[] {
+function readEvents(folder: string, step: string): StepEvent[] {
   const file = logFile(folder, step);
   if (!existsSync(file)) return [];
   return readFileSync(file, "utf8")

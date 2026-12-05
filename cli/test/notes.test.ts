@@ -41,13 +41,13 @@ describe("notes in the task record", () => {
     const carried = runner.notes("tdd");
     TaskRecord.open(folder.path)!.keepNote("tdd", "kept meanwhile");
 
-    runner.openStep("tdd", { harness: "claude" }, {}, carried);
+    runner.openStep("tdd", { harness: "claude" }, { taken: carried });
     const reread = TaskRecord.open(folder.path)!;
     expect(reread.notes("tdd")).toEqual(["kept meanwhile"]);
     expect(reread.notes("prd")).toEqual(["for another step"]);
 
-    reread.openStep("tdd", { harness: "claude" }, {}, ["kept meanwhile"]);
-    reread.openStep("prd", { harness: "claude" }, {}, ["for another step"]);
+    reread.openStep("tdd", { harness: "claude" }, { taken: ["kept meanwhile"] });
+    reread.openStep("prd", { harness: "claude" }, { taken: ["for another step"] });
     expect(JSON.parse(readFileSync(join(folder.path, ".keylight.json"), "utf8")).notes).toBeUndefined();
   });
 
@@ -76,7 +76,7 @@ describe("notes in the task record", () => {
     while (!finished) {
       runner.reload();
       const carried = runner.notes("tdd");
-      runner.openStep("tdd", { harness: "claude" }, {}, carried);
+      runner.openStep("tdd", { harness: "claude" }, { taken: carried });
       delivered.push(...carried);
       if (carried.length) opensTakingNotes++;
       await Bun.sleep(1);

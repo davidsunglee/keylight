@@ -112,7 +112,7 @@ A supervised run's runner opening the next step's pane as it exits.
 The last step's session, which a supervised run keeps open in its pane once the step is done, for follow-up work, until the person quits it or the task continues on another workflow.
 
 **Hold**:
-The state of an autonomous step the person typed into. They hand it back with `keylight step release` or by quitting its session after it delivers. An answer of done concludes the step once its evidence is present.
+The person's recorded request to delay automatic completion of a named autonomous step. It stays in effect across runner, session and supervisor changes. Release hands the step back to automatic completion. An affirmative answer can conclude it once its evidence is present.
 _Avoid_: pause, steer lock
 
 **Stall**:

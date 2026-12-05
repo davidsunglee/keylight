@@ -155,15 +155,17 @@ which you can watch and type into.
   last act; the runner asks for that in the opening message. The command is
   refused while the step's evidence is missing, with what is missing, so the
   session can put it right.
-- **An autonomous step** (`mode: headless`) is done once the turn that
-  delivered it ends. Its runner opens the next step's pane below its own and
+- **An autonomous step** (`mode: headless`) is done once it has delivered,
+  its turn has ended, and any hold has been released. Its runner opens the next step's pane below its own and
   exits, and its pane closes. If the session quits before delivering, the
   runner leaves the step open and reports the failure to the supervisor.
-- **Typing in an autonomous step's pane holds it**. Hand back a delivered
-  step with `keylight step release` or by quitting its session. Answer
-  `done` to finish the step directly once its evidence is present. A released
-  step concludes as soon as it has delivered and its turn has ended. Typing
-  again holds it again.
+- **Ask the supervisor to hold the named autonomous step** before following up
+  in its pane. The supervisor runs `keylight step hold STEP` and confirms when
+  the hold is recorded. Prompts affect turn tracking. The step can work and
+  deliver while held, and its hold survives runner restarts, session exits and
+  supervisor changes. `keylight step release STEP` hands it back to automatic
+  completion. With evidence present, `keylight step answer done` or
+  `done-stop` can finish a held step directly.
 - **An interactive step is confirmed from the supervisor.** Once its session
   delivers it, or you quit the session, it waits for your answer, given with
   `keylight step answer`: `done` concludes it and opens the next step,
@@ -216,7 +218,7 @@ which you can watch and type into.
   each session's hooks report to an event log in the task folder, so a runner
   that dies is replaced by running `keylight step open` again: it resumes the
   step's session, concludes the step if its session had finished or you
-  answered `done`, or keeps a delivery waiting for your answer. A split or
+  answered `done`, or keeps a delivery waiting for release or your answer. A split or
   startup failure is kept for `keylight task status` to show.
 - **Rex marks the task's tab and session** while a step needs you: each
   step's runner reports its state as Rex program status (OSC 7501), as

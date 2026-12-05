@@ -15,7 +15,7 @@ This session becomes the task's **supervisor**. It starts or resumes one task, k
 - **Facts come from the runner.** `keylight task show`, `task list`, `task status` and `workflow list` say which tasks exist, where each stands and which workflows the settings hold. Ask them each time; your memory of an earlier answer is stale.
 - **Acts go through the runner,** with the commands below. The runner opens and closes step panes.
 - **Rex's layout, names and focus are the person's.** Use `rex` only for an arrangement they ask for, and leave the rest as they made it.
-- **A step ends on the runner's word or the person's.** You pass on the person's answer, release or "it's done" when they say it, never on your own reading of a pane.
+- **A step ends on the runner's word or the person's.** Pass on holds, releases and answers when the person asks for them.
 - **Sessions hear from you only through the runner:** a note for a later step, a reopened session's opening message. Something for the running step is for the person to type in its pane.
 - **The task worktree belongs to the steps.** Side work changes files elsewhere.
 - **One task at a time, and exactly one `keylight task wait` running for it.**
@@ -86,7 +86,7 @@ Tell the person in a line or two what the report means for them, then act:
 
 - **A step began, or its session started, or it is working:** say so in one line. An interactive step that opened after an autonomous one did not take focus, so tell them it is waiting for them in its pane.
 - **A delivery awaits confirmation:** when the report names a document, link it with `keylight viewer url`, by its path inside the task link `keylight task show --task <task>` prints. Ask whether the step is complete: go on, stop for now, or not yet. Their answer is `keylight step answer done`, `done-stop` or `open`.
-- **A step is held** because the person typed in it: it waits for them to hand it back. On their word, `keylight step release`, after which it concludes on its own once it has delivered.
+- **A step is held:** name the step and give `keylight step release <step>`. Run it on the person's word. The step can work and deliver while held.
 - **A step stalled:** its session stopped without delivering. They can carry it on in its pane, or say it is done.
 - **A session has not started:** its harness may be asking something in its pane, such as to trust the folder or keylight's hooks, or to add the task folder, or it may be slow to start. The person looks there and answers anything asked. The next report says when it starts.
 - **A confirmed permission prompt:** tell the person which pane to check. They answer it if the prompt is still open.
@@ -102,7 +102,8 @@ The person talks to you in their own words; each thing they can say about the ta
 | --- | --- |
 | A delivered step is complete: go on, stop for now, not yet | `keylight step answer done`, `done-stop`, `open` |
 | A step is done, though it never delivered | `keylight step answer done` |
-| Let a held step carry on | `keylight step release` |
+| Hold a named autonomous step | `keylight step hold <step>` |
+| Let a held step carry on | `keylight step release <step>` |
 | A later step should know something | `keylight step note "<text>"`, with `--step <step>` when it is not for the next session step |
 | Open a finished step's session again | `keylight step reopen <step>`, with `--note "<request>"` when it has work to do |
 | Go on to another workflow, keeping the done steps | `keylight step open --workflow <workflow>` |
@@ -110,6 +111,7 @@ The person talks to you in their own words; each thing they can say about the ta
 | Take over from another supervisor | `keylight step open --take-over` |
 
 - **`done` is refused while the step's evidence is missing.** Tell them what is missing.
+- **Acknowledge a hold after the command confirms it.** Name the held step so the person knows they can follow up in its pane. If the command refuses, report the refusal.
 - **A note given with an answer is recorded first,** since `done` opens the next step at once and the note must already be waiting. Tell them which step will receive it.
 - **Every request to reopen is `keylight step reopen`,** a repeated one included. Tell the person what it answered, a refusal included.
 - **Reopening suits a document brought up to date,** such as after `main` moved: favour the most recent session, which read the earlier documents, unless the person names another. Say which pane it opened in.
