@@ -1,8 +1,7 @@
 # keylight
 
-A personal research → design → outline → implement workflow for coding agents
-(Claude Code, Codex, later Pi), built around rich design artifacts on local
-disk.
+A personal research, design, and implement (RDI) workflow for coding agents
+(currently Claude Code and Codex), built around rich design artifacts on local disk.
 
 ## Layout
 
