@@ -211,6 +211,31 @@ describe("TaskRecord", () => {
     expect(record.runningStep(workflow)).toBeUndefined();
   });
 
+  test("a manual rerun does not take over the earlier supervised occurrence's recovery priority", () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    const name = "research";
+    const pane = "block:runner";
+    const session = { harness: "claude", id: "s" } as const;
+    const workflow = record.resolved(settings);
+    record.takeRunner(pane, () => null);
+    record.openStep(name, session, { pane });
+    expect(record.supervisedStep(workflow)?.name).toBe(name);
+    expect(record.runningStep(workflow)?.name).toBe(name);
+
+    record.finishStep(name);
+    record.openStep(name, { ...session, id: "manual" });
+    expect(record.runner?.step).toBe(name);
+    expect(record.supervisedStep(workflow)?.name).toBe("research-questions");
+    expect(record.runningStep(workflow)).toBeUndefined();
+    expect(() =>
+      record.setHold(name, record.step(name)?.occurrence, settings, record.runner, () => ({ is: "working" })),
+    ).toThrow("no live supervised runner");
+
+    record.releaseRunner(pane);
+    expect(record.supervisedStep(workflow)?.name).toBe("research-questions");
+  });
+
   test("a runner that exits gives up its place unless another took it, and then runs no step", () => {
     using folder = tempDir();
     const record = TaskRecord.create(folder.path, TARGET, settings)!;

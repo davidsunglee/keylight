@@ -420,9 +420,7 @@ function runContext(config: Config, settings: Settings, options: RunOptions): Ru
 
 interface StepRange {
   steps: string[];
-  /** The step the run stops after: --until, or the workflow's last. */
   last: string;
-  endsWorkflow: boolean;
 }
 
 /**
@@ -439,15 +437,18 @@ function stepRange(ctx: RunContext, options: RunOptions): StepRange | null {
     if (flagged && !steps.includes(flagged))
       throw new TaskError(`"${flagged}" is not a step of the ${ctx.record.workflow} workflow (${steps.join(", ")})`);
   }
-  const next = options.supervised ? ctx.record.supervisedStep(ctx.workflow) : ctx.record.nextStep(ctx.workflow);
+  const end = options.until ? steps.indexOf(options.until) : steps.length - 1;
+  const unfinished = ctx.record.nextStep(ctx.workflow);
+  const opening = options.supervised ? ctx.record.supervisedStep(ctx.workflow) : unfinished;
+  const next = opening && steps.indexOf(opening.name) <= end ? opening : unfinished;
   const first = options.from ?? next?.name;
   if (first === undefined) return null;
   const start = steps.indexOf(first);
-  const end = options.until ? steps.indexOf(options.until) : steps.length - 1;
+  if (options.from && start > end) throw new TaskError(`"${first}" comes after "${options.until}" in the workflow.`);
   const selected = steps
     .slice(start, end + 1)
     .filter((name) => name === first || !options.supervised || !ctx.record.isDone(name));
-  return { steps: selected, last: steps[end]!, endsWorkflow: end === steps.length - 1 };
+  return { steps: selected, last: steps[end]! };
 }
 
 /**
@@ -561,9 +562,11 @@ async function runRange(ctx: RunContext, mode: RunMode, options: RunOptions): Pr
     const ended = next && !options.dryRun ? await handOn(ctx, mode, range, index + 1) : null;
     if (ended !== null) return ended;
   }
-  if (!options.dryRun)
+  if (!options.dryRun) {
+    const complete = ctx.record.nextStep(ctx.workflow) === undefined;
     console.log(
-      `\n${range.endsWorkflow ? `${ctx.task}: the ${ctx.workflow.workflow} workflow is complete.` : `Stopped after ${range.last}.`}`,
+      `\n${complete ? `${ctx.task}: the ${ctx.workflow.workflow} workflow is complete.` : `Stopped after ${range.last}.`}`,
     );
+  }
   return 0;
 }

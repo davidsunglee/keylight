@@ -241,7 +241,7 @@ const commands: Record<string, Command> = {
     run: start,
   },
   run: {
-    summary: "continue the task's workflow from its first unfinished step",
+    summary: "continue the task's workflow",
     options: {
       from: { value: "STEP", about: "go back to a step and resume its session" },
       fresh: { about: "start the run's first step over in a new session instead of resuming it" },
@@ -250,6 +250,9 @@ const commands: Record<string, Command> = {
       ...TASK,
       supervised: { about: "run one step in this Rex pane and open the next below it; passed by `keylight step open`" },
     },
+    details: [
+      "Starts at the first unfinished step. A supervised run resumes the open supervised step when it is in the requested range.",
+    ],
     run,
   },
   status: { summary: "the task's steps, how far they are and what it needs, as YAML", options: TASK, run: status },
