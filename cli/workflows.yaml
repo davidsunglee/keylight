@@ -123,9 +123,10 @@ steps:
 #   model        passed to the harness; omitted, the harness uses its own default
 #   effort       reasoning effort; omitted, the harness default
 #   permissions  claude: permission mode (headless default: auto)
-#                codex: sandbox mode (default: workspace-write; for the pr step
-#                danger-full-access, as the sandbox blocks pushing and gh)
-#   args         extra arguments passed to the harness as they are
+#                codex: explicit sandbox mode; omitted uses --approve-for-me
+#                for every step, including pr
+#   args         extra harness arguments; Codex permission options belong in
+#                the Keylight permissions field
 #   subagents    { model, effort } for the sub-agents the session dispatches
 #                (claude only; overrides any model the session would pick)
 profiles:

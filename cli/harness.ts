@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FileSink } from "bun";
+import { ConfigError } from "./errors";
 import type { Launch, Step } from "./settings";
 
 /** A new session's opening message: the skill to run, then the rest of the message in parts. */
@@ -399,19 +400,49 @@ function codexHooks(): string[] {
   ]);
 }
 
-/** A supervised session's hooks, and for an autonomous one approvals as `codex exec` has them: nobody is asked. */
-function codexSupervision({ mode, supervised }: SessionRequest): string[] {
-  if (!supervised) return [];
-  return [...(mode === "headless" ? ["-a", "never"] : []), ...codexHooks()];
+const APPROVE_FOR_ME = "--approve-for-me";
+const CODEX_PERMISSION_OPTIONS = new Set([
+  "--sandbox",
+  "--ask-for-approval",
+  APPROVE_FOR_ME,
+  "--full-auto",
+  "--dangerously-bypass-approvals-and-sandbox",
+  "--yolo",
+]);
+const CODEX_PERMISSION_KEYS = new Set([
+  "sandbox_mode",
+  "sandbox_workspace_write",
+  "sandbox_permissions",
+  "default_permissions",
+  "permissions",
+  "approval_policy",
+  "approvals_reviewer",
+]);
+
+function conflictingCodexArg(args: string[]): string | undefined {
+  for (const [i, arg] of args.entries()) {
+    if (arg === "--") break;
+    const [option] = arg.split("=", 1);
+    if (CODEX_PERMISSION_OPTIONS.has(option!) || /^-[as]/.test(arg)) return arg;
+    const separate = arg === "-c" || arg === "--config";
+    const config = separate ? args[i + 1] : /^(?:-c=?|--config=)(.*)$/.exec(arg)?.[1];
+    const key = config
+      ?.split(/[.=]/, 1)[0]
+      ?.trim()
+      .replace(/^["']|["']$/g, "");
+    if (key && CODEX_PERMISSION_KEYS.has(key)) return separate ? `${arg} ${config}` : arg;
+  }
 }
 
-/**
- * Codex's sandbox when the profile names none. The built-in pull request step
- * pushes and runs gh, which workspace-write blocks: it has no network, and
- * pushing writes to the git directory outside the task worktree.
- */
-const codexSandbox = ({ step, launch }: SessionRequest) =>
-  launch.permissions ?? (step === "pr" ? "danger-full-access" : "workspace-write");
+function codexPermissionFlags({ launch, mode, supervised, step }: SessionRequest): string[] {
+  const conflict = conflictingCodexArg(launch.args ?? []);
+  if (conflict)
+    throw new ConfigError(
+      `Codex argument ${JSON.stringify(conflict)} conflicts with keylight's permission settings for "${step}". In the Keylight profile, remove it from args and use permissions to select an explicit sandbox.`,
+    );
+  if (launch.permissions === undefined) return [APPROVE_FOR_ME];
+  return ["-s", launch.permissions, ...(supervised && mode === "headless" ? ["-a", "never"] : [])];
+}
 
 function prepareCodex(request: SessionRequest): PreparedSession {
   const { folder, launch, start, resume } = request;
@@ -419,13 +450,32 @@ function prepareCodex(request: SessionRequest): PreparedSession {
   const argv = oneShot ? ["codex", "exec"] : resume ? ["codex", "resume"] : ["codex"];
   if (launch.model) argv.push("-m", launch.model);
   if (launch.effort) argv.push("-c", `model_reasoning_effort="${launch.effort}"`);
-  // Codex refuses --add-dir unless the sandbox allows writing, so the task folder needs this in both modes.
-  argv.push("-s", codexSandbox(request), ...codexSupervision(request));
+  argv.push(...codexPermissionFlags(request), ...(request.supervised ? codexHooks() : []));
   argv.push("--add-dir", folder, ...(launch.args ?? []));
   if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));
   else argv.push(resume.id, ...(resume.message ? [resume.message] : []));
   // Codex takes no sub-agent settings.
   return { argv, env: harnessEnv(request), id: resume?.id, label: label(request, {}), oneShot };
+}
+
+/** Checks the chosen Codex command before opening a session that needs automatic review. */
+export function sessionStartupProblem(
+  session: PreparedSession,
+  io: { cwd: string; env: NodeJS.ProcessEnv },
+): string | undefined {
+  const [program, subcommand] = session.argv;
+  if (program !== "codex" || !session.argv.includes(APPROVE_FOR_ME)) return;
+  const binary = Bun.which(program, { PATH: io.env.PATH, cwd: io.cwd });
+  if (!binary) return "`codex` is not on PATH.";
+  const command = [program, ...(subcommand === "exec" || subcommand === "resume" ? [subcommand] : [])];
+  const help = Bun.spawnSync([binary, ...command.slice(1), "--help"], {
+    ...io,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (help.exitCode !== 0 || !/^\s+--approve-for-me(?:\s|$)/m.test(help.stdout.toString()))
+    return `\`${command.join(" ")}\` must support ${APPROVE_FOR_ME}. Update Codex (verified with 0.174.0), or set explicit permissions in the Keylight profile.`;
 }
 
 interface CodexThread {

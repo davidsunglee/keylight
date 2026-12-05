@@ -6,7 +6,7 @@
 import type { Config } from "./config";
 import { TaskError } from "./errors";
 import { stepCwd, stepVars } from "./evidence";
-import { HARNESSES, type PreparedSession, type SessionRequest } from "./harness";
+import { HARNESSES, type PreparedSession, type SessionRequest, sessionStartupProblem } from "./harness";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce, splitPane } from "./rex";
 import { worktreeProblem } from "./run";
@@ -54,16 +54,19 @@ function checkWorktree(record: TaskRecord, name: string, step: Step) {
   throw new TaskError(missing.next ? `${why}\n${nextLine(missing.next)}` : why);
 }
 
-/**
- * The step's launch, or the bare recorded harness when the profile now
- * launches the step in the other one. Codex then gets its ordinary sandbox:
- * the pr step's full access belongs to the profile's own Codex launch, not
- * to a session the profile has moved elsewhere.
- */
 function launchOf(record: TaskRecord, settings: Settings, name: string, harness: Launch["harness"]): Launch {
   const { launch } = resolveStep(settings, name, record.profile);
   if (launch?.harness === harness) return launch;
-  return harness === "codex" ? { harness, permissions: "workspace-write" } : { harness };
+  if (harness === "claude") return { harness };
+  const profile = settings.profiles[record.profile];
+  const general = profile?.["*"];
+  const permissions = profile?.codex?.permissions ?? (general?.harness === "claude" ? undefined : general?.permissions);
+  return { harness, permissions };
+}
+
+function checkStartup(prepared: PreparedSession, cwd: string, vars: Record<string, string>) {
+  const problem = sessionStartupProblem(prepared, { cwd, env: { ...process.env, ...vars } });
+  if (problem) throw new TaskError(problem);
 }
 
 /**
@@ -111,9 +114,11 @@ export function reopenStep(
   const prepared = reopenedSession(target, session.id, message);
   const vars = { ...stepVars({ task, folder, record }, name), ...prepared.env };
   const env = [...paneEnv(config), ...Object.entries(vars).map(([key, value]) => `${key}=${value}`)];
+  const cwd = stepCwd(step, record);
+  checkStartup(prepared, cwd, vars);
   const pane = splitPane(running ?? here, {
     side: running ? "below" : "right",
-    cwd: stepCwd(step, record),
+    cwd,
     label: `${task} · ${name} · reopened`,
     focus: true,
     command: ["env", ...env, ...prepared.argv],

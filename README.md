@@ -213,7 +213,7 @@ which you can watch and type into.
   working, as blocked on a question or a permission, as done once the last
   step concludes, or as an error.
 - **A step's session may ask something in its pane before it starts.** Codex
-  asks to trust keylight's hooks ("Hooks need review") in a Codex step's pane
+  can ask to trust the checkout, and asks to trust keylight's hooks ("Hooks need review") in a Codex step's pane
   until they are trusted. Claude Code may ask to trust a checkout it has not
   seen, or to add the task folder, which keylight passes with `--add-dir`
   ("Adding a new directory"). A session no hook has reported from 15 seconds
@@ -254,12 +254,23 @@ workflows:
 Entries combine field by field: a step's own entry wins over its harness's
 entry (`claude`, `codex`), which wins over `"*"`. `subagents` sets the model
 and effort for the sub-agents a step's session dispatches, in Claude Code.
-`permissions` is Claude Code's permission mode (`auto` for an autonomous step)
-or Codex's sandbox (`workspace-write`). Codex runs the `pr` step with full
-access (`danger-full-access`) unless your profile names a sandbox for it,
-since its sandbox has no network and can't write the git directory that
-pushing updates. Pick a profile per task with `--profile`. A step can name
-any installed skill, so your own skills can be steps.
+Pick a profile per task with `--profile`. A step can name any installed skill.
+
+Without a Keylight `permissions` setting, every Codex step uses
+`--approve-for-me` with the task folder added as writable. The flag selects
+workspace-write and on-request approvals through automatic review. The `pr`
+step uses this same policy to request approval for a push or a GitHub command
+when needed. Use a Codex version that supports the flag (verified on 0.174.0).
+For a rejected flag, update Codex or choose an explicit sandbox in the Keylight
+profile. The session keeps its selected policy after startup errors and denials.
+
+`permissions` sets Claude Code's permission mode (`auto` for an autonomous
+step) or an explicit Codex sandbox. An explicit Codex sandbox, including
+`workspace-write`, takes precedence and keeps the existing approval behavior,
+including `never` for supervised autonomous steps. Put Codex sandbox selections
+in `permissions`. Keylight rejects conflicting sandbox, approval policy, and
+approval reviewer overrides in `args`. Native Codex profiles remain available,
+and Keylight's default flag takes precedence over inherited approval settings.
 
 ### Prompts you always add
 

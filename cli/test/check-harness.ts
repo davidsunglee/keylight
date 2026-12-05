@@ -19,14 +19,18 @@ interface Command {
   picked?: { flag: string; value: string };
 }
 
-const LAUNCH = { model: "MODEL", effort: "EFFORT", permissions: "PERMISSIONS" };
+const LAUNCH = { model: "MODEL", effort: "EFFORT" };
+const EXPLICIT = { ...LAUNCH, permissions: "PERMISSIONS" };
 
 function sessionArgv(
   harness: Launch["harness"],
   mode: Step["mode"],
   resume?: Resumption,
   supervised = false,
-  { step = "STEP", launch = LAUNCH }: { step?: string; launch?: Partial<Launch> } = {},
+  {
+    step = "STEP",
+    launch = harness === "claude" ? EXPLICIT : LAUNCH,
+  }: { step?: string; launch?: Partial<Launch> } = {},
 ): string[] {
   const target = {
     step,
@@ -38,20 +42,6 @@ function sessionArgv(
   };
   const request: SessionRequest = resume ? { ...target, resume } : { ...target, start: { skill: MESSAGE, parts: [] } };
   return HARNESSES[harness].prepare(request).argv;
-}
-
-/**
- * The built-in pull request step under a profile that names no permissions,
- * which keylight picks per harness: the value found where the profile's
- * permissions would have gone.
- */
-function prStep(harness: Launch["harness"]): Command {
-  const pr = (launch: Partial<Launch>) => sessionArgv(harness, "headless", undefined, true, { step: "pr", launch });
-  const argv = pr({});
-  const named = pr({ permissions: LAUNCH.permissions });
-  const at = named.indexOf(LAUNCH.permissions);
-  const picked = { flag: named[at - 1]!, value: argv[at]! };
-  return { mode: `${harness} supervised pr step, default permissions`, argv, picked };
 }
 
 const COMMANDS: Command[] = [
@@ -68,7 +58,12 @@ const COMMANDS: Command[] = [
     {
       mode: `${harness} reopened with a message`,
       argv: reopenedSession(
-        { step: "STEP", task: "TASK", folder: "/FOLDER", launch: { harness, ...LAUNCH } },
+        {
+          step: "STEP",
+          task: "TASK",
+          folder: "/FOLDER",
+          launch: { harness, ...(harness === "claude" ? EXPLICIT : LAUNCH) },
+        },
         SESSION,
         MESSAGE,
       ).argv,
@@ -80,8 +75,24 @@ const COMMANDS: Command[] = [
         argv: sessionArgv(harness, mode, { id: SESSION, message: MESSAGE }, true),
       },
     ]),
-    prStep(harness),
+    {
+      mode: `${harness} supervised pr step, default permissions`,
+      argv: sessionArgv(harness, "headless", undefined, true, { step: "pr", launch: {} }),
+      ...(harness === "claude" && { picked: { flag: "--permission-mode", value: "auto" } }),
+    },
   ]),
+  ...(
+    [
+      [false, false],
+      [true, false],
+      [true, true],
+    ] as const
+  ).map(([supervised, resumed]) => ({
+    mode: `codex ${supervised ? "supervised " : ""}headless${resumed ? ", resumed" : ""}, explicit permissions`,
+    argv: sessionArgv("codex", "headless", resumed ? { id: SESSION } : undefined, supervised, {
+      launch: EXPLICIT,
+    }),
+  })),
 ];
 
 /** The program and subcommands: the words before the first flag or the message. */
