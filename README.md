@@ -146,10 +146,10 @@ Run it in a Rex tab per task: `rex run -- keylight task run`.
 
 These are the commands `kl:run` drives; you can also run them yourself from a
 shell pane. `keylight step open`, from a Rex pane, makes that pane the task's
-**supervisor** and opens the first unfinished step in a pane to its right,
-running the workflow from there with `keylight task run --supervised`. Every
-session step, headless ones included, is an ordinary session in its pane,
-which you can watch and type into.
+**supervisor** and opens a pane to its right for the open supervised step or
+the first unfinished step. It runs the workflow from there with
+`keylight task run --supervised`. Every session step, headless ones included,
+is an ordinary session in its pane, which you can watch and type into.
 
 - **A session delivers its step** by running `keylight step deliver` as its
   last act; the runner asks for that in the opening message. The command is

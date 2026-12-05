@@ -226,7 +226,11 @@ describe.serial("a run on a workflow with done steps after its first unfinished 
     using _pane = scopedEnv({ REX_BLOCK: "block:here" });
     using _terminal = atTerminal();
     fixture.rex.plan([{ idle: true }]);
-    writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline"), { workflow: "product" });
+    writeRecord(
+      repo,
+      { ...done("research-questions", "research", "tdd", "structure-outline"), prd: { status: "open" } },
+      { workflow: "product" },
+    );
     await Bun.sleep(5);
     readRecord(repo).recordAnswer("prd", "done");
     readRecord(repo).finishStep("prd");

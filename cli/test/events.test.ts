@@ -185,7 +185,7 @@ describe("keylight step deliver", () => {
     expect(await keylight("step", "deliver")).toEqual({
       code: 0,
       stdout:
-        "research-questions is delivered. keylight concludes it once this turn ends and any hold is cleared with keylight step release research-questions.\n",
+        "research-questions is delivered. keylight concludes it once this turn ends and any hold is cleared with keylight step release --task demo research-questions.\n",
       stderr: "",
     });
     expect(eventReader(folder, "research-questions")()).toEqual([

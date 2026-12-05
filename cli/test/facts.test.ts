@@ -156,7 +156,7 @@ describe.serial("keylight task status", () => {
       pane: { id: "block:gone", alive: false },
     });
     expect(facts.needs).toBe("research stopped at a problem: the session exited with status 3.");
-    expect(facts.next).toEqual(["keylight step open"]);
+    expect(facts.next).toEqual(["keylight step open --task demo"]);
 
     rex.down(true);
     const unreachable = await statusFacts();

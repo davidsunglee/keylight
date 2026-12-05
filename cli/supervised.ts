@@ -39,7 +39,7 @@ import {
 } from "./record";
 import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
-import { nextLine, stepReleaseCommand } from "./say";
+import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, trackStep } from "./track";
@@ -226,8 +226,8 @@ export interface OpenRequest {
 
 /**
  * `keylight step open`: makes this pane the task's supervisor and opens the
- * pane for the first step not done, or attaches to the runner already driving
- * the task.
+ * pane for the step to resume or start, or attaches to the runner already
+ * driving the task.
  */
 export function openFirstStep(
   config: Config,
@@ -251,11 +251,11 @@ ${nextLine("keylight task run")}`);
     console.log(`Every step of ${target.workflow} is done for ${task}.`);
     return 0;
   };
-  if (!record.nextStep(target)) return finished();
+  if (!record.supervisedStep(target)) return finished();
   const claim = claimRunner(record, task, target.workflow);
   if (!claim) return 0;
   // The claim read the record afresh: a step can finish while Rex is asked whether its runner's pane is live.
-  const next = record.nextStep(target);
+  const next = record.supervisedStep(target);
   if (!next) {
     record.dropClaim(claim);
     return finished();
@@ -292,7 +292,7 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
     ? "Once this turn ends, it waits for the person to confirm it in the supervisor."
     : step.mode === "interactive"
       ? "keylight concludes it once this turn ends."
-      : `keylight concludes it once this turn ends and any hold is cleared with ${stepReleaseCommand(name)}.`;
+      : `keylight concludes it once this turn ends and any hold is cleared with ${stepReleaseCommand(task, name)}.`;
   console.log(`${name} is delivered. ${then}`);
   return 0;
 }
@@ -315,7 +315,9 @@ function findOpenStep(config: Config, settings: Settings, named: string | undefi
   const record = TaskRecord.open(folder);
   const workflow = record?.resolved(settings);
   const step =
-    target === undefined ? workflow && record?.nextStep(workflow) : workflow?.steps.find((s) => s.name === target);
+    target === undefined
+      ? workflow && record?.supervisedStep(workflow)
+      : workflow?.steps.find((s) => s.name === target);
   if (!record || !workflow || !step || record.step(step.name)?.status !== "open")
     throw new TaskError(`${task} has no open step${target ? ` named ${target}` : " to answer"}.`);
   return { task, folder, record, workflow, step };
@@ -325,11 +327,13 @@ function findOpenStep(config: Config, settings: Settings, named: string | undefi
  * Says what was recorded about the open step, and who acts on it: the runner
  * driving it in a live pane, or the one `keylight step open` starts.
  */
-function acknowledge({ record, workflow, step }: OpenStep, recorded: string, then: string) {
+function acknowledge({ task, record, workflow, step }: OpenStep, recorded: string, then: string) {
   const running = record.runningStep(workflow);
   if (running?.name === step.name && isPaneAlive(running.pane))
     console.log(`${recorded}. Its runner in pane ${running.pane} ${then}.`);
-  else console.log(`${recorded}, whose pane has closed.\n${nextLine("keylight step open")}`);
+  else if (record.supervisedStep(workflow)?.name === step.name)
+    console.log(`${recorded}, whose pane has closed.\n${nextLine(stepOpenCommand(task))}`);
+  else console.log(`${recorded}, whose runner will act on it when it resumes.`);
 }
 
 /**
@@ -343,6 +347,7 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   }
   const open = findOpenStep(config, settings, named);
   const { task, folder, record, step } = open;
+  const occurrence = record.step(step.name)?.occurrence;
   if (word !== "open") {
     const problem = missingEvidence(
       step.name,
@@ -352,7 +357,7 @@ export function answerStep(config: Config, settings: Settings, named: string | u
     );
     if (problem) throw new TaskError(`${step.name} is not finished: ${problem}.`);
   }
-  record.recordAnswer(step.name, word);
+  record.recordAnswer(step.name, word, occurrence);
   acknowledge(open, `Answered ${word} for ${step.name}`, "acts on it");
   return 0;
 }
@@ -365,14 +370,13 @@ export function setStepHold(
   hold: boolean,
 ): number {
   const open = findOpenStep(config, settings, named, target);
-  const { record, step, folder } = open;
+  const { task, record, step, folder } = open;
   const opening = record.step(target);
   const active = openedStep(step.step, opening);
   if (active.mode !== "headless") {
     const refusal = `${target} is interactive. Holds apply to autonomous steps.`;
-    throw new TaskError(
-      asksPerson(active) ? `${refusal}\n${nextLine("keylight step answer <done | done-stop | open>")}` : refusal,
-    );
+    const canAnswer = asksPerson(active) && record.supervisedStep(open.workflow)?.name === target;
+    throw new TaskError(canAnswer ? `${refusal}\n${nextLine(stepAnswerCommand(task))}` : refusal);
   }
   const occurrence = opening?.occurrence;
   const runner = hold ? record.runner : undefined;
@@ -388,7 +392,7 @@ export function setStepHold(
   );
   if (hold)
     console.log(
-      changed ? `Held ${target}. Release it with ${stepReleaseCommand(target)}.` : `${target} is already held.`,
+      changed ? `Held ${target}. Release it with ${stepReleaseCommand(task, target)}.` : `${target} is already held.`,
     );
   else if (changed)
     acknowledge(open, `Released ${target}`, "concludes it once it has delivered and its turn has ended");
