@@ -147,6 +147,29 @@ describe.serial("keylight step reopen", () => {
     expect(split?.command.slice(resume, resume + 4)).toEqual(["codex", "resume", "-s", "workspace-write"]);
   }, 30_000);
 
+  test.each([
+    [
+      "explicit Claude with a Codex sandbox",
+      '    "*": { harness: claude, permissions: read-only }\n    claude: { permissions: auto }\n',
+      ["-s", "read-only"],
+    ],
+    ["implicit Claude with a Claude mode", '    "*": { permissions: auto }\n', ["--approve-for-me"]],
+  ])(
+    "reopens a Codex session under a wildcard for %s",
+    async (_case, entries, permissions) => {
+      using repo = tempRepo({ tasks: ["demo"] });
+      using fixture = supervised(repo, `${PAIR}profiles:\n  profile:\n${entries}profile: profile\n`);
+      fixture.rex.plan([{ idle: true }]);
+      writeRecord(repo, { research: { harness: "codex", session: "r1" } }, { profile: "profile" });
+
+      expect((await keylight("step", "reopen", "research")).code).toBe(0);
+      const [split] = fixture.rex.splits();
+      const resume = split!.command.indexOf("codex");
+      expect(split?.command.slice(resume + 2, resume + 2 + permissions.length)).toEqual(permissions);
+    },
+    30_000,
+  );
+
   test("reopens a session in the harness the profile has moved its step from without that harness's profile permissions", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const profile =

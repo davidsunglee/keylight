@@ -63,11 +63,17 @@ function documentFacts(step: Step, folder: string, settings: Settings): Pick<Ste
 }
 
 /** How a step will launch: prepared and not run, so it says exactly what the run will start. */
-function launchLabel({ name, step, launch }: ResolvedStep, folder: string): string | undefined {
+function launchLabel({ name, step, launch, problem }: ResolvedStep, folder: string, problems: Set<string>) {
+  if (problem) problems.add(problem);
   if (step.code) return "code";
   if (!launch) return undefined;
   const request = { step: name, task: "", folder, mode: step.mode!, launch };
-  return HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } }).label;
+  try {
+    return HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } }).label;
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    problems.add(err.message);
+  }
 }
 
 type Liveness = (pane: string) => boolean | undefined;
@@ -84,6 +90,7 @@ function stepFacts(
   record: TaskRecord,
   settings: Settings,
   alive: Liveness,
+  problems: Set<string>,
 ) {
   const { name, step } = resolved;
   const recorded = record.step(name);
@@ -93,7 +100,7 @@ function stepFacts(
   if (state?.is === "problem") facts.problem = state.problem;
   if (pane) facts.pane = paneFacts(pane, alive);
   if (recorded) Object.assign(facts, documentFacts(step, record.folder, settings));
-  else facts.launch = launchLabel(resolved, record.folder);
+  else facts.launch = launchLabel(resolved, record.folder, problems);
   const notes = record.notes(name);
   if (notes.length) facts.notes = notes;
   return facts;
@@ -133,16 +140,14 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
   const unknown = unanswered();
   const condition = unknown ? null : found;
   const running = record.runningStep(workflow);
+  const problems = new Set<string>();
   const steps = workflow.steps.map((resolved) =>
-    stepFacts(resolved, running?.name === resolved.name ? running.pane : undefined, record, settings, alive),
+    stepFacts(resolved, running?.name === resolved.name ? running.pane : undefined, record, settings, alive, problems),
   );
-  const problems = [
-    ...new Set(workflow.steps.filter(({ name }) => !record.step(name)).flatMap(({ problem }) => problem ?? [])),
-  ];
   const next = [
     ...(condition?.next ? [condition.next] : []),
     ...(worktreeState === "removed" && worktreeStillNeeded(record, workflow) ? ["keylight task worktree"] : []),
-    ...(problems.length && workflow.unknownProfile ? [`keylight task run --profile ${settings.profile}`] : []),
+    ...(problems.size && workflow.unknownProfile ? [`keylight task run --profile ${settings.profile}`] : []),
   ];
   return {
     task,
@@ -156,7 +161,7 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
     needs: unknown ? `unknown: ${unknown}.` : (condition?.line ?? "a runner is opening the next step's pane."),
     ...(record.stopped && { stopped: record.stopped }),
     steps,
-    ...(problems.length && { problems }),
+    ...(problems.size && { problems: [...problems] }),
     ...(next.length && { next }),
   };
 }

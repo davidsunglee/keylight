@@ -469,7 +469,7 @@ export class TaskRecord {
   }
 
   /**
-   * Makes `pane` the task's supervisor, with nothing yet reported to it.
+   * Makes `pane` the task's supervisor, keeping what that pane was already told.
    * `blocked` sees the supervisor as it is under the lock and returns why the
    * pane may not supervise, which is thrown as a TaskError.
    */
@@ -477,7 +477,7 @@ export class TaskRecord {
     this.change((stored) => {
       const why = blocked(stored.supervisor);
       if (why) throw new TaskError(why);
-      stored.supervisor = { pane };
+      if (stored.supervisor?.pane !== pane) stored.supervisor = { pane };
     });
   }
 

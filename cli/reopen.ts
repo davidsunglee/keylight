@@ -6,7 +6,7 @@
 import type { Config } from "./config";
 import { TaskError } from "./errors";
 import { stepCwd, stepVars } from "./evidence";
-import { HARNESSES, type PreparedSession, type SessionRequest, sessionStartupProblem } from "./harness";
+import { HARNESSES, isCodexSandbox, type PreparedSession, type SessionRequest, sessionStartupProblem } from "./harness";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce, splitPane } from "./rex";
 import { worktreeProblem } from "./run";
@@ -59,8 +59,10 @@ function launchOf(record: TaskRecord, settings: Settings, name: string, harness:
   if (launch?.harness === harness) return launch;
   if (harness === "claude") return { harness };
   const profile = settings.profiles[record.profile];
-  const general = profile?.["*"];
-  const permissions = profile?.codex?.permissions ?? (general?.harness === "claude" ? undefined : general?.permissions);
+  const wildcard = profile?.["*"]?.permissions;
+  const codex = profile?.codex;
+  const permissions =
+    codex && Object.hasOwn(codex, "permissions") ? codex.permissions : isCodexSandbox(wildcard) ? wildcard : undefined;
   return { harness, permissions };
 }
 
