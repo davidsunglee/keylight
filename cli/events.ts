@@ -73,7 +73,8 @@ export function resetEvents(folder: string, step: string) {
  * folder and step in the session's environment.
  */
 export function recordHook(kind: string, payload: string, env: Record<string, string | undefined>): string | null {
-  if (!isHookKind(kind)) return `unknown event "${kind}": expected prompt, turn-end, permission or tool-end`;
+  if (!isHookKind(kind))
+    return `unknown event "${kind}": expected prompt, turn-end, permission, permission-prompt or tool-end`;
   const harness = stepHarness(env);
   const folder = env.KEYLIGHT_TASK_FOLDER;
   const step = env.KEYLIGHT_STEP;
@@ -82,8 +83,9 @@ export function recordHook(kind: string, payload: string, env: Record<string, st
   try {
     parsed = JSON.parse(payload);
   } catch {
-    // A payload that cannot be read still says the event happened.
+    // Hooks that need no payload to identify the event still report it.
   }
-  appendEvent(folder, step, harness.readHook(kind, parsed));
+  const observation = harness.readHook(kind, parsed);
+  if (observation) appendEvent(folder, step, observation);
   return null;
 }

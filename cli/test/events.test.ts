@@ -76,7 +76,8 @@ describe("keylight step event", () => {
       using _stdin = pipedStdin("{}");
       expect(await keylight("step", "event", "notification")).toMatchObject({
         code: 1,
-        stderr: 'keylight: unknown event "notification": expected prompt, turn-end, permission or tool-end\n',
+        stderr:
+          'keylight: unknown event "notification": expected prompt, turn-end, permission, permission-prompt or tool-end\n',
       });
     }
     using _stdin = pipedStdin("{}");
@@ -99,6 +100,16 @@ describe("keylight step event", () => {
     expect(HARNESSES.claude.sessionId({ CLAUDE_CODE_SESSION_ID: "c1", CODEX_THREAD_ID: "t1" })).toBe("c1");
     expect(HARNESSES.codex.sessionId({ CLAUDE_CODE_SESSION_ID: "c1", CODEX_THREAD_ID: "t1" })).toBe("t1");
   });
+
+  test("only Claude Code can confirm a permission prompt, and each notification names an occurrence", () => {
+    const payload = { session_id: "abc", notification_type: "permission_prompt" };
+    const first = HARNESSES.claude.readHook("permission-prompt", payload);
+    expect(first).toMatchObject({ event: "permission-prompt", session: "abc" });
+    expect(HARNESSES.claude.readHook("permission-prompt", payload)).not.toEqual(first);
+    expect(HARNESSES.claude.readHook("permission-prompt", { notification_type: "idle_prompt" })).toBeUndefined();
+    expect(HARNESSES.claude.readHook("permission-prompt", null)).toBeUndefined();
+    expect(HARNESSES.codex.readHook("permission-prompt", payload)).toBeUndefined();
+  });
 });
 
 describe("hook payloads recorded from live sessions", () => {
@@ -106,7 +117,7 @@ describe("hook payloads recorded from live sessions", () => {
     const { session: _, ...observed } = HARNESSES[harness].readHook(
       kind,
       JSON.parse(readFileSync(join(FIXTURES, "hooks", harness, `${name}.json`), "utf8")),
-    );
+    )!;
     return observed as Record<string, unknown>;
   };
 

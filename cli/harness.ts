@@ -68,7 +68,7 @@ export interface SessionResult {
 }
 
 /** What a supervised session's hook reports, named the same in both harnesses. */
-export type HookKind = "prompt" | "turn-end" | "permission" | "tool-end";
+export type HookKind = "prompt" | "turn-end" | "permission" | "permission-prompt" | "tool-end";
 
 /** The background work a turn end lists: how much, and the sub-agents among it by id. */
 interface StillRunning {
@@ -83,13 +83,15 @@ export type HookObservation =
   /** The session's turn ended, with this much background work still running, `agents` naming its sub-agents. */
   | ({ event: "turn-end"; session?: string } & StillRunning)
   /** A permission request appeared, or a tool call finished: `request` names the call, `agent` its sub-agent. */
-  | { event: "permission" | "tool-end"; session?: string; agent?: string; request: string };
+  | { event: "permission" | "tool-end"; session?: string; agent?: string; request: string }
+  /** The harness confirmed a human permission prompt. The id distinguishes repeated prompts. */
+  | { event: "permission-prompt"; session?: string; id: string };
 
 export interface Harness {
   prepare(request: SessionRequest): PreparedSession;
   /** A manual run: the session from launch to exit. */
   run(session: PreparedSession, io: SessionIo): Promise<SessionResult>;
-  readHook(kind: HookKind, payload: unknown): HookObservation;
+  readHook(kind: HookKind, payload: unknown): HookObservation | undefined;
   /** The session a command runs inside, from the environment the harness gives its tool calls. */
   sessionId(env: Record<string, string | undefined>): string | undefined;
   /**
@@ -131,12 +133,13 @@ export function startSession({ argv, oneShot }: PreparedSession, io: Omit<Sessio
  * environment, and Codex asks the person to trust a hook again whenever any
  * field of its definition changes.
  */
-const HOOK_EVENTS: Record<HookKind, string> = {
+const HOOK_EVENTS = {
   prompt: "UserPromptSubmit",
   "turn-end": "Stop",
   permission: "PermissionRequest",
   "tool-end": "PostToolUse",
-};
+} satisfies Record<Exclude<HookKind, "permission-prompt">, string>;
+const PERMISSION_NOTIFICATION = "permission_prompt";
 const hookCommand = (kind: HookKind) => `keylight step event ${kind}`;
 const HOOK_TIMEOUT_S = 30;
 
@@ -146,9 +149,10 @@ export const HARNESS_HOME_VARS = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
 /** Names the harness of a supervised session to the keylight commands it and its hooks run. */
 const HARNESS_VAR = "KEYLIGHT_HARNESS";
 
-const HOOK_KINDS = Object.keys(HOOK_EVENTS) as HookKind[];
+const HOOK_KINDS = Object.keys(HOOK_EVENTS) as (keyof typeof HOOK_EVENTS)[];
 
-export const isHookKind = (kind: string): kind is HookKind => (HOOK_KINDS as string[]).includes(kind);
+export const isHookKind = (kind: string): kind is HookKind =>
+  kind === "permission-prompt" || Object.hasOwn(HOOK_EVENTS, kind);
 
 /** The parts of a hook payload either harness sends that keylight reads. */
 interface HookPayload {
@@ -158,6 +162,7 @@ interface HookPayload {
   agent_id?: unknown;
   tool_name?: unknown;
   tool_input?: unknown;
+  notification_type?: unknown;
 }
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
@@ -185,12 +190,18 @@ function requestOf(payload: HookPayload): { agent?: string; request: string } {
 function hookReader(
   writtenBy: (prompt: string) => "person" | "harness",
   stillRunning: (payload: HookPayload) => StillRunning,
+  permissionNotification = false,
 ): Harness["readHook"] {
   return (kind, raw) => {
     const payload = (raw ?? {}) as HookPayload;
     const session = sessionOf(payload);
     if (kind === "prompt") return { event: kind, ...session, by: writtenBy(text(payload.prompt) ?? "") };
     if (kind === "turn-end") return { event: kind, ...session, ...stillRunning(payload) };
+    if (kind === "permission-prompt") {
+      if (permissionNotification && payload.notification_type === PERMISSION_NOTIFICATION)
+        return { event: kind, ...session, id: crypto.randomUUID() };
+      return undefined;
+    }
     return { event: kind, ...session, ...requestOf(payload) };
   };
 }
@@ -215,6 +226,7 @@ const readClaudeHook = hookReader(
     });
     return { background: tasks.length, ...(agents.length && { agents }) };
   },
+  true,
 );
 
 // Codex fires no prompt hook for a sub-agent's return, and lists no background work at a turn end.
@@ -258,10 +270,18 @@ function openingMessage(invocation: string, { parts }: Opening): string {
 }
 
 function claudeHooks(): string {
-  const hook = (kind: HookKind) => [{ hooks: [{ type: "command", command: hookCommand(kind) }] }];
+  const hook = (kind: HookKind, matcher?: string) => [
+    { ...(matcher && { matcher }), hooks: [{ type: "command", command: hookCommand(kind) }] },
+  ];
   const hooks = Object.fromEntries(HOOK_KINDS.map((kind) => [HOOK_EVENTS[kind], hook(kind)]));
   // A tool call that fails, such as a command exiting nonzero, fires this in place of PostToolUse.
-  return JSON.stringify({ hooks: { ...hooks, PostToolUseFailure: hook("tool-end") } });
+  return JSON.stringify({
+    hooks: {
+      ...hooks,
+      PostToolUseFailure: hook("tool-end"),
+      Notification: hook("permission-prompt", PERMISSION_NOTIFICATION),
+    },
+  });
 }
 
 /** A one-shot session takes no input and exits at the end of its turn: a manual run's headless step. */

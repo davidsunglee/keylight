@@ -1,0 +1,6 @@
+{
+  "session_id": "066fec9c-0804-46e3-9cec-cad8396afcad",
+  "hook_event_name": "Notification",
+  "notification_type": "permission_prompt",
+  "message": "Claude needs your permission to use Bash"
+}

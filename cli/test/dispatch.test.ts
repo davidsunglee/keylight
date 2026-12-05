@@ -59,7 +59,7 @@ describe.serial("help", () => {
     expect(step).toContain("\n       [--task TASK] [--take-over] [--workflow NAME]\nkeylight step deliver ");
     expect(step).toContain("\nkeylight step answer <done | done-stop | open>   ");
     expect(step).toContain("\nkeylight step release   ");
-    expect(step).toContain("\nkeylight step event <prompt | turn-end | permission | tool-end>   ");
+    expect(step).toContain("\nkeylight step event <prompt | turn-end | permission | permission-prompt | tool-end>   ");
     expect(step).toContain("\nkeylight step gate [step] <gate>   ");
     const viewer = (await keylight("viewer", "--help")).stdout;
     for (const verb of ["serve", "stop", "open [path]", "url [path]"])

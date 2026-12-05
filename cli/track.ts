@@ -10,8 +10,6 @@ import { asksPerson, type Step } from "./settings";
 export const PASS_INTERVAL_MS = 250;
 /** How long after its launch a session that has sent no hook counts as not started. */
 const NOT_STARTED_AFTER_MS = 15_000;
-/** How long a permission request stands before it counts as asking the person; an automatic review clears sooner. */
-const PERMISSION_REPORTED_AFTER_MS = 5_000;
 
 /** A wait in milliseconds, scaled by KEYLIGHT_WAIT_SCALE so tests can shorten every wait together. */
 export function scaled(ms: number): number {
@@ -44,16 +42,7 @@ interface Launched {
   background: number;
   /** How it exited, and whether that was after the person last sent its delivery back. */
   exit?: { code: number; at: string; standing: boolean };
-  /** Permission requests their agent has not yet moved past, by agent and request. */
-  pending: Map<string, PendingRequest>;
-}
-
-interface PendingRequest {
-  /** The sub-agent that asked, or "" for the session's main agent. */
-  agent: string;
-  request: string;
-  /** When each identical request appeared, oldest first. */
-  times: string[];
+  permissionPrompt?: string;
 }
 
 function launched(launch?: { at: string; prompted: boolean }): Launched {
@@ -65,37 +54,13 @@ function launched(launch?: { at: string; prompted: boolean }): Launched {
     delivered: false,
     idle: false,
     background: 0,
-    pending: new Map(),
   };
-}
-
-/**
- * A permission request stands until its agent finishes the tool call it asked
- * for, which clears that request alone, or finishes a call with no request
- * standing, which shows the agent has moved past all its requests. That clears a
- * denied request, and one whose call never reports finishing, such as a server
- * Codex leaves running.
- */
-function trackRequest(pending: Launched["pending"], event: Extract<StepEvent, { request: string }>) {
-  const agent = event.agent ?? "";
-  const key = `${agent} ${event.request}`;
-  const asked = pending.get(key);
-  if (event.event === "permission") {
-    pending.set(key, { agent, request: event.request, times: [...(asked?.times ?? []), event.at] });
-  } else if (asked) {
-    asked.times.shift();
-    if (!asked.times.length) pending.delete(key);
-  } else {
-    for (const [other, { agent: asker }] of pending) if (asker === agent) pending.delete(other);
-  }
 }
 
 function endTurn(session: Launched, event: Extract<StepEvent, { event: "turn-end" }>) {
   session.background = event.background ?? 0;
   if (session.delivered) session.finishedAt ??= event.at;
-  // Once the main agent's turn ends, only a sub-agent still running can be waiting on a request.
-  const running = new Set(event.agents);
-  for (const [key, { agent }] of session.pending) if (!running.has(agent)) session.pending.delete(key);
+  session.permissionPrompt = undefined;
 }
 
 /** Applies a hook's event to the session. Returns when the person typed it, for a prompt they typed. */
@@ -107,12 +72,15 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean): stri
     // A prompt logged without saying who wrote it is counted as the person's.
     else if (event.by !== "harness") {
       // Interrupting a permission prompt fires no hook, so the person's next prompt is the first sign it was answered.
-      session.pending.clear();
+      session.permissionPrompt = undefined;
       return event.at;
     }
-  } else if (event.event === "delivery") session.delivered ||= standing;
-  else if (event.event === "turn-end") endTurn(session, event);
-  else if (event.event === "permission" || event.event === "tool-end") trackRequest(session.pending, event);
+  } else if (event.event === "delivery") {
+    session.delivered ||= standing;
+    session.permissionPrompt = undefined;
+  } else if (event.event === "turn-end") endTurn(session, event);
+  else if (event.event === "permission-prompt") session.permissionPrompt = event.id;
+  else if (event.event === "tool-end") session.permissionPrompt = undefined;
   return undefined;
 }
 
@@ -138,19 +106,10 @@ function readLaunches(events: StepEvent[], sentBack: string | undefined) {
     if (event.event === "exit") {
       latest.exit = { code: event.code, at: event.at, standing };
       // A session that has exited asks nothing, even one whose prompt the person dismissed without a hook.
-      latest.pending.clear();
+      latest.permissionPrompt = undefined;
     } else typedAt = applyHook(latest, event, standing) ?? typedAt;
   }
   return { latest, typedAt };
-}
-
-/** The oldest permission request that has stood long enough to be asking the person, if any. */
-function standingRequest(pending: Launched["pending"], now: number): string | undefined {
-  let oldest: { at: string; request: string } | undefined;
-  for (const { request, times } of pending.values()) {
-    if (!oldest || times[0]! < oldest.at) oldest = { at: times[0]!, request };
-  }
-  return oldest && now - Date.parse(oldest.at) >= scaled(PERMISSION_REPORTED_AFTER_MS) ? oldest.request : undefined;
 }
 
 /** The state of a session that has neither concluded nor failed, before a permission request overlays it. */
@@ -195,7 +154,7 @@ export function deriveStepState(events: StepEvent[], step: Step, word: PersonsWo
   }
   const concludes = endedAt !== undefined && !asksPerson(step) && !held && (latest.idle || quitAt !== undefined);
   if (concludes) return { state, session, conclude: "done" };
-  const request = standingRequest(latest.pending, now);
+  const request = latest.permissionPrompt;
   return { state: request ? { is: "permission", request } : state, session };
 }
 
