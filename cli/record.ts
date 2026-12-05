@@ -40,7 +40,7 @@ export type StepState =
   | { is: "stalled" }
   /** A session from which no hook has arrived since its launch. */
   | { is: "not-started" }
-  /** A permission request, named by its tool call, has stood unanswered. */
+  /** The harness confirmed a human permission prompt, named by its occurrence. */
   | { is: "permission"; request: string }
   | { is: "problem"; problem: string };
 

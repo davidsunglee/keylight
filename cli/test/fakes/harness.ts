@@ -38,7 +38,11 @@ export type Move =
    * Runs the hook for the event with the recorded payload `payload`, reporting
    * `session` instead of the session's own id when given.
    */
-  | { hook: "prompt" | "turn-end" | "permission" | "tool-end"; payload?: string; session?: string }
+  | {
+      hook: "prompt" | "turn-end" | "permission" | "permission-prompt" | "tool-end";
+      payload?: string;
+      session?: string;
+    }
   | { write: Record<string, string> }
   /** A command run as the session's tool call, such as "keylight step deliver". */
   | { run: string }
@@ -126,6 +130,7 @@ const HOOK_EVENTS = {
   prompt: "UserPromptSubmit",
   "turn-end": "Stop",
   permission: "PermissionRequest",
+  "permission-prompt": "Notification",
   "tool-end": "PostToolUse",
 };
 const RECORDED = join(import.meta.dir, "..", "fixtures", "hooks");

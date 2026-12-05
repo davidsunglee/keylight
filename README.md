@@ -183,6 +183,12 @@ which you can watch and type into.
   keeps what was last reported, so each condition is reported once and a new
   supervisor hears where the task stands. `keylight task status` prints the
   same line as `needs`.
+- **A permission alert means the harness confirmed a human prompt.** Claude
+  Code sends a `permission_prompt` notification when it is waiting for you.
+  Codex shows permission requests, automatic review, and any denial reason in
+  the step's pane. If a step recovers after a denial, it carries on. If it stops
+  without delivering or exits with an error, the supervisor reports the stall
+  or failure.
 - **A task has one supervisor.** `keylight step open` from another pane is
   refused while the supervisor's pane is alive, unless given `--take-over`,
   and the old supervisor's wait then exits. While a runner is already driving

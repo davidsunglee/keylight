@@ -46,7 +46,7 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
  * Tells a held, stalled or asking state from the one the supervisor last heard
  * of. A hold or stall comes back only once the person has handed the step
  * back, so the last release names it; a held step that delivers is news too,
- * being ready to hand back. Each permission request has its own fingerprint.
+ * being ready to hand back. Each confirmed permission prompt has its own id.
  */
 function occurrence(state: StepState, releasedAt: string): string {
   if (state.is === "held") return `${state.delivered ? ":delivered" : ""}:${releasedAt}`;

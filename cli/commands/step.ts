@@ -110,7 +110,7 @@ export const step: Entity = {
     },
     event: {
       summary: "append to the step's event log (run by its session's hooks)",
-      args: "<prompt | turn-end | permission | tool-end>",
+      args: "<prompt | turn-end | permission | permission-prompt | tool-end>",
       details: ["Reads the harness's hook payload on standard input."],
       run: async ({ positionals }) => {
         const { recordHook } = await import("../events");

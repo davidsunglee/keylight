@@ -219,28 +219,27 @@ describe.serial("interruptions", () => {
     expect(await started).toBe(`${STEP} is working in pane ${PANE}.\n`);
   }, 30_000);
 
-  test("parallel permission requests stand until each tool call finishes or a turn ends without their sub-agent running", async () => {
+  test("confirmed Claude Code prompts are reported once each, even with identical text", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(
       repo,
       "default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\n",
     );
     const { harness, rex } = fixture;
+    const notification: Move = { hook: "permission-prompt", payload: "permission-prompt" };
     harness.plan({
       tdd: [
         {
           session: [
             { hook: "prompt" },
             { hook: "permission", payload: "permission" },
+            notification,
+            { awaitCue: "repeat" },
             { hook: "tool-end", payload: "tool-end" },
-            { awaitCue: "parallel" },
-            { hook: "permission", payload: "permission-subagent" },
-            { hook: "permission", payload: "permission-subagent-denied" },
-            { awaitCue: "approve" },
-            { hook: "tool-end", payload: "tool-end-subagent" },
-            { hook: "turn-end", payload: "turn-end-background" },
-            { awaitCue: "ends" },
-            { hook: "turn-end", payload: "turn-end" },
+            { hook: "permission", payload: "permission" },
+            notification,
+            { awaitCue: "approved" },
+            { hook: "tool-end", payload: "tool-end" },
             STAYS,
           ],
         },
@@ -249,49 +248,70 @@ describe.serial("interruptions", () => {
     const asking = `tdd waits at a permission prompt in pane ${PANE}.\n`;
 
     await keylight("step", "open");
-    await eventually(() => state(repo, "tdd")?.is === "working", "tdd to start");
-    // Longer than the wait for a request to count, which a request answered at once never reaches.
-    await Bun.sleep(1500);
-    expect(state(repo, "tdd")).toEqual({ is: "working" });
-    expect(rex.statuses(PANE).filter(({ kind }) => kind === "permission")).toEqual([]);
-
-    harness.cue("parallel");
-    const approved = await eventually(() => requested(repo), "the requests to stand");
+    const first = await eventually(() => requested(repo), "the confirmed prompt");
     expect(await wait()).toBe(asking);
     expect(await shows(rex, "tdd waits for a permission")).toMatchObject({ state: "blocked", kind: "permission" });
 
-    harness.cue("approve");
-    await eventually(() => requested(repo) && requested(repo) !== approved, "only the denied request to stand");
-    expect(await wait()).toBe(asking);
-    harness.cue("ends");
-    await eventually(() => state(repo, "tdd")?.is === "waiting", "the denied request to clear");
-    expect(await shows(rex, "tdd waits for you in its pane")).toMatchObject({ kind: "question" });
+    const next = spawnKeylight(["task", "wait"]);
+    expect(await stillPending(next)).toBe(true);
+    harness.cue("repeat");
+    await eventually(() => requested(repo) && requested(repo) !== first, "the repeated prompt");
+    expect((await next).stdout).toBe(asking);
+    harness.cue("approved");
+    await eventually(() => state(repo, "tdd")?.is === "working", "the session to move past approval");
   }, 30_000);
 
-  test("a Codex request clears once its tool call finishes", async () => {
-    using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(
-      repo,
-      'default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\nprofiles:\n  default:\n    "*": { harness: codex }\n',
-    );
-    const { harness } = fixture;
-    harness.plan({
-      tdd: [
-        {
-          session: [
-            { hook: "prompt", payload: "prompt" },
-            { hook: "permission", payload: "permission" },
-            { awaitCue: "approve" },
-            { hook: "tool-end", payload: "tool-end" },
-            STAYS,
-          ],
-        },
-      ],
-    });
+  test.each(["recovers", "stalls"] as const)(
+    "a Codex request stays in its pane when the step %s",
+    async (outcome) => {
+      using repo = tempRepo({ tasks: ["demo"] });
+      using fixture = supervised(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
+      const { harness, rex } = fixture;
+      const request: Move = { hook: "permission", payload: "permission" };
+      const finish: Move[] = outcome === "recovers" ? [{ write: DOCUMENT }, { run: "keylight step deliver" }] : [];
+      const afterTurn: Move[] = outcome === "stalls" ? [{ awaitCue: "quit" }, { exit: 2 }] : [STAYS];
+      harness.plan({
+        [STEP]: [
+          {
+            session: [
+              { hook: "prompt" },
+              request,
+              { awaitCue: "approved-tool-finishes" },
+              { hook: "tool-end", payload: "tool-end" },
+              request,
+              { awaitCue: "denied" },
+              ...finish,
+              { hook: "turn-end" },
+              ...afterTurn,
+            ],
+          },
+        ],
+        research: [{ session: [{ hook: "prompt" }, STAYS] }],
+      });
 
-    await keylight("step", "open");
-    await eventually(() => state(repo, "tdd")?.is === "permission", "the request to stand");
-    harness.cue("approve");
-    await eventually(() => state(repo, "tdd")?.is === "working", "the request to clear");
-  }, 30_000);
+      await keylight("step", "open");
+      expect(await wait()).toBe(`${STEP} is working in pane ${PANE}.\n`);
+      const next = spawnKeylight(["task", "wait"]);
+      expect(await stillPending(next, 1500)).toBe(true);
+      expect(state(repo)).toEqual({ is: "working" });
+      expect(rex.statuses(PANE).filter(({ kind }) => kind === "permission")).toEqual([]);
+
+      harness.cue("approved-tool-finishes");
+      harness.cue("denied");
+      if (outcome === "recovers") {
+        expect((await next).stdout).toContain("research is working");
+        expect(stepRecords(repo)[STEP]?.status).toBe("done");
+      } else {
+        expect((await next).stdout).toContain(
+          `${STEP} stalled in pane ${PANE}: its session stopped without delivering.`,
+        );
+        const again = spawnKeylight(["task", "wait"]);
+        expect(await stillPending(again)).toBe(true);
+        harness.cue("quit");
+        expect((await again).stdout).toContain(`${STEP} stopped at a problem: the session exited with status 2.`);
+        expect(rex.statuses(PANE).filter(({ kind }) => kind === "permission")).toEqual([]);
+      }
+    },
+    30_000,
+  );
 });

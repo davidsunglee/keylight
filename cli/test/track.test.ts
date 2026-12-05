@@ -10,7 +10,6 @@ import { scopedEnv } from "./support";
 
 // The runner's waits, unscaled, stated apart from its own so a change to either fails here.
 const NOT_STARTED_AFTER_MS = 15_000;
-const PERMISSION_REPORTED_AFTER_MS = 5_000;
 
 const autonomous: Step = { mode: "headless" };
 const interactive: Step = { mode: "interactive" };
@@ -27,6 +26,7 @@ const permission = (request: string, agent?: string) =>
   at({ event: "permission", session: "s", request, ...(agent && { agent }) });
 const toolEnd = (request: string, agent?: string) =>
   at({ event: "tool-end", session: "s", request, ...(agent && { agent }) });
+const permissionPrompt = (id: string) => at({ event: "permission-prompt", session: "s", id });
 const answer = (outcome: "done" | "done-stop" | "open"): PersonsWord => ({ answer: { outcome, at: tick() } });
 const release = (): PersonsWord => ({ releasedAt: tick() });
 
@@ -200,82 +200,54 @@ describe("a session that stops or never starts", () => {
   });
 });
 
-describe("permission requests", () => {
-  const standing = (events: StepEvent[], step: Step, ms: number, word: PersonsWord = {}) =>
-    deriveStepState(events, step, word, Date.parse(events.find(({ event }) => event === "permission")!.at) + ms);
+describe("permission prompts", () => {
+  test("elapsed time never turns an ambiguous permission request into a human prompt", () => {
+    const asked = [...started(), permission("Bash·1"), permission("Bash·2", "agent")];
+    const later = Date.parse(asked.at(-1)!.at) + 60_000;
+    expect(deriveStepState(asked, autonomous, {}, later).state).toEqual({ is: "working" });
+    expect(deriveStepState([...asked, toolEnd("Bash·1")], autonomous).state).toEqual({ is: "working" });
+  });
 
-  test("a request is reported once it has stood for the wait, so an automatic review clears first", () => {
-    const asked = [...started(), permission("Bash·1")];
-    expect(standing(asked, interactive, PERMISSION_REPORTED_AFTER_MS - 1).state).toEqual({ is: "working" });
-    expect(standing(asked, interactive, PERMISSION_REPORTED_AFTER_MS).state).toEqual({
+  test("confirmation counts immediately and each confirmed prompt has its own id", () => {
+    const first = permissionPrompt("ask-1");
+    const asked = [...started(), permission("Bash·1"), first];
+    expect(deriveStepState(asked, autonomous, {}, Date.parse(first.at)).state).toEqual({
       is: "permission",
-      request: "Bash·1",
+      request: "ask-1",
     });
-    const reviewed = [...asked, toolEnd("Bash·1")];
-    expect(standing(reviewed, interactive, PERMISSION_REPORTED_AFTER_MS).state).toEqual({ is: "working" });
-  });
-
-  test("overlapping requests clear one by one, matched by agent and request", () => {
-    const asked = [...started(), permission("Bash·1", "a1"), permission("Bash·1", "a2"), permission("Bash·1", "a2")];
-    const wait = PERMISSION_REPORTED_AFTER_MS + 10;
-    expect(standing([...asked, toolEnd("Bash·1", "a1")], autonomous, wait).state).toMatchObject({
+    expect(deriveStepState([...asked, toolEnd("Bash·1")], autonomous).state).toEqual({ is: "working" });
+    expect(deriveStepState([...asked, permissionPrompt("ask-2")], autonomous).state).toEqual({
       is: "permission",
-    });
-    const oneLeft = [...asked, toolEnd("Bash·1", "a1"), toolEnd("Bash·1", "a2")];
-    expect(standing(oneLeft, autonomous, wait).state).toMatchObject({ is: "permission" });
-    expect(standing([...oneLeft, toolEnd("Bash·1", "a2")], autonomous, wait).state).toEqual({ is: "working" });
-    expect(standing([...asked, toolEnd("Bash·1")], autonomous, wait).state).toMatchObject({ is: "permission" });
-  });
-
-  test("a request clears once its agent finishes another tool call, but not while a request beside it is answered", () => {
-    const asked = [
-      ...started(),
-      permission("Bash·serve", "a1"),
-      permission("Bash·1", "a2"),
-      permission("Bash·2", "a2"),
-    ];
-    const wait = PERMISSION_REPORTED_AFTER_MS + 10;
-    const mainAgent = [...asked, toolEnd("Bash·3")];
-    expect(standing(mainAgent, autonomous, wait).state).toEqual({ is: "permission", request: "Bash·serve" });
-    const movedOn = [...mainAgent, toolEnd("Bash·4", "a1")];
-    expect(standing(movedOn, autonomous, wait).state).toEqual({ is: "permission", request: "Bash·1" });
-    const besideAnswered = [...movedOn, toolEnd("Bash·1", "a2")];
-    expect(standing(besideAnswered, autonomous, wait).state).toEqual({ is: "permission", request: "Bash·2" });
-    expect(standing([...besideAnswered, toolEnd("Read·1", "a2")], autonomous, wait).state).toEqual({ is: "working" });
-  });
-
-  test("a turn end clears every request but a running sub-agent's, a denied one included, showing the state underneath", () => {
-    const asked = [...started(), permission("Bash·1"), permission("Bash·2", "a1"), permission("Bash·3", "a2")];
-    const wait = PERMISSION_REPORTED_AFTER_MS + 10;
-    const ended = [...asked, turnEnd(2, ["a2"])];
-    expect(standing(ended, interactive, wait).state).toEqual({ is: "permission", request: "Bash·3" });
-    expect(standing([...ended, turnEnd()], interactive, wait).state).toEqual({ is: "waiting" });
-    const held = [...started(), prompt(), permission("Bash·2")];
-    expect(standing(held, autonomous, wait).state).toMatchObject({ is: "permission" });
-    expect(standing([...held, toolEnd("Bash·2")], autonomous, wait).state).toEqual({ is: "held", delivered: false });
-  });
-
-  test("a request the person interrupted clears once they type again", () => {
-    const interrupted = [...started(), permission("Bash·1")];
-    expect(standing(interrupted, interactive, PERMISSION_REPORTED_AFTER_MS).state).toMatchObject({ is: "permission" });
-    expect(standing([...interrupted, prompt()], interactive, PERMISSION_REPORTED_AFTER_MS).state).toEqual({
-      is: "working",
-    });
-    const returned = [...interrupted, prompt("harness")];
-    expect(standing(returned, interactive, PERMISSION_REPORTED_AFTER_MS).state).toMatchObject({ is: "permission" });
-  });
-
-  test("a request the session exits with clears, so a quit delivery stands", () => {
-    const dismissed = [...started(), delivery(), turnEnd(), permission("Bash·1")];
-    const quit = [...dismissed, at({ event: "exit", session: "s", code: 0 })];
-    expect(standing(quit, interactive, PERMISSION_REPORTED_AFTER_MS).state).toEqual({
-      is: "delivered",
-      at: dismissed[3]!.at,
+      request: "ask-2",
     });
   });
 
-  test("a request does not keep a step from concluding", () => {
-    const asked = [...started(), permission("Bash·1", "a1"), delivery(), turnEnd(1)];
-    expect(standing(asked, autonomous, PERMISSION_REPORTED_AFTER_MS).conclude).toBe("done");
+  test("a person can dismiss a prompt and type again, but a harness-written prompt leaves it standing", () => {
+    const asked = [...started(), permissionPrompt("ask-1")];
+    expect(deriveStepState([...asked, prompt()], interactive).state).toEqual({ is: "working" });
+    expect(deriveStepState([...asked, prompt("harness")], interactive).state).toMatchObject({ is: "permission" });
+  });
+
+  test("the session stops waiting for approval when its turn or session ends", () => {
+    const asked = [...started(), permissionPrompt("ask-1")];
+    expect(deriveStepState([...asked, turnEnd()], autonomous).state).toEqual({ is: "stalled" });
+    const failed = [...asked, at({ event: "exit", session: "s", code: 3 })];
+    expect(deriveStepState(failed, autonomous).state).toEqual({
+      is: "problem",
+      problem: "the session exited with status 3",
+    });
+  });
+
+  test("a confirmed prompt clears when the step has evidence and delivers", () => {
+    const delivered = [...started(), permissionPrompt("ask-1"), delivery()];
+    expect(deriveStepState(delivered, autonomous).state).toEqual({ is: "working" });
+    expect(deriveStepState([...delivered, turnEnd(1)], autonomous).conclude).toBe("done");
+  });
+
+  test("an ambiguous request after denial can recover and deliver, or stall without evidence", () => {
+    const denied = [...started(), permission("Bash·1")];
+    const recovered = [...denied, toolEnd("Bash·2"), delivery(), turnEnd()];
+    expect(deriveStepState(recovered, autonomous).conclude).toBe("done");
+    expect(deriveStepState([...denied, turnEnd()], autonomous).state).toEqual({ is: "stalled" });
   });
 });
