@@ -16,6 +16,7 @@
     "cli/test/**/*.ts",
     "viewer/*.ts",
     "viewer/test/**/*.ts",
-    "checks/**/*.ts"
+    "checks/**/*.ts",
+    "plugin/skills/**/*.ts"
   ]
 }
