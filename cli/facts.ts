@@ -68,12 +68,9 @@ function launchLabel({ name, step, launch, problem }: ResolvedStep, folder: stri
   if (step.code) return "code";
   if (!launch) return undefined;
   const request = { step: name, task: "", folder, mode: step.mode!, launch };
-  try {
-    return HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } }).label;
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    problems.add(err.message);
-  }
+  const prepared = HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } });
+  if (prepared.launchProblem) problems.add(prepared.launchProblem);
+  else return prepared.label;
 }
 
 type Liveness = (pane: string) => boolean | undefined;

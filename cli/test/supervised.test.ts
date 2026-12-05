@@ -483,25 +483,34 @@ describe.serial("keylight task run --supervised", () => {
     expect(fixture.rex.splits()).toEqual([]);
   }, 30_000);
 
-  test("a runner taking over a step concludes it without a launch when its session had already finished", async () => {
-    using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = inPane(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
-    fixture.rex.plan([{ idle: true }]);
-    fixture.harness.help("codex resume", "Usage: codex resume [OPTIONS]\n  -s, --sandbox <SANDBOX>\n");
-    writeRecord(
-      repo,
-      { "research-questions": { status: "open", harness: "codex", session: "s1" } },
-      { workflow: "pair" },
-    );
-    const folder = repo.folder("demo");
-    appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
-    appendEvent(folder, "research-questions", { event: "delivery", session: "s1" });
-    appendEvent(folder, "research-questions", { event: "turn-end", session: "s1", background: 0 });
+  test.each(["delivered", "answered"] as const)(
+    "a replacement runner concludes a %s step without a usable launch",
+    async (finished) => {
+      using repo = tempRepo({ tasks: ["demo"] });
+      const profile = 'profiles:\n  default:\n    "*": { harness: codex, args: ["--ask-for-approval=never"] }\n';
+      using fixture = inPane(repo, PAIR + profile);
+      fixture.rex.plan([{ idle: true }]);
+      fixture.harness.help("codex resume", "Usage: codex resume [OPTIONS]\n  -s, --sandbox <SANDBOX>\n");
+      writeRecord(
+        repo,
+        { "research-questions": { status: "open", harness: "codex", session: "s1" } },
+        { workflow: "pair" },
+      );
+      const folder = repo.folder("demo");
+      appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
+      if (finished === "delivered") {
+        appendEvent(folder, "research-questions", { event: "delivery", session: "s1" });
+        appendEvent(folder, "research-questions", { event: "turn-end", session: "s1", background: 0 });
+      } else {
+        readRecord(repo).recordAnswer("research-questions", "done");
+      }
 
-    expect((await keylight("task", "run", "--supervised")).code).toBe(0);
-    expect(fixture.harness.launches()).toEqual([]);
-    expect(stepRecords(repo)["research-questions"]?.status).toBe("done");
-  }, 30_000);
+      expect((await keylight("task", "run", "--supervised")).code).toBe(0);
+      expect(fixture.harness.launches()).toEqual([]);
+      expect(stepRecords(repo)["research-questions"]?.status).toBe("done");
+    },
+    30_000,
+  );
 
   test("going back to a done step resumes its session instead of reusing its last conclusion", async () => {
     using repo = tempRepo({ tasks: ["demo"] });

@@ -139,7 +139,7 @@ describe("what a task needs", () => {
     });
     record.recordState("research", { is: "problem", problem: "the session exited with status 3" });
     expect(conditionOf(repo, () => false)).toEqual({
-      key: "research:problem",
+      key: `research:problem:${record.runner?.since}`,
       line: "research stopped at a problem: the session exited with status 3.",
       next: "keylight step open",
     });
@@ -170,7 +170,7 @@ describe("what a task needs", () => {
 
     record.recordStop("research could not start: no pane could be opened: rex: the window is gone");
     expect(conditionOf(repo, () => false)).toEqual({
-      key: "stopped-before:research",
+      key: `stopped-before:research:${record.stoppedAt}`,
       line: "Stopped before research: research could not start: no pane could be opened: rex: the window is gone.",
       next: "keylight step open",
     });
@@ -277,6 +277,26 @@ describe.serial("keylight task wait", () => {
     );
   });
 
+  test("reports failures from successive attempts without polling in between", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    using _pane = inSupervisor();
+    const record = supervisedTask(repo, rex);
+    const runner = record.runner?.pane;
+    record.recordState("research", { is: "problem", problem: "the session exited without delivering" });
+    expect((await keylight("task", "wait")).stdout).toContain("the session exited without delivering.");
+
+    record.takeRunner(runner, () => null);
+    record.recordState("research", { is: "problem", problem: "the session exited with status 7" });
+    record.releaseRunner(runner!);
+    expect((await keylight("task", "wait")).stdout).toContain("the session exited with status 7.");
+
+    record.recordStop("startup failed");
+    expect((await keylight("task", "wait")).stdout).toContain("Stopped before research: startup failed.");
+    record.recordStop("startup failed again");
+    expect((await keylight("task", "wait")).stdout).toContain("Stopped before research: startup failed again.");
+  }, 15_000);
+
   test("a replacement supervisor hears an existing live permission prompt once", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using rex = fakeRex(repo.home);
@@ -297,6 +317,25 @@ describe.serial("keylight task wait", () => {
     record.recordState("research", { is: "problem", problem: "it failed" });
     expect((await next).stdout).toBe("research stopped at a problem: it failed.\nNext:  keylight step open\n");
   });
+
+  test("a new session in the same pane reattaches as a new supervisor", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    using _pane = inSupervisor({ CLAUDE_CODE_SESSION_ID: "first-supervisor" });
+    const record = supervisedTask(repo, rex);
+    const runner = record.runner?.pane;
+    appendEvent(repo.folder("demo"), "research", { event: "launch", prompted: true, pane: runner });
+    appendEvent(repo.folder("demo"), "research", { event: "permission-prompt", id: "ask" });
+    record.recordState("research", { is: "permission", request: "ask" });
+    expect((await keylight("step", "open")).stdout).toContain("This pane supervises it.");
+    const alert = `research had a confirmed permission prompt. Check pane ${runner} if it is still open.\n`;
+    expect((await keylight("task", "wait")).stdout).toBe(alert);
+
+    using _replacement = scopedEnv({ CLAUDE_CODE_SESSION_ID: "next-supervisor" });
+    expect((await keylight("step", "open")).stdout).toContain("This pane supervises it.");
+    expect(readRecord(repo).supervisor?.session).toBe("claude:next-supervisor");
+    expect((await keylight("task", "wait")).stdout).toBe(alert);
+  }, 15_000);
 
   test("concurrent waits cannot wake the supervisor twice for one confirmation", async () => {
     using repo = tempRepo({ tasks: ["demo"] });

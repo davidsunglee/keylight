@@ -380,6 +380,7 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
   console.log(`\n${bold(`▸ ${name}`)}  ${dim(session.label)}`);
   for (const note of notes) console.log(dim(`  note: ${note}`));
   if (run.dryRun) {
+    if (session.launchProblem) return { problem: session.launchProblem };
     printDryRun(cwd, session);
     return "done";
   }

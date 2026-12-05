@@ -89,7 +89,7 @@ Tell the person in a line or two what the report means for them, then act:
 - **A step is held** because the person typed in it: it waits for them to hand it back. On their word, `keylight step release`, after which it concludes on its own once it has delivered.
 - **A step stalled:** its session stopped without delivering. They can carry it on in its pane, or say it is done.
 - **A session has not started:** its harness may be asking something in its pane, such as to trust the folder or keylight's hooks, or to add the task folder, or it may be slow to start. The person looks there and answers anything asked. The next report says when it starts.
-- **A permission prompt:** the person answers it in the step's pane.
+- **A confirmed permission prompt:** tell the person which pane to check. They answer it if the prompt is still open.
 - **A problem, or an open step with no runner:** say what happened and run `keylight step open --task <task>`, which resumes the step or opens the next. When the same failure comes back, leave it with the person.
 - **A stop before a step:** when the step could not start, as after a failed hand-off, treat it as a problem, above. When the person stopped there, ask whether to go on; `keylight step open --task <task>` does.
 - **The workflow is finished:** see the end of the task, below.
