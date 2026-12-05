@@ -60,7 +60,7 @@ Pass `--task <task>` to every `keylight task` and `keylight step` command from h
 keylight step open --task <task>
 ```
 
-It makes this pane the supervisor and opens the first step not done, or attaches to the step already running. When another live pane supervises the task, the refusal names it: tell the person, and add `--take-over` only on their word.
+It makes this pane the supervisor and attaches to the running step, resumes the open supervised step, or opens the first unfinished step. Use the command's output to tell the person which step it found. When another live pane supervises the task, the refusal names it: tell the person, and add `--take-over` only on their word.
 
 Then start the wait.
 

@@ -451,6 +451,32 @@ describe.serial("keylight task run --supervised", () => {
     ]);
   }, 30_000);
 
+  test.each([
+    { args: [], step: "research", document: "02-research-demo.md", leftOpen: "research-questions" },
+    {
+      args: ["--until", "research-questions"],
+      step: "research-questions",
+      document: "01-research-questions-demo.md",
+      leftOpen: "research",
+    },
+  ])("stops after $step while another step remains unfinished", async ({ args, step, document, leftOpen }) => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = inPane(repo);
+    writeRecord(repo, {}, { workflow: "pair" });
+    const record = readRecord(repo);
+    record.takeRunner(HERE, () => null);
+    record.openStep("research", { harness: "claude", id: "r1" }, { pane: HERE });
+    record.releaseRunner(HERE);
+    fixture.harness.plan({ [step]: [{ session: delivers(document, { exit: 0 }) }] });
+
+    const result = await keylight("task", "run", "--supervised", ...args);
+    expect(result).toMatchObject({ code: 0, stderr: "" });
+    expect(result.stdout).toEndWith(`\nStopped after ${step}.\n`);
+    expect(readRecord(repo).isDone(step)).toBe(true);
+    expect(readRecord(repo).isDone(leftOpen)).toBe(false);
+    expect(fixture.rex.splits()).toEqual([]);
+  });
+
   test("stops with the reason recorded when the next step's pane cannot be opened, even for a step left open", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = inPane(repo);

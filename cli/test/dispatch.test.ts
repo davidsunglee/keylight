@@ -74,9 +74,12 @@ describe.serial("help", () => {
     const help = await keylight("task", "run", "--help");
     expect(help.code).toBe(0);
     const lines = help.stdout.split("\n");
-    expect(lines[0]).toBe("keylight task run   continue the task's workflow from its first unfinished step");
+    expect(lines[0]).toBe("keylight task run   continue the task's workflow");
     expect(lines).toContain("  --from STEP      go back to a step and resume its session");
     expect(lines).toContain("  --dry-run        print each step's session instead of starting it");
+    expect(help.stdout).toContain(
+      "A supervised run resumes the open supervised step when it is in the requested range.",
+    );
     expect(lines.at(-2)).toBe("Options of every command: --root --port --public-url --config   (keylight --help)");
     expect(await keylight("task", "run", "-h")).toEqual(help);
     expect(await keylight("task", "run", "--from", "tdd", "--help")).toEqual(help);

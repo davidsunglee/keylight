@@ -117,7 +117,7 @@ interface Stored {
   /** Each step's notes in the order given; a record written before notes accumulated holds one as a string. */
   notes?: Record<string, string[] | string>;
   runner?: Runner;
-  lastSupervisedStep?: string;
+  lastSupervisedStep?: { name: string; occurrence?: string };
   supervisor?: Supervisor;
   /** The last confirmed permission prompt reported for each step, in its event log. */
   permissionReports?: Record<string, string>;
@@ -157,6 +157,13 @@ function writeStored(folder: string, stored: Stored) {
 }
 
 const now = () => new Date().toISOString();
+
+function openSupervisedStep(stored: Stored): string | undefined {
+  const last = stored.lastSupervisedStep;
+  if (!last?.name) return undefined;
+  const step = stored.steps[last.name];
+  return step?.status === "open" && step.occurrence === last.occurrence ? last.name : undefined;
+}
 
 function reporterIsAlive(pid: number | undefined): boolean {
   if (!pid) return false;
@@ -386,9 +393,9 @@ export class TaskRecord {
    */
   runningStep(workflow: ResolvedWorkflow): (ResolvedStep & { pane: string; since: string }) | undefined {
     const runner = this.stored.runner;
-    const next = this.supervisedStep(workflow);
-    if (!next || !runner?.pane || runner.pane === this.stored.retained?.pane) return undefined;
-    if (runner.step !== undefined && runner.step !== next.name) return undefined;
+    if (!runner?.pane || runner.pane === this.stored.retained?.pane) return undefined;
+    const next = runner.step === undefined ? this.supervisedStep(workflow) : this.supervisedOpening(workflow);
+    if (!next || (runner.step !== undefined && runner.step !== next.name)) return undefined;
     const driven = next.step.code !== undefined || this.step(next.name)?.status === "open";
     return driven ? { ...next, pane: runner.pane, since: runner.since } : undefined;
   }
@@ -420,12 +427,12 @@ export class TaskRecord {
 
   /** Resumes the supervised opening, or starts with the first unfinished step. */
   supervisedStep(workflow: ResolvedWorkflow): ResolvedStep | undefined {
-    const last = this.stored.runner?.step ?? this.stored.lastSupervisedStep;
-    const opening =
-      last && workflow.workflow === this.workflow && this.stored.steps[last]?.status === "open"
-        ? workflow.steps.find(({ name }) => name === last)
-        : undefined;
-    return opening ?? this.nextStep(workflow);
+    return this.supervisedOpening(workflow) ?? this.nextStep(workflow);
+  }
+
+  private supervisedOpening(workflow: ResolvedWorkflow): ResolvedStep | undefined {
+    const last = openSupervisedStep(this.stored);
+    return workflow.workflow === this.workflow ? workflow.steps.find(({ name }) => name === last) : undefined;
   }
 
   /** Changes the workflow or profile; a name the settings do not define is refused before anything is written. */
@@ -461,11 +468,12 @@ export class TaskRecord {
       const previous = stored.steps[name];
       if (previous?.session?.id !== session.id) forgetReopened(stored, name);
       const kept = continuing && previous?.status === "open" ? previous : undefined;
+      const occurrence = kept ? kept.occurrence : crypto.randomUUID();
       stored.steps[name] = {
         status: "open",
         changedAt: now(),
         session,
-        occurrence: kept ? kept.occurrence : crypto.randomUUID(),
+        occurrence,
         sessionMode: kept?.sessionMode ?? sessionMode,
         answer: kept?.answer,
         heldAt: kept?.heldAt,
@@ -474,7 +482,7 @@ export class TaskRecord {
       };
       if (pane && stored.runner?.pane === pane) {
         stored.runner.step = name;
-        stored.lastSupervisedStep = name;
+        stored.lastSupervisedStep = { name, occurrence };
       }
       dropTaken(stored, name, taken);
       stored.stopped = undefined;
@@ -532,7 +540,10 @@ export class TaskRecord {
       const runner = stored.runner;
       if (
         liveRunner &&
-        (runner?.pane !== liveRunner.pane || runner?.since !== liveRunner.since || runner?.step !== name)
+        (runner?.pane !== liveRunner.pane ||
+          runner?.since !== liveRunner.since ||
+          runner?.step !== name ||
+          openSupervisedStep(stored) !== name)
       )
         throw new TaskError(`${name} has no live supervised runner.`);
       if (Boolean(step.heldAt) === Boolean(liveRunner)) return false;
