@@ -26,10 +26,14 @@ export interface Condition {
 }
 
 function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, settings: Settings, pane: string) {
-  const { state = { is: "working" }, releasedAt = "" } = record.step(name) ?? {};
+  const { state = { is: "working" }, releasedAt = "", problemAt } = record.step(name) ?? {};
   const key = `${name}:${state.is}`;
   if (state.is === "problem")
-    return { key, line: `${name} stopped at a problem: ${state.problem}.`, next: "keylight step open" };
+    return {
+      key: problemAt ? `${key}:${problemAt}` : key,
+      line: `${name} stopped at a problem: ${state.problem}.`,
+      next: "keylight step open",
+    };
   if (state.is === "delivered") {
     const kind = step.produces ?? step.phases;
     const document = kind ? findDocument(record.folder, kind, settings) : null;
@@ -120,7 +124,7 @@ export function taskCondition(
       next: "keylight step open",
     };
   return {
-    key: `stopped-before:${name}`,
+    key: `stopped-before:${name}${record.stoppedAt ? `:${record.stoppedAt}` : ""}`,
     line: `Stopped before ${name}${why ? `: ${why}` : ""}.`,
     next: "keylight step open",
   };
@@ -138,7 +142,15 @@ function resumesTold(key: string, told: string | undefined): boolean {
   return (state === "working" || state === "waiting") && toldStep === step && toldState !== "not-started";
 }
 
-function notSupervising(task: string, supervisor: string | undefined): TaskError {
+interface Waiter {
+  task: string;
+  pane: string;
+  session?: string;
+}
+
+function notSupervising({ task, pane }: Waiter, supervisor: string | undefined): TaskError {
+  if (supervisor === pane)
+    return new TaskError(`another session in this pane supervises ${task}.\n${nextLine("keylight step open")}`);
   return supervisor
     ? new TaskError(`${task} is supervised from pane ${supervisor}.`)
     : new TaskError(`this pane does not supervise ${task}.\n${nextLine("keylight step open")}`);
@@ -160,54 +172,54 @@ function sendReport(condition: Pick<Condition, "line" | "next">): boolean {
   return false;
 }
 
-function report(record: TaskRecord, task: string, pane: string, condition: Condition): number {
+function report(record: TaskRecord, waiter: Waiter, condition: Condition): number {
   if (!sendReport(condition)) return 1;
-  if (!record.recordTold(pane, condition.key))
-    throw notSupervising(task, TaskRecord.open(record.folder)?.supervisor?.pane);
+  if (!record.recordTold(waiter.pane, condition.key, waiter.session))
+    throw notSupervising(waiter, TaskRecord.open(record.folder)?.supervisor?.pane);
   return 0;
 }
 
 function reportPermission(
   record: TaskRecord,
-  supervisor: string,
+  waiter: Waiter,
   { step, id, pane }: NonNullable<Condition["permissionPrompt"]>,
 ): number | null {
-  if (!record.claimPermissionReport(supervisor, step, id)) return null;
+  if (!record.claimPermissionReport(waiter.pane, step, id, waiter.session)) return null;
   const place = pane ? `pane ${pane}` : "the step's pane";
   let delivered = false;
   try {
     delivered = sendReport({ line: `${step} had a confirmed permission prompt. Check ${place} if it is still open.` });
     return delivered ? 0 : 1;
   } finally {
-    record.finishPermissionReport(supervisor, step, id, delivered);
+    record.finishPermissionReport(waiter.pane, step, id, delivered, waiter.session);
   }
 }
 
 /** One look at the task: the exit status once something new was reported, or null to look again. */
 function lookOnce(
   folder: string,
-  task: string,
-  pane: string,
+  waiter: Waiter,
   settings: Settings,
   nextPrompt: ReturnType<typeof permissionPromptReader>,
 ): number | null {
   const record = TaskRecord.open(folder);
   const supervisor = record?.supervisor;
-  if (!record || supervisor?.pane !== pane) throw notSupervising(task, supervisor?.pane);
+  if (!record || !supervisor || !record.supervises(waiter.pane, waiter.session))
+    throw notSupervising(waiter, supervisor?.pane);
   const prompt = nextPrompt(record.recordedSteps(), record.permissionReports);
-  if (prompt) return reportPermission(record, pane, prompt);
-  const condition = taskCondition(task, record, record.resolved(settings), settings, paneLivenessOnce());
+  if (prompt) return reportPermission(record, waiter, prompt);
+  const condition = taskCondition(waiter.task, record, record.resolved(settings), settings, paneLivenessOnce());
   // A runner that concludes its step and exits while Rex is asked would otherwise look like one that died.
   if (!condition || condition.key === supervisor.told || record.changedSince()) return null;
   if (condition.permissionPrompt) {
     const { step, id } = condition.permissionPrompt;
     // A replacement supervisor also hears about a prompt still showing in the step pane.
     return record.permissionReports[step] === id && supervisor.permissionReports?.[step] !== id
-      ? reportPermission(record, pane, condition.permissionPrompt)
+      ? reportPermission(record, waiter, condition.permissionPrompt)
       : null;
   }
-  if (!resumesTold(condition.key, supervisor.told)) return report(record, task, pane, condition);
-  record.recordTold(pane, condition.key);
+  if (!resumesTold(condition.key, supervisor.told)) return report(record, waiter, condition);
+  record.recordTold(waiter.pane, condition.key, waiter.session);
   return null;
 }
 
@@ -223,11 +235,12 @@ export async function waitForTask(config: Config, settings: Settings, named: str
     throw new TaskError(`keylight task wait reports to the supervisor's Rex pane, and this is not a Rex pane.`);
   const repo = currentRepo();
   const task = currentTask(repo, named);
+  const waiter = { task, pane, session: currentSession(process.env)?.key };
   const folder = taskFolder(repo, config, task);
   const nextPrompt = permissionPromptReader(folder);
   try {
     for (;;) {
-      const reported = lookOnce(folder, task, pane, settings, nextPrompt);
+      const reported = lookOnce(folder, waiter, settings, nextPrompt);
       if (reported !== null) return reported;
       await Bun.sleep(scaled(PASS_INTERVAL_MS));
     }

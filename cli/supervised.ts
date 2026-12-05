@@ -20,6 +20,7 @@ import { TaskError } from "./errors";
 import { appendEvent, readEvents } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import {
+  currentSession,
   HARNESS_HOME_VARS,
   type PreparedSession,
   type StartedSession,
@@ -152,10 +153,13 @@ function openStepPane(
 function supervise(record: TaskRecord, task: string, pane: string, takeOver: boolean) {
   const seen = record.supervisor?.pane;
   const alive = paneLiveness(seen === pane ? undefined : seen);
-  record.recordSupervisor(pane, (supervisor) =>
-    supervisor && supervisor.pane !== pane && !takeOver && alive(supervisor.pane)
-      ? `${task} is supervised from pane ${supervisor.pane}.\n${nextLine("keylight step open --take-over")}`
-      : null,
+  record.recordSupervisor(
+    pane,
+    (supervisor) =>
+      supervisor && supervisor.pane !== pane && !takeOver && alive(supervisor.pane)
+        ? `${task} is supervised from pane ${supervisor.pane}.\n${nextLine("keylight step open --take-over")}`
+        : null,
+    currentSession(process.env)?.key,
   );
 }
 

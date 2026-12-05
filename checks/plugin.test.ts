@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
@@ -103,6 +103,7 @@ esac
   );
 
   test.each([
+    '{"appServerVersion":"0.175.0","configRequirements":{"requirements":null}}',
     '{"appServerVersion":"0.174.0","configRequirements":{"requirements":{"allowedApprovalPolicies":["on-request"]}}}',
     '{"appServerVersion":"0.174.0","configRequirements":{"requirements":{}}}',
     '{"appServerVersion":"0.174.0","configRequirements":{}}',
@@ -112,6 +113,28 @@ esac
     expect(result.exitCode).toBe(1);
     expect(result.stdout.toString()).toBe("");
     expect(result.stderr.toString()).toContain("Cannot verify read-only, never-approval reviewer execution");
+  });
+
+  test("checks system rule discovery through a symlinked rules directory", () => {
+    using folder = tempDir();
+    const script = join(pluginDir, "skills/review-loop/scripts/check-system-rules.sh");
+    const config = join(folder.path, "codex");
+    const rules = join(folder.path, "relocated");
+    const check = () => Bun.spawnSync(["sh", script, config]);
+    expect(check().exitCode).toBe(0);
+
+    mkdirSync(config);
+    mkdirSync(rules);
+    symlinkSync(rules, join(config, "rules"));
+    const nonRule = join(rules, "README.txt");
+    writeFileSync(nonRule, "");
+    symlinkSync(nonRule, join(rules, "linked.rules"));
+    expect(check().exitCode).toBe(0);
+    writeFileSync(join(rules, ".system.rules"), "");
+
+    const rejected = check();
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.stderr.toString()).toContain("Cannot verify the reviewer's system command rules");
   });
 });
 

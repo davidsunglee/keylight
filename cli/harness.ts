@@ -8,7 +8,6 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FileSink } from "bun";
-import { ConfigError } from "./errors";
 import type { Launch, Step } from "./settings";
 
 /** A new session's opening message: the skill to run, then the rest of the message in parts. */
@@ -36,6 +35,8 @@ export type SessionRequest = {
 
 export interface PreparedSession {
   argv: string[];
+  /** Why these launch settings cannot be used. */
+  launchProblem?: string;
   /** What the harness itself reads from the environment, on top of the step's own. */
   env: Record<string, string>;
   /** Known before launch only when Claude Code is given one or a session is resumed. Codex names its own. */
@@ -459,12 +460,13 @@ function conflictingCodexArg(args: string[]): string | undefined {
   }
 }
 
-function codexPermissionFlags({ launch, mode, supervised, step }: SessionRequest): string[] {
+function codexLaunchProblem({ launch, step }: SessionRequest): string | undefined {
   const conflict = conflictingCodexArg(launch.args ?? []);
   if (conflict)
-    throw new ConfigError(
-      `Codex argument ${JSON.stringify(conflict)} conflicts with keylight's permission settings for "${step}". In the Keylight profile, remove it from args and use permissions to select an explicit sandbox.`,
-    );
+    return `Codex argument ${JSON.stringify(conflict)} conflicts with keylight's permission settings for "${step}". In the Keylight profile, remove it from args and use permissions to select an explicit sandbox.`;
+}
+
+function codexPermissionFlags({ launch, mode, supervised }: SessionRequest): string[] {
   if (launch.permissions == null) return [APPROVE_FOR_ME];
   return ["-s", launch.permissions, ...(supervised && mode === "headless" ? ["-a", "never"] : [])];
 }
@@ -476,11 +478,19 @@ function prepareCodex(request: SessionRequest): PreparedSession {
   if (launch.model) argv.push("-m", launch.model);
   if (launch.effort) argv.push("-c", `model_reasoning_effort="${launch.effort}"`);
   argv.push(...codexPermissionFlags(request), ...(request.supervised ? codexHooks() : []));
-  argv.push("--add-dir", folder, ...(launch.args ?? []));
+  const launchProblem = codexLaunchProblem(request);
+  argv.push("--add-dir", folder, ...(launchProblem ? [] : (launch.args ?? [])));
   if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));
   else argv.push(resume.id, ...(resume.message ? [resume.message] : []));
   // Codex takes no sub-agent settings.
-  return { argv, env: harnessEnv(request), id: resume?.id, label: label(request, {}), oneShot };
+  return {
+    argv,
+    env: harnessEnv(request),
+    id: resume?.id,
+    label: label(request, {}),
+    oneShot,
+    ...(launchProblem && { launchProblem }),
+  };
 }
 
 /** Checks that the session can launch, including Codex support for automatic review when selected. */
@@ -488,6 +498,7 @@ export function sessionStartupProblem(
   session: PreparedSession,
   io: { cwd: string; env: NodeJS.ProcessEnv },
 ): string | undefined {
+  if (session.launchProblem) return session.launchProblem;
   const program = session.argv[0]!;
   const subcommand = session.argv[1];
   const binary = Bun.which(program, { PATH: io.env.PATH, cwd: io.cwd });
@@ -602,10 +613,11 @@ const codex: Harness = {
 export const HARNESSES: Record<Launch["harness"], Harness> = { claude, codex };
 
 /** The harness session a command runs inside, as the harness names it to its tool calls, or undefined outside one. */
-export function currentSession(env: Record<string, string | undefined>): { harness: Harness; id: string } | undefined {
-  for (const harness of [codex, claude]) {
+export function currentSession(env: Record<string, string | undefined>) {
+  for (const name of ["codex", "claude"] as const) {
+    const harness = HARNESSES[name];
     const id = harness.sessionId(env);
-    if (id) return { harness, id };
+    if (id) return { harness, id, key: `${name}:${id}` };
   }
   return undefined;
 }

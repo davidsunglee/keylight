@@ -148,7 +148,7 @@ describe("preparing a session", () => {
   )("rejects conflicting Codex args: %s", (given, args) => {
     const launch: Launch = { harness: "codex", args };
     const reported = args[0] === "-s" || args[0] === "-a" ? args[0] : given;
-    expect(() => HARNESSES.codex.prepare(request(launch, "interactive"))).toThrow(
+    expect(HARNESSES.codex.prepare(request(launch, "interactive")).launchProblem).toContain(
       `Codex argument ${JSON.stringify(reported)} conflicts`,
     );
   });

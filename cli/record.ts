@@ -58,6 +58,8 @@ export interface StepRecord {
   changedAt: string;
   session?: StepSession;
   state?: StepState;
+  /** Identifies the run that reported the current problem. */
+  problemAt?: string;
   /** Kept once the step is done, to say whether the person's answer ended it. */
   answer?: StepAnswer;
   /** When the person last handed a held step back, through `keylight step release`. */
@@ -76,6 +78,7 @@ export interface Runner {
 /** The pane of the session supervising the task, and the condition `keylight task wait` last reported to it. */
 export interface Supervisor {
   pane: string;
+  session?: string;
   told?: string;
   permissionReports?: Record<string, string>;
 }
@@ -148,6 +151,14 @@ function reporterIsAlive(pid: number | undefined): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
+}
+
+function isSupervisor(
+  supervisor: Supervisor | undefined,
+  pane: string,
+  session: string | undefined,
+): supervisor is Supervisor {
+  return supervisor?.pane === pane && (supervisor.session === undefined || supervisor.session === session);
 }
 
 function notesIn(stored: Stored, step: string): string[] {
@@ -309,6 +320,10 @@ export class TaskRecord {
     return this.stored.supervisor;
   }
 
+  supervises(pane: string, session: string | undefined): boolean {
+    return isSupervisor(this.stored.supervisor, pane, session);
+  }
+
   get permissionReports(): Readonly<Record<string, string>> {
     return this.stored.permissionReports ?? {};
   }
@@ -319,6 +334,10 @@ export class TaskRecord {
 
   get stopped(): string | undefined {
     return this.stored.stopped?.problem;
+  }
+
+  get stoppedAt(): string | undefined {
+    return this.stored.stopped?.at;
   }
 
   /** The steps in the order they were first recorded, whichever workflow they belong to. */
@@ -425,7 +444,11 @@ export class TaskRecord {
   }
 
   recordState(name: string, state: StepState) {
-    this.changeStep(name, (step) => ({ status: "open", changedAt: now(), ...step, state }));
+    this.change((stored) => {
+      const step = stored.steps[name];
+      const problemAt = state.is === "problem" ? (stored.runner?.since ?? step?.problemAt ?? now()) : undefined;
+      stored.steps[name] = { status: "open", changedAt: now(), ...step, state, problemAt };
+    });
   }
 
   recordAnswer(name: string, outcome: AnswerOutcome) {
@@ -492,23 +515,24 @@ export class TaskRecord {
   }
 
   /**
-   * Makes `pane` the task's supervisor, keeping what that pane was already told.
+   * Makes the session in `pane` the supervisor, keeping what that supervisor was already told.
    * `blocked` sees the supervisor as it is under the lock and returns why the
    * pane may not supervise, which is thrown as a TaskError.
    */
-  recordSupervisor(pane: string, blocked: (supervisor: Supervisor | undefined) => string | null) {
+  recordSupervisor(pane: string, blocked: (supervisor: Supervisor | undefined) => string | null, session?: string) {
     this.change((stored) => {
       const why = blocked(stored.supervisor);
       if (why) throw new TaskError(why);
-      if (stored.supervisor?.pane !== pane) stored.supervisor = { pane };
+      if (stored.supervisor?.pane !== pane || stored.supervisor.session !== session)
+        stored.supervisor = { pane, session };
     });
   }
 
-  /** Records what was last reported to the supervisor in `pane`; false when that pane no longer supervises. */
-  recordTold(pane: string, condition: string): boolean {
+  /** Records what was last reported to the supervisor, while the same session still supervises. */
+  recordTold(pane: string, condition: string, session?: string): boolean {
     let told = false;
     this.change((stored) => {
-      if (stored.supervisor?.pane !== pane) return;
+      if (!isSupervisor(stored.supervisor, pane, session)) return;
       stored.supervisor.told = condition;
       told = true;
     });
@@ -516,12 +540,12 @@ export class TaskRecord {
   }
 
   /** Claims one outstanding prompt for this wait, without keeping the record locked while it wakes the supervisor. */
-  claimPermissionReport(pane: string, step: string, id: string): boolean {
+  claimPermissionReport(pane: string, step: string, id: string, session?: string): boolean {
     const previous = this.permissionReports[step];
     let claimed = false;
     this.change((stored) => {
       const supervisor = stored.supervisor;
-      if (supervisor?.pane !== pane || supervisor.permissionReports?.[step] === id) return;
+      if (!isSupervisor(supervisor, pane, session) || supervisor.permissionReports?.[step] === id) return;
       if (stored.permissionReports?.[step] !== previous || reporterIsAlive(stored.permissionReporter)) return;
       stored.permissionReporter = process.pid;
       claimed = true;
@@ -530,14 +554,15 @@ export class TaskRecord {
   }
 
   /** Releases the wait's claim and acknowledges the prompt once it reached the supervisor. */
-  finishPermissionReport(pane: string, step: string, id: string, delivered: boolean) {
+  finishPermissionReport(pane: string, step: string, id: string, delivered: boolean, session?: string) {
     this.change((stored) => {
       if (stored.permissionReporter !== process.pid) return;
       stored.permissionReporter = undefined;
       if (!delivered) return;
       stored.permissionReports = { ...stored.permissionReports, [step]: id };
       const supervisor = stored.supervisor;
-      if (supervisor?.pane === pane) supervisor.permissionReports = { ...supervisor.permissionReports, [step]: id };
+      if (isSupervisor(supervisor, pane, session))
+        supervisor.permissionReports = { ...supervisor.permissionReports, [step]: id };
     });
   }
 
