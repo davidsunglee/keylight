@@ -157,12 +157,13 @@ which you can watch and type into.
   session can put it right.
 - **An autonomous step** (`mode: headless`) is done once the turn that
   delivered it ends. Its runner opens the next step's pane below its own and
-  exits, and its pane closes.
-- **Typing in an autonomous step's pane holds it**: it is not concluded, even
-  once delivered, until you hand it back with `keylight step release`, quit
-  its session, or answer `done`. A release lets it go on as if untouched: it
-  concludes once it has delivered and its turn has ended, at once when that
-  has already happened. Typing again holds it again.
+  exits, and its pane closes. If the session quits before delivering, the
+  runner leaves the step open and reports the failure to the supervisor.
+- **Typing in an autonomous step's pane holds it**. Hand back a delivered
+  step with `keylight step release` or by quitting its session. Answer
+  `done` to finish the step directly once its evidence is present. A released
+  step concludes as soon as it has delivered and its turn has ended. Typing
+  again holds it again.
 - **An interactive step is confirmed from the supervisor.** Once its session
   delivers it, or you quit the session, it waits for your answer, given with
   `keylight step answer`: `done` concludes it and opens the next step,
@@ -182,9 +183,12 @@ which you can watch and type into.
   by queueing the line to its own session with `codex queue`. The task record
   keeps what was last reported, so each condition is reported once and a new
   supervisor hears where the task stands. `keylight task status` prints the
-  same line as `needs`.
+  current condition as `needs`.
 - **A permission alert means the harness confirmed a human prompt.** Claude
   Code sends a `permission_prompt` notification when it is waiting for you.
+  The supervisor hears about each confirmation, including a prompt you
+  answered before the wait reported it. Check the indicated pane if it is
+  still open.
   Codex shows permission requests, automatic review, and any denial reason in
   the step's pane. If a step recovers after a denial, it carries on. If it stops
   without delivering or exits with an error, the supervisor reports the stall

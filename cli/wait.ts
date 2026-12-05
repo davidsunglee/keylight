@@ -1,12 +1,12 @@
 // What a task needs from its supervisor, and `keylight task wait`, which the
 // supervisor keeps running in the background. The wait reports a condition
-// once: the task record keeps the last one reported, so a wait that returns
-// and is started again reports only what is new, and a new supervisor hears
-// where the task stands.
+// once. The task record keeps the last condition, and the last confirmed
+// permission prompt reported from each step's event log.
 
 import type { Config } from "./config";
 import { findDocument } from "./documents";
 import { TaskError } from "./errors";
+import { permissionPromptReader } from "./events";
 import { currentSession } from "./harness";
 import { type StepState, TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
@@ -22,6 +22,7 @@ export interface Condition {
   line: string;
   /** The command that carries the task on, when it waits on the person. */
   next?: string;
+  permissionPrompt?: { step: string; id: string; pane?: string };
 }
 
 function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, settings: Settings, pane: string) {
@@ -39,6 +40,13 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
       next: "keylight step answer <done | done-stop | open>",
     };
   }
+  if (state.is === "permission") {
+    return {
+      key: `${key}:${state.request}`,
+      line: `${name} waits at a permission prompt in pane ${pane}.`,
+      permissionPrompt: { step: name, id: state.request, pane },
+    };
+  }
   return { key: key + occurrence(state, releasedAt), ...sessionCondition(name, step, state, pane) };
 }
 
@@ -46,12 +54,11 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
  * Tells a held, stalled or asking state from the one the supervisor last heard
  * of. A hold or stall comes back only once the person has handed the step
  * back, so the last release names it; a held step that delivers is news too,
- * being ready to hand back. Each confirmed permission prompt has its own id.
+ * being ready to hand back.
  */
 function occurrence(state: StepState, releasedAt: string): string {
   if (state.is === "held") return `${state.delivered ? ":delivered" : ""}:${releasedAt}`;
   if (state.is === "stalled") return `:${releasedAt}`;
-  if (state.is === "permission") return `:${state.request}`;
   return "";
 }
 
@@ -72,8 +79,6 @@ function sessionCondition(name: string, step: Step, state: StepState, pane: stri
       return {
         line: `${name} has not started in pane ${pane}: no hook has reported from its session. Its harness may be asking there, such as to trust the folder or keylight's hooks, or to add the task folder, or may be slow to start. The wait reports when it starts.`,
       };
-    case "permission":
-      return { line: `${name} waits at a permission prompt in pane ${pane}.` };
   }
   const line =
     step.mode === "interactive"
@@ -145,28 +150,62 @@ function wake(text: string): string | null | undefined {
   return session?.harness.wake(session.id, `keylight task wait: ${text}`);
 }
 
-/** Prints the condition and wakes the supervisor's session; it counts as reported once that worked. */
-function report(record: TaskRecord, task: string, pane: string, condition: Condition): number {
+/** Prints the report and wakes the supervisor's session. */
+function sendReport(condition: Pick<Condition, "line" | "next">): boolean {
   const text = [condition.line, ...(condition.next ? [nextLine(condition.next)] : [])].join("\n");
   console.log(text);
   const failed = wake(text);
-  if (failed) {
-    console.error(`keylight: could not wake this session: ${failed}. The next keylight task wait reports it again.`);
-    return 1;
-  }
+  if (!failed) return true;
+  console.error(`keylight: could not wake this session: ${failed}. The next keylight task wait reports it again.`);
+  return false;
+}
+
+function report(record: TaskRecord, task: string, pane: string, condition: Condition): number {
+  if (!sendReport(condition)) return 1;
   if (!record.recordTold(pane, condition.key))
     throw notSupervising(task, TaskRecord.open(record.folder)?.supervisor?.pane);
   return 0;
 }
 
+function reportPermission(
+  record: TaskRecord,
+  supervisor: string,
+  { step, id, pane }: NonNullable<Condition["permissionPrompt"]>,
+): number | null {
+  if (!record.claimPermissionReport(supervisor, step, id)) return null;
+  const place = pane ? `pane ${pane}` : "the step's pane";
+  let delivered = false;
+  try {
+    delivered = sendReport({ line: `${step} had a confirmed permission prompt. Check ${place} if it is still open.` });
+    return delivered ? 0 : 1;
+  } finally {
+    record.finishPermissionReport(supervisor, step, id, delivered);
+  }
+}
+
 /** One look at the task: the exit status once something new was reported, or null to look again. */
-function lookOnce(folder: string, task: string, pane: string, settings: Settings): number | null {
+function lookOnce(
+  folder: string,
+  task: string,
+  pane: string,
+  settings: Settings,
+  nextPrompt: ReturnType<typeof permissionPromptReader>,
+): number | null {
   const record = TaskRecord.open(folder);
   const supervisor = record?.supervisor;
   if (!record || supervisor?.pane !== pane) throw notSupervising(task, supervisor?.pane);
+  const prompt = nextPrompt(record.recordedSteps(), record.permissionReports);
+  if (prompt) return reportPermission(record, pane, prompt);
   const condition = taskCondition(task, record, record.resolved(settings), settings, paneLivenessOnce());
   // A runner that concludes its step and exits while Rex is asked would otherwise look like one that died.
   if (!condition || condition.key === supervisor.told || record.changedSince()) return null;
+  if (condition.permissionPrompt) {
+    const { step, id } = condition.permissionPrompt;
+    // A replacement supervisor also hears about a prompt still showing in the step pane.
+    return record.permissionReports[step] === id && supervisor.permissionReports?.[step] !== id
+      ? reportPermission(record, pane, condition.permissionPrompt)
+      : null;
+  }
   if (!resumesTold(condition.key, supervisor.told)) return report(record, task, pane, condition);
   record.recordTold(pane, condition.key);
   return null;
@@ -185,9 +224,10 @@ export async function waitForTask(config: Config, settings: Settings, named: str
   const repo = currentRepo();
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
+  const nextPrompt = permissionPromptReader(folder);
   try {
     for (;;) {
-      const reported = lookOnce(folder, task, pane, settings);
+      const reported = lookOnce(folder, task, pane, settings, nextPrompt);
       if (reported !== null) return reported;
       await Bun.sleep(scaled(PASS_INTERVAL_MS));
     }

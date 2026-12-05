@@ -87,9 +87,9 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean): stri
 /**
  * What the latest launch's session did, and when the person last typed into
  * the step's session in any launch. A launch starts the session's turn over,
- * so what an earlier launch's session said is superseded; a hold is not. A
- * line naming another session is left out, and so is a delivery the person
- * sent back at `sentBack`.
+ * so what an earlier launch's session said is superseded. A hold survives a
+ * resume. A line naming another session is left out, and so is a delivery
+ * the person sent back at `sentBack`.
  */
 function readLaunches(events: StepEvent[], sentBack: string | undefined) {
   let latest = launched();
@@ -98,6 +98,7 @@ function readLaunches(events: StepEvent[], sentBack: string | undefined) {
     if (event.event === "launch") {
       latest = launched({ at: event.at, prompted: event.prompted });
       latest.session = event.session;
+      if (event.fresh) typedAt = undefined;
       continue;
     }
     latest.session ??= event.session;
@@ -129,29 +130,34 @@ function restingState(
   return step.mode === "headless" ? { is: "stalled" } : { is: "waiting" };
 }
 
+function sessionEnd({ exit, finishedAt, delivered }: Launched, step: Step) {
+  // A session that quit before the person sent its delivery back has not delivered again.
+  const quitAt = exit?.code === 0 && exit.standing ? exit.at : undefined;
+  const endedAt = finishedAt ?? (step.mode !== "headless" || delivered ? quitAt : undefined);
+  if (exit && exit.code !== 0 && !finishedAt)
+    return { quitAt, endedAt, problem: `the session exited with status ${exit.code}` };
+  if (quitAt !== undefined && endedAt === undefined)
+    return { quitAt, endedAt, problem: "the session exited without delivering" };
+  return { quitAt, endedAt };
+}
+
 /**
  * The step's state at `now` from its log and what the person said in the
  * record. An affirmative answer concludes the step whatever its session did.
- * Otherwise a session that quit on its own has delivered, and one that failed
- * has a problem. A step that asks for the person's answer waits for it once
- * delivered. An autonomous step the person typed into since they last handed
- * it back is held: it concludes once they hand it back again or quit its
- * session. One that is not held concludes once its delivered session is idle.
+ * A clean exit hands back an interactive step. An autonomous step requires
+ * delivery, and concludes when its delivered session is idle and released or
+ * has quit. An exit before that has a problem.
  */
 export function deriveStepState(events: StepEvent[], step: Step, word: PersonsWord = {}, now = Date.now()): Derived {
   const { answer, releasedAt = "" } = word;
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
   const { latest, typedAt } = readLaunches(events, sentBack);
-  const { session, finishedAt, exit } = latest;
-  // A session that quit before the person sent its delivery back has not delivered again.
-  const quitAt = exit?.code === 0 && exit.standing ? exit.at : undefined;
-  const endedAt = finishedAt ?? quitAt;
+  const { session } = latest;
+  const { quitAt, endedAt, problem } = sessionEnd(latest, step);
   const held = step.mode === "headless" && quitAt === undefined && typedAt !== undefined && typedAt > releasedAt;
   const state = restingState(latest, step, held, endedAt, now);
   if (answer && answer.outcome !== "open") return { state, session, conclude: answer.outcome };
-  if (exit && exit.code !== 0 && !finishedAt) {
-    return { state: { is: "problem", problem: `the session exited with status ${exit.code}` }, session };
-  }
+  if (problem) return { state: { is: "problem", problem }, session };
   const concludes = endedAt !== undefined && !asksPerson(step) && !held && (latest.idle || quitAt !== undefined);
   if (concludes) return { state, session, conclude: "done" };
   const request = latest.permissionPrompt;

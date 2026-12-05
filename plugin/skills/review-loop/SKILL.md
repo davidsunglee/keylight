@@ -56,11 +56,12 @@ Round 1 opens a **thread**; later rounds resume it, so the reviewer keeps what i
 
 Set `$ROUND` to the current round directory. From round 2 on, set `$PREVIOUS_ROUND` to the preceding directory and load `$THREAD_ID` from its `thread-id` file.
 
+Use [the reviewer launcher](scripts/reviewer.sh) for every launch. If preflight refuses, report the reason and stop the round.
+
 Round 1:
 
 ```bash
-codex exec \
-  -C "$WORKTREE" -s read-only -c 'approval_policy="never"' \
+sh "$SKILL/scripts/reviewer.sh" "$WORKTREE" \
   -m gpt-6.2-sol -c model_reasoning_effort=high \
   --output-schema "$SKILL/findings-schema.json" \
   -o "$ROUND/findings.json" \
@@ -75,8 +76,7 @@ Every finding names a line this change introduced or modified, or a review-promp
 Rounds 2+, against the id recorded last round:
 
 ```bash
-codex exec \
-  -C "$WORKTREE" -s read-only -c 'approval_policy="never"' \
+sh "$SKILL/scripts/reviewer.sh" "$WORKTREE" \
   -m gpt-6.2-sol -c model_reasoning_effort=high \
   --output-schema "$SKILL/findings-schema.json" \
   -o "$ROUND/findings.json" \

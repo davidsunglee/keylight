@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, eventReader, readEvents, resetEvents, type StepEvent } from "../events";
+import { appendEvent, eventReader, readEvents, type StepEvent } from "../events";
 import { HARNESSES, type HookKind } from "../harness";
 import { writeRecord, writeWorkflows } from "./run-support";
 import { FIXTURES, keylight, pipedStdin, scopedEnv, tempDir, tempRepo } from "./support";
@@ -12,7 +12,7 @@ import { FIXTURES, keylight, pipedStdin, scopedEnv, tempDir, tempRepo } from "./
 const kinds = (events: StepEvent[]) => events.map(({ event }) => event);
 
 describe("the event log", () => {
-  test("keeps one line per event in order, skips a damaged line, and starts over when reset", () => {
+  test("keeps one line per event in order and skips a damaged line", () => {
     using folder = tempDir();
     appendEvent(folder.path, "tdd", { event: "launch", session: "s1", prompted: true });
     appendFileSync(join(folder.path, ".keylight-events", "tdd.jsonl"), '{"at":"x","event":"prom\n["not an event"]\n');
@@ -21,9 +21,6 @@ describe("the event log", () => {
     expect(kinds(events)).toEqual(["launch", "delivery"]);
     expect(events[0]).toMatchObject({ session: "s1", prompted: true, at: expect.stringMatching(/^\d{4}-/) });
     expect(readEvents(folder.path, "research")).toEqual([]);
-
-    resetEvents(folder.path, "tdd");
-    expect(readEvents(folder.path, "tdd")).toEqual([]);
   });
 
   test("is read again only once its size has changed", () => {

@@ -1,16 +1,16 @@
 // A step's event log: <task folder>/.keylight-events/<step>.jsonl, one short
 // JSON line per thing a supervised session's hooks, its delivery or its runner
-// observed. Many writers append, each line in one write. The step's runner
-// reads it, and so does `keylight step release`, for the state the release
-// leaves. A line holds no prompt text and no tool input.
+// observed. Many writers append, each line in one write. The runner and
+// `keylight step release` read the step's state, and the supervisor's wait
+// reads confirmed permission prompts. A line holds no prompt text or tool input.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type HookObservation, isHookKind, stepHarness } from "./harness";
 
 export type Observation =
-  /** The runner started or resumed the session; `prompted` when it gave it a message to act on. */
-  | { event: "launch"; session?: string; prompted: boolean }
+  /** The runner started or resumed the session in its pane, with a message when `prompted`. */
+  | { event: "launch"; session?: string; pane?: string; prompted: boolean; fresh?: true }
   | HookObservation
   /** The session ran `keylight step deliver` with its evidence present. */
   | { event: "delivery"; session?: string }
@@ -62,9 +62,38 @@ export function eventReader(folder: string, step: string): () => StepEvent[] {
   };
 }
 
-/** Starts the step's log over, so an earlier session's events are never read as the next one's. */
-export function resetEvents(folder: string, step: string) {
-  rmSync(logFile(folder, step), { force: true });
+export interface PermissionPrompt {
+  step: string;
+  id: string;
+  at: string;
+  pane?: string;
+}
+
+function nextPermissionPrompt(events: StepEvent[], step: string, reported: string | undefined) {
+  const last = events.findIndex((event) => event.event === "permission-prompt" && event.id === reported);
+  let pane: string | undefined;
+  for (const [index, event] of events.entries()) {
+    if (event.event === "launch") pane = event.pane;
+    if (index > last && event.event === "permission-prompt") return { step, id: event.id, at: event.at, pane };
+  }
+}
+
+/** The next confirmed prompt in the task, even if its step has since moved on. */
+export function permissionPromptReader(folder: string) {
+  const readers = new Map<string, () => StepEvent[]>();
+  return (steps: string[], reported: Readonly<Record<string, string>>): PermissionPrompt | undefined => {
+    let earliest: PermissionPrompt | undefined;
+    for (const step of steps) {
+      let read = readers.get(step);
+      if (!read) {
+        read = eventReader(folder, step);
+        readers.set(step, read);
+      }
+      const next = nextPermissionPrompt(read(), step, reported[step]);
+      if (next && (!earliest || next.at < earliest.at)) earliest = next;
+    }
+    return earliest;
+  };
 }
 
 /**

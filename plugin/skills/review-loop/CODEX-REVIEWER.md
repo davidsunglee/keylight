@@ -9,11 +9,18 @@ Reference for driving the fixed `codex exec` reviewer from any invoking host, su
 | `-C <dir>` | The reviewer's working root. Point it at the worktree, not the primary checkout. |
 | `-s read-only` | The reviewer reads and reports; it cannot edit. Keeps the two axes adversarial — a reviewer that can fix what it finds stops reporting it. |
 | `-c 'approval_policy="never"'` | Keep the reviewer inside that sandbox, even when the invoking session or Codex configuration uses automatic review. The invoking session may request approval to start the process. |
+| `--ignore-rules` | Exclude user and project command rules so a saved allow rule cannot run a reviewer's command outside the sandbox. |
 | `--output-schema <file>` | Constrains the **final message** only. Subagents, tool calls, and reasoning run normally; just the report takes the schema's shape. |
 | `-o <file>` | Writes that final message to a file. The reason findings never pass through a terminal. |
 | `--json` | JSONL events on stdout. Useful for watching a round mid-flight; the loop reads `-o` instead. |
 
 `codex exec review` is a separate subcommand running OpenAI's own review prompt. The loop does not use it — the two-axis skill is the review.
+
+## Preflight refusal
+
+The launcher uses `codex app-server --print-startup-config` and `jq` before it sends the review prompt. Codex can substitute a managed approval or sandbox policy for a requested value. Startup reporting shows the presence of managed requirements and omits the contents of the managed command rules. [Startup reporting](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/app-server/src/startup_config.rs#L165-L174) · [Requirements mapping](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/app-server/src/request_processors/config_processor.rs#L479)
+
+The launcher proceeds only when the report explicitly contains no managed requirements. Missing or invalid reporting also stops launch. Use a Codex installation that supports startup reporting and `--ignore-rules` on a host approved for running the read-only reviewer. A preflight error in `codex.log` is terminal for that launch.
 
 ## The pinned model
 
@@ -43,7 +50,7 @@ Resume it explicitly by id. `codex exec resume --last` also works and filters to
 `resume` is a subcommand, and its own option set is narrower than `codex exec`'s — `-C`, `-s`, and `--add-dir` are absent from it. Keep the whole flag block on `codex exec`, ahead of the subcommand:
 
 ```
-codex exec <flags> resume "$THREAD_ID" "<prompt>"
+sh "$SKILL/scripts/reviewer.sh" "$WORKTREE" <flags> resume "$THREAD_ID" "<prompt>"
 ```
 
 Flags in that position govern the resumed session — the header it prints reports the working root, sandbox, model, and effort they set. That placement also makes the resume command round 1's command with one line inserted, so the two cannot drift.
