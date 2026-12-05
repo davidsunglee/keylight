@@ -95,7 +95,7 @@ describe("what a task needs", () => {
       permissionPrompt: { step: "research", id: "Bash·1", pane: "block:runner" },
     });
     record.finishStep("research");
-    record.openStep("tdd", { harness: "claude" });
+    record.openStep("tdd", { harness: "claude" }, { pane: "block:runner" });
     record.recordState("tdd", { is: "waiting" });
     expect(conditionOf(repo, () => true)).toEqual({
       key: "tdd:waiting",
@@ -245,7 +245,7 @@ describe.serial("keylight task wait", () => {
     expect(await stillPending(quiet)).toBe(true);
     expect(readRecord(repo).supervisor?.told).toBe("research:working");
     record.finishStep("research");
-    record.openStep("tdd", { harness: "claude" });
+    record.openStep("tdd", { harness: "claude" }, { pane: runner });
     expect((await quiet).stdout).toBe(`tdd is open in pane ${runner} for the person to work in.\n`);
 
     const idle = keylight("task", "wait");
@@ -266,14 +266,16 @@ describe.serial("keylight task wait", () => {
     const record = supervisedTask(repo, rex);
     const folder = repo.folder("demo");
     const firstPane = record.runner?.pane;
-    appendEvent(folder, "research", { event: "launch", prompted: true, pane: firstPane });
-    appendEvent(folder, "research", { event: "permission-prompt", id: "first" });
-    appendEvent(folder, "research", { event: "permission-prompt", id: "second" });
-    appendEvent(folder, "research", { event: "tool-end", request: "unrelated" });
-    appendEvent(folder, "research", { event: "turn-end", background: 0 });
-    appendEvent(folder, "research", { event: "launch", prompted: true, pane: "block:new" });
+    const occurrence = record.step("research")?.occurrence;
+    appendEvent(folder, "research", { event: "launch", prompted: true, pane: firstPane, occurrence });
+    appendEvent(folder, "research", { event: "permission-prompt", id: "first", occurrence });
+    appendEvent(folder, "research", { event: "permission-prompt", id: "second", occurrence });
+    appendEvent(folder, "research", { event: "tool-end", request: "unrelated", occurrence });
+    appendEvent(folder, "research", { event: "turn-end", background: 0, occurrence });
+    appendEvent(folder, "research", { event: "launch", prompted: true, pane: "block:new", occurrence: "rerun" });
+    appendEvent(folder, "research", { event: "permission-prompt", id: "from the old opening", occurrence });
     record.finishStep("research");
-    record.openStep("tdd", { harness: "claude" });
+    record.openStep("tdd", { harness: "claude" }, { pane: firstPane });
 
     const alert = `research had a confirmed permission prompt. Check pane ${firstPane} if it is still open.\n`;
     expect((await keylight("task", "wait")).stdout).toBe(alert);

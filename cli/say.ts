@@ -60,3 +60,7 @@ export function nextLine(command: string): string {
 export function shellQuote(argv: string[]): string {
   return argv.map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)).join(" ");
 }
+
+export function stepReleaseCommand(name: string): string {
+  return shellQuote(["keylight", "step", "release", ...(name.startsWith("-") ? ["--"] : []), name]);
+}

@@ -8,14 +8,21 @@ import { join } from "node:path";
 import { type HookObservation, isHookKind, stepHarness } from "./harness";
 import { withRecordLock } from "./record";
 
-export type Observation =
-  /** The runner started or resumed the session in its pane, with a message when `prompted`. */
-  | { event: "launch"; session?: string; pane?: string; prompted: boolean; occurrence?: string; resumed?: true }
+export type Observation = { occurrence?: string } & (
+  | {
+      event: "launch";
+      session?: string;
+      pane?: string;
+      /** The runner starts the session with a message. */
+      prompted: boolean;
+      resumed?: true;
+    }
   | HookObservation
   /** The session ran `keylight step deliver` with its evidence present. */
   | { event: "delivery"; session?: string }
   /** The session's harness exited. */
-  | { event: "exit"; session?: string; code: number };
+  | { event: "exit"; session?: string; code: number }
+);
 
 export type StepEvent = Observation & { at: string };
 
@@ -75,9 +82,11 @@ export interface PermissionPrompt {
 function nextPermissionPrompt(events: StepEvent[], step: string, reported: string | undefined) {
   const last = events.findIndex((event) => event.event === "permission-prompt" && event.id === reported);
   let pane: string | undefined;
+  let occurrence: string | undefined;
   for (const [index, event] of events.entries()) {
-    if (event.event === "launch") pane = event.pane;
-    if (index > last && event.event === "permission-prompt") return { step, id: event.id, at: event.at, pane };
+    if (event.event === "launch") ({ pane, occurrence } = event);
+    if (index > last && event.event === "permission-prompt" && event.occurrence === occurrence)
+      return { step, id: event.id, at: event.at, pane };
   }
 }
 
@@ -118,6 +127,6 @@ export function recordHook(kind: string, payload: string, env: Record<string, st
     // Hooks that need no payload to identify the event still report it.
   }
   const observation = harness.readHook(kind, parsed);
-  if (observation) appendEvent(folder, step, observation);
+  if (observation) appendEvent(folder, step, { ...observation, occurrence: env.KEYLIGHT_STEP_OCCURRENCE });
   return null;
 }

@@ -8,9 +8,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventReader } from "../events";
+import { splitPane } from "../rex";
 import type { Move } from "./fakes/harness";
-import { statusFacts, stepRecords } from "./run-support";
-import { PAIR, stillPending, supervised } from "./supervised-support";
+import { statusFacts, stepRecords, writeRecord, writeWorkflows } from "./run-support";
+import { PAIR, SUPERVISOR, stillPending, supervised } from "./supervised-support";
 import { eventually, type FakeRex, keylight, spawnKeylight, tempRepo } from "./support";
 
 const STEP = "research-questions";
@@ -113,12 +114,12 @@ describe.serial("holding an autonomous step", () => {
     await eventually(() => stepRecords(repo)[STEP]?.status === "done", "the step to conclude");
   }, 30_000);
 
-  test("holds and prompts committed during the runner's evidence check block handoff", async () => {
+  test("holds and follow-up turns invalidate the runner's in-flight evidence check", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const check = [
       'cd "$KEYLIGHT_TASK_FOLDER"',
       "mkdir delivered 2>/dev/null && exit 0",
-      "for phase in hold prompt; do",
+      "for phase in hold prompt completed-turn; do",
       '  if mkdir "$phase-check" 2>/dev/null; then',
       '    for attempt in $(seq 1 300); do test -f "$phase-checked" && exit 0; sleep 0.05; done',
       "    exit 1",
@@ -139,6 +140,10 @@ describe.serial("holding an autonomous step", () => {
             { awaitCue: "prompt" },
             typed,
             { awaitCue: "end" },
+            { hook: "turn-end" },
+            { awaitCue: "change-evidence" },
+            typed,
+            { run: 'rm "$KEYLIGHT_TASK_FOLDER/01-research-questions-demo.md"' },
             { hook: "turn-end" },
             STAYS,
           ],
@@ -163,10 +168,25 @@ describe.serial("holding an autonomous step", () => {
     expect(stepRecords(repo)[STEP]?.status).toBe("open");
     expect(stepRecords(repo)[STEP]?.heldAt).toBeUndefined();
     harness.cue("end");
-    await eventually(() => stepRecords(repo)[STEP]?.status === "done", "the step to conclude");
+    await eventually(() => existsSync(join(folder, "completed-turn-check")), "the runner's third completion check");
+    const checked = events();
+    harness.cue("change-evidence");
+    await eventually(
+      () => events().length > checked.length && events().at(-1)?.event === "turn-end",
+      "the follow-up to end after removing the evidence",
+    );
+    writeFileSync(join(folder, "completed-turn-checked"), "");
+    await eventually(() => state(repo)?.is === "problem", "the runner to recheck the missing evidence");
+    expect(stepRecords(repo)[STEP]?.status).toBe("open");
   }, 30_000);
 
-  test.each(["before delivery", "after delivery", "release while down"] as const)(
+  test.each([
+    "before delivery",
+    "after delivery",
+    "release while down",
+    "with a different harness",
+    "sent back to a different harness",
+  ] as const)(
     "a held step recovers %s",
     async (when) => {
       using repo = tempRepo({ tasks: ["demo"] });
@@ -195,20 +215,84 @@ describe.serial("holding an autonomous step", () => {
       expect((await hold()).stderr).toContain("has no live supervised runner");
       const releaseOffline = when === "release while down";
       if (releaseOffline) expect((await release()).code).toBe(0);
+      const sentBack = when === "sent back to a different harness";
+      if (sentBack || when === "with a different harness") {
+        const settings = `profiles:\n  default:\n    "*": { harness: codex }\nsteps:\n  ${STEP}: { mode: interactive }\n`;
+        writeWorkflows(repo, PAIR + settings);
+      }
       await keylight("step", "open");
       if (!releaseOffline) {
         await eventually(() => {
           const current = stepRecords(repo)[STEP];
-          return current?.state?.is === "held" && current.state.delivered && rex.alive("block:fake-2");
+          const status = rex.statuses("block:fake-2").at(-1);
+          return current?.state?.is === "held" && current.state.delivered && status?.state === "blocked";
         }, "replacement runner to wait for release");
         expect(stepRecords(repo)[STEP]).toMatchObject({ heldAt: original?.heldAt, occurrence: original?.occurrence });
+        if (sentBack) {
+          expect((await keylight("step", "answer", "open")).code).toBe(0);
+          await eventually(
+            () => events().filter(({ event }) => event === "delivery").length === 2,
+            "the replacement session to deliver",
+          );
+        }
         expect((await release()).code).toBe(0);
       }
       await eventually(() => stepRecords(repo)[STEP]?.status === "done", "the released step to conclude");
-      expect(events().filter(({ event }) => event === "launch")).toHaveLength(delivered ? 1 : 2);
+      expect(stepRecords(repo)[STEP]?.session).toEqual(
+        sentBack ? { harness: "codex", id: "codex-thread" } : original?.session,
+      );
+      expect(events().filter(({ event }) => event === "launch")).toHaveLength(delivered && !sentBack ? 1 : 2);
     },
     30_000,
   );
+
+  test("the hold and its printed release command target a later step started with --from", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    const name = "-review changes";
+    using fixture = supervised(
+      repo,
+      `default: pair
+workflows:
+  pair: { description: A test workflow., steps: [research-questions, "${name}"] }
+steps:
+  "${name}": { mode: headless, skill: kl:create-research }
+`,
+    );
+    const { harness } = fixture;
+    writeRecord(repo, {}, { workflow: "pair" });
+    harness.plan({
+      [name]: [
+        {
+          session: [
+            { hook: "prompt" },
+            { awaitCue: "deliver" },
+            { run: "keylight step deliver" },
+            { hook: "turn-end" },
+            { exit: 0 },
+          ],
+        },
+      ],
+    });
+    const pane = splitPane(SUPERVISOR, {
+      side: "right",
+      cwd: repo.checkout,
+      label: name,
+      focus: false,
+      command: ["keylight", "task", "run", "--supervised", `--from=${name}`],
+    });
+    await eventually(() => state(repo, name)?.is === "working", "the later step to start");
+    await keylight("step", "open");
+    const release = `keylight step release -- '${name}'`;
+    expect((await keylight("step", "hold", "--", name)).stdout).toBe(`Held ${name}. Release it with ${release}.\n`);
+    expect(await wait()).toBe(`${name} is held in pane ${pane}.\nNext:  ${release}\n`);
+    const events = eventReader(repo.folder("demo"), name);
+    harness.cue("deliver");
+    await eventually(() => events().at(-1)?.event === "exit", "the held session to exit");
+    expect(harness.runs()[0]?.stdout).toContain(release);
+    expect(Bun.spawnSync(["sh", "-c", release], { env: process.env }).exitCode).toBe(0);
+    await eventually(() => stepRecords(repo)[name]?.status === "done", "the held step to finish");
+    expect(stepRecords(repo)[STEP]).toBeUndefined();
+  }, 30_000);
 
   test("affirmative answers check evidence and can end a held step after answer open", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
@@ -260,6 +344,10 @@ describe.serial("holding an autonomous step", () => {
       fixture.harness.plan({ tdd: [{ session: [{ hook: "prompt" }, STAYS] }] });
       await keylight("step", "open");
       await eventually(() => state(repo, "tdd")?.is === "working", "tdd to start");
+      writeWorkflows(
+        repo,
+        "default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\nsteps:\n  tdd: { mode: headless, confirm: false }\n",
+      );
       const stderr =
         "keylight: tdd is interactive. Holds apply to autonomous steps.\n" +
         (confirm ? "Next:  keylight step answer <done | done-stop | open>\n" : "");

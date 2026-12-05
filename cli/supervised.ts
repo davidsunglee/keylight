@@ -28,13 +28,21 @@ import {
   startSession,
   stepHarness,
 } from "./harness";
-import { type AnswerOutcome, type Retained, type Runner, type StepRecord, type StepState, TaskRecord } from "./record";
+import {
+  type AnswerOutcome,
+  openedStep,
+  type Retained,
+  type Runner,
+  type StepRecord,
+  type StepState,
+  TaskRecord,
+} from "./record";
 import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
-import { nextLine } from "./say";
+import { nextLine, stepReleaseCommand } from "./say";
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
-import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, trackStep } from "./track";
+import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, trackStep } from "./track";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
 
@@ -262,22 +270,29 @@ ${nextLine("keylight task run")}`);
 
 /** `keylight step deliver`, run by a supervised session as its last act. Refused while the evidence is missing. */
 export function deliverStep(settings: Settings, env: Record<string, string | undefined>): number {
-  const { KEYLIGHT_TASK: task, KEYLIGHT_TASK_FOLDER: folder, KEYLIGHT_STEP: name } = env;
+  const {
+    KEYLIGHT_TASK: task,
+    KEYLIGHT_TASK_FOLDER: folder,
+    KEYLIGHT_STEP: name,
+    KEYLIGHT_STEP_OCCURRENCE: occurrence,
+  } = env;
   const harness = stepHarness(env);
   const record = folder ? TaskRecord.open(folder) : null;
   if (!task || !folder || !name || !harness || !record) {
     throw new TaskError("keylight step deliver is run by a supervised step's session, as its last act.");
   }
-  const step = record.resolved(settings).steps.find((s) => s.name === name)?.step;
-  if (!step) throw new TaskError(`"${name}" is not a step of the ${record.workflow} workflow.`);
+  const configured = record.resolved(settings).steps.find((s) => s.name === name)?.step;
+  if (!configured) throw new TaskError(`"${name}" is not a step of the ${record.workflow} workflow.`);
+  const opening = record.step(name);
+  const step = openedStep(configured, opening?.occurrence === occurrence ? opening : undefined);
   const problem = missingEvidence(name, step, { task, folder, settings, record }, stepCwd(step, record));
   if (problem) throw new TaskError(`${name} is not finished: ${problem}. Put that right, then deliver it again.`);
-  appendEvent(folder, name, { event: "delivery", session: harness.sessionId(env) });
+  appendEvent(folder, name, { event: "delivery", session: harness.sessionId(env), occurrence });
   const then = asksPerson(step)
     ? "Once this turn ends, it waits for the person to confirm it in the supervisor."
     : step.mode === "interactive"
       ? "keylight concludes it once this turn ends."
-      : `keylight concludes it once this turn ends and any hold is cleared with keylight step release ${name}.`;
+      : `keylight concludes it once this turn ends and any hold is cleared with ${stepReleaseCommand(name)}.`;
   console.log(`${name} is delivered. ${then}`);
   return 0;
 }
@@ -299,11 +314,10 @@ function findOpenStep(config: Config, settings: Settings, named: string | undefi
   const folder = taskFolder(repo, config, task);
   const record = TaskRecord.open(folder);
   const workflow = record?.resolved(settings);
-  const step = workflow && record?.nextStep(workflow);
+  const step =
+    target === undefined ? workflow && record?.nextStep(workflow) : workflow?.steps.find((s) => s.name === target);
   if (!record || !workflow || !step || record.step(step.name)?.status !== "open")
     throw new TaskError(`${task} has no open step${target ? ` named ${target}` : " to answer"}.`);
-  if (target !== undefined && step.name !== target)
-    throw new TaskError(`${target} is no longer the targeted open step.`);
   return { task, folder, record, workflow, step };
 }
 
@@ -311,9 +325,10 @@ function findOpenStep(config: Config, settings: Settings, named: string | undefi
  * Says what was recorded about the open step, and who acts on it: the runner
  * driving it in a live pane, or the one `keylight step open` starts.
  */
-function acknowledge({ record, workflow }: OpenStep, recorded: string, then: string) {
-  const runner = record.runningStep(workflow)?.pane;
-  if (runner && isPaneAlive(runner)) console.log(`${recorded}. Its runner in pane ${runner} ${then}.`);
+function acknowledge({ record, workflow, step }: OpenStep, recorded: string, then: string) {
+  const running = record.runningStep(workflow);
+  if (running?.name === step.name && isPaneAlive(running.pane))
+    console.log(`${recorded}. Its runner in pane ${running.pane} ${then}.`);
   else console.log(`${recorded}, whose pane has closed.\n${nextLine("keylight step open")}`);
 }
 
@@ -351,13 +366,15 @@ export function setStepHold(
 ): number {
   const open = findOpenStep(config, settings, named, target);
   const { record, step, folder } = open;
-  if (step.step.mode !== "headless") {
+  const opening = record.step(target);
+  const active = openedStep(step.step, opening);
+  if (active.mode !== "headless") {
     const refusal = `${target} is interactive. Holds apply to autonomous steps.`;
     throw new TaskError(
-      asksPerson(step.step) ? `${refusal}\n${nextLine("keylight step answer <done | done-stop | open>")}` : refusal,
+      asksPerson(active) ? `${refusal}\n${nextLine("keylight step answer <done | done-stop | open>")}` : refusal,
     );
   }
-  const occurrence = record.step(target)?.occurrence;
+  const occurrence = opening?.occurrence;
   const runner = hold ? record.runner : undefined;
   if (hold && (!runner?.pane || runner.step !== target || !isPaneAlive(runner.pane)))
     throw new TaskError(`${target} has no live supervised runner.`);
@@ -367,11 +384,11 @@ export function setStepHold(
     occurrence,
     settings,
     runner,
-    (progress) => deriveStepState(events(), step.step, progress).state,
+    (progress, step) => deriveStepState(events(), step, progress).state,
   );
   if (hold)
     console.log(
-      changed ? `Held ${target}. Release it with keylight step release ${target}.` : `${target} is already held.`,
+      changed ? `Held ${target}. Release it with ${stepReleaseCommand(target)}.` : `${target} is already held.`,
     );
   else if (changed)
     acknowledge(open, `Released ${target}`, "concludes it once it has delivered and its turn has ended");
@@ -475,9 +492,8 @@ async function keepSession({ ctx, name }: SessionRun, live: LiveSession) {
 /**
  * What the step's session did under the runner this one replaces, when that
  * runner died with the step open: the person's affirmative answer concludes
- * it, whether or not there is a session to resume, and so does a finished
- * session it resumes, without a second launch. A step that stopped at a
- * problem relaunches.
+ * it. A delivery that needs no session can stand without resuming the same
+ * harness or session. A step that stopped at a problem relaunches.
  */
 function replay(
   { step, session, resumed }: SessionRun,
@@ -487,9 +503,10 @@ function replay(
   if (previous?.status !== "open") return undefined;
   const answer = previous.answer?.outcome;
   if (answer === "done" || answer === "done-stop") return { state: { is: "working" }, conclude: answer };
-  if (!resumed || previous.state?.is === "problem") return undefined;
+  if (previous.state?.is === "problem") return undefined;
   const replayed = deriveStepState(events(), step, previous);
-  return replayed.session === session.id ? replayed : undefined;
+  if (needsNoSession(replayed)) return replayed;
+  return resumed && replayed.session === session.id ? replayed : undefined;
 }
 
 interface LiveSession {
@@ -499,19 +516,21 @@ interface LiveSession {
 
 function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSession, resumed: boolean): LiveSession {
   const { record, folder } = ctx;
+  const occurrence = record.step(name)?.occurrence;
   appendEvent(folder, name, {
     event: "launch",
     session: session.id,
     pane: currentPane(),
     prompted: true,
-    occurrence: record.step(name)?.occurrence,
+    occurrence,
     ...(resumed && { resumed: true }),
   });
   record.recordState(name, { is: "working" });
-  const live: LiveSession = { child: startSession(session, { cwd, env }), running: true };
+  const sessionEnv = occurrence ? { ...env, KEYLIGHT_STEP_OCCURRENCE: occurrence } : env;
+  const live: LiveSession = { child: startSession(session, { cwd, env: sessionEnv }), running: true };
   void live.child.exited.then((code) => {
     // Logged before the session counts as gone, so the exit is read before its absence.
-    appendEvent(folder, name, { event: "exit", session: record.step(name)?.session?.id, code });
+    appendEvent(folder, name, { event: "exit", session: session.id, code, occurrence });
     live.running = false;
   });
   return live;
@@ -550,11 +569,14 @@ function endedByPerson(ctx: RunContext, ended: string): boolean {
 
 /** The session a runner starts the step with, if any, given what the runner it replaces left. */
 function firstLaunch(run: SessionRun, previous: StepRecord | undefined, replayed: Derived | undefined) {
-  if (replayed?.conclude || replayed?.state.is === "delivered" || replayed?.awaitingRelease) return undefined;
+  if (needsNoSession(replayed)) return undefined;
   // A session the person sent back while no runner ran is told so as it resumes.
   const sentBack = replayed && previous?.answer?.outcome === "open" ? run.session.id : undefined;
   return sentBack ? run.resumption(sentBack, SENT_BACK, run.notes) : run.session;
 }
+
+const needsNoSession = (derived: Derived | undefined) =>
+  Boolean(derived?.conclude || derived?.state.is === "delivered" || derived?.awaitingRelease);
 
 const title = ({ ctx, name }: SessionRun) => `${ctx.task} · ${name}`;
 
@@ -593,7 +615,7 @@ function statusReporter(run: SessionRun): (state: StepState) => void {
 }
 
 async function runSession(run: SessionRun): Promise<Outcome> {
-  const { name, launch, session, ctx } = run;
+  const { name, launch, session, ctx, step } = run;
   const { record } = ctx;
   const previous = run.fresh ? undefined : record.step(name);
   const events = eventReader(ctx.folder, name);
@@ -602,31 +624,60 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const startupProblem = first && sessionStartupProblem(first, run);
   if (startupProblem) return { problem: startupProblem };
   const continuing = previous?.status === "open";
+  const priorSession = !first && previous?.session;
   record.openStep(
     name,
-    { harness: launch.harness, id: session.id },
+    priorSession
+      ? { ...priorSession, id: replayed?.session ?? priorSession.id }
+      : { harness: launch.harness, id: session.id },
     {
       continuing,
       taken: first ? run.notes : [],
       pane: currentPane(),
+      sessionMode: { mode: step.mode, confirm: step.confirm },
     },
   );
-  const live = first && launchSession(run, first, !!replayed && run.step.mode === "headless");
+  const live = first && launchSession(run, first, continuing && run.resumed && step.mode === "headless");
   // Past the launch, which throws when its program cannot be spawned, so a step that never starts leaves it open.
   if (record.retained) record.takeOverRetained();
   return trackSession(run, live, events);
 }
 
-function commitConclusion(run: SessionRun, events: ReturnType<typeof eventReader>, occurrence: string | undefined) {
+function commitConclusion(run: SessionRun, events: ReturnType<typeof eventReader>, tracked: Tracked) {
   const problem = run.checkEvidence();
-  let conclusion: Derived["conclude"];
+  const answer = tracked.recorded?.answer;
+  const manual = answer?.outcome === "done" || answer?.outcome === "done-stop";
+  let ready = false;
   run.ctx.record.finishStep(run.name, (current) => {
-    if (current?.status !== "open" || current.occurrence !== occurrence) return false;
-    conclusion = deriveStepState(events(), run.step, current).conclude;
-    return conclusion !== undefined && !problem;
+    if (current?.status !== "open" || current.occurrence !== tracked.recorded?.occurrence) return false;
+    if (current.answer?.outcome !== answer?.outcome || current.answer?.at !== answer?.at) return false;
+    // A follow-up turn can start and finish during the evidence check.
+    ready = manual || (current.heldAt === tracked.recorded?.heldAt && events() === tracked.events);
+    return ready && !problem;
   });
-  if (!conclusion) return undefined;
-  return problem ? { problem } : conclusion === "done-stop" && run.next ? "done-stop" : "done";
+  if (!ready) return undefined;
+  return problem ? { problem } : tracked.conclude === "done-stop" && run.next ? "done-stop" : "done";
+}
+
+function launchAfterExit(run: SessionRun): LiveSession | { problem: string } {
+  const {
+    name,
+    step,
+    ctx: { record },
+  } = run;
+  const previous = record.step(name)?.session;
+  const needsNewSession = previous !== undefined && previous.harness !== run.launch.harness;
+  const id = needsNewSession ? undefined : previous?.id;
+  if (!needsNewSession && !id)
+    return { problem: "its session ended before its harness named it, so it cannot be resumed" };
+  const notes = id ? record.notes(name) : run.notes;
+  const next = id ? run.resumption(id, SENT_BACK, notes) : run.session;
+  const problem = sessionStartupProblem(next, run);
+  if (problem) return { problem };
+  if (needsNewSession) record.openStep(name, { harness: run.launch.harness, id: next.id }, { continuing: true });
+  const live = launchSession(run, next, id !== undefined && step.mode === "headless");
+  record.takeNotes(name, notes);
+  return live;
 }
 
 async function trackSession(
@@ -639,7 +690,6 @@ async function trackSession(
     step,
     ctx: { record },
   } = run;
-  const occurrence = record.step(name)?.occurrence;
   const report = statusReporter(run);
   for (;;) {
     const sessionRunning = () => live?.running ?? false;
@@ -649,18 +699,13 @@ async function trackSession(
       return { problem: tracked.state.problem };
     }
     if (tracked.conclude) {
-      const outcome = commitConclusion(run, events, occurrence);
+      const outcome = commitConclusion(run, events, tracked);
       if (outcome) return finish(run, live, outcome);
       continue;
     }
-    const id = record.step(name)?.session?.id;
-    if (!id) return { problem: "its session ended before its harness named it, so it cannot be resumed" };
-    const notes = record.notes(name);
-    const resumed = run.resumption(id, SENT_BACK, notes);
-    const startupProblem = sessionStartupProblem(resumed, run);
-    if (startupProblem) return { problem: startupProblem };
-    live = launchSession(run, resumed, step.mode === "headless");
-    record.takeNotes(name, notes);
+    const next = launchAfterExit(run);
+    if ("problem" in next) return next;
+    live = next;
   }
 }
 
@@ -684,6 +729,7 @@ export const supervisedRun: RunMode = {
   },
   recovery: "keylight step open",
   resumes: () => true,
+  openingStep: openedStep,
   request(request, step) {
     const delivery = [DELIVER, ...(asksPerson(step) ? [CONFIRM] : [])];
     if (request.start) {

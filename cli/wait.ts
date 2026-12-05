@@ -8,9 +8,9 @@ import { findDocument } from "./documents";
 import { TaskError } from "./errors";
 import { permissionPromptReader } from "./events";
 import { currentSession } from "./harness";
-import { type StepState, TaskRecord } from "./record";
+import { openedStep, type StepState, TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
-import { nextLine } from "./say";
+import { nextLine, stepReleaseCommand } from "./say";
 import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "./settings";
 import { runnerTaken } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
@@ -26,7 +26,8 @@ export interface Condition {
 }
 
 function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, settings: Settings, pane: string) {
-  const { state = { is: "working" }, heldAt, problemAt } = record.step(name) ?? {};
+  const opening = record.step(name);
+  const { state = { is: "working" }, heldAt, problemAt } = opening ?? {};
   const key = `${name}:${state.is}`;
   if (state.is === "problem")
     return {
@@ -52,7 +53,7 @@ function openStepCondition({ name, step }: ResolvedStep, record: TaskRecord, set
     };
   }
   const hold = state.is === "held" ? `:${heldAt}${state.delivered ? ":delivered" : ""}` : "";
-  return { key: key + hold, ...sessionCondition(name, step, state, pane) };
+  return { key: key + hold, ...sessionCondition(name, openedStep(step, opening), state, pane) };
 }
 
 /** What an open step's live session needs from the person, if anything, while it is neither delivered nor stopped. */
@@ -61,7 +62,7 @@ function sessionCondition(name: string, step: Step, state: StepState, pane: stri
     case "held":
       return {
         line: `${name} is held in pane ${pane}${state.delivered ? " and has delivered" : ""}.`,
-        next: `keylight step release ${name}`,
+        next: stepReleaseCommand(name),
       };
     case "stalled":
       return {
@@ -95,17 +96,19 @@ export function taskCondition(
   settings: Settings,
   alive: (pane: string) => boolean,
 ): Condition | null {
-  const current = record.nextStep(workflow);
+  const runner = record.runningStep(workflow);
+  const running = runner && alive(runner.pane) ? runner : undefined;
+  const current = running ?? record.nextStep(workflow);
   if (!current)
     return { key: `finished:${record.workflow}`, line: `${task}: the ${record.workflow} workflow is finished.` };
   const { name } = current;
-  const open = record.step(name)?.status === "open" ? record.step(name) : undefined;
-  const running = record.runningStep(workflow);
-  if (open && running && alive(running.pane))
-    return open.changedAt < running.since ? null : openStepCondition(current, record, settings, running.pane);
+  const progress = record.step(name);
+  const open = progress?.status === "open";
+  if (open && running)
+    return progress.changedAt < running.since ? null : openStepCondition(current, record, settings, running.pane);
   if (runnerTaken(undefined, alive)(record.runner, record.retained)) return null;
   const why = record.stopped;
-  if (open?.state?.is === "problem" && !why) return openStepCondition(current, record, settings, "");
+  if (open && progress.state?.is === "problem" && !why) return openStepCondition(current, record, settings, "");
   if (open && !why)
     return {
       key: `${name}:no-pane`,

@@ -1,14 +1,21 @@
 // The task record: what keylight keeps about a task's progress that its
 // documents cannot show, in <task folder>/.keylight.json.
 //
-// It holds no settings: a caller passes the settings it has, so a run that
-// reloads them between steps only resolves the workflow again.
+// A caller passes the settings it has to resolve the workflow. An open
+// supervised step keeps the session mode it opened with.
 
 import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
-import { type Launch, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
+import {
+  type Launch,
+  type ResolvedStep,
+  type ResolvedWorkflow,
+  resolveWorkflow,
+  type Settings,
+  type Step,
+} from "./settings";
 
 const RECORD_FILE = ".keylight.json";
 const LOCK_FILE = ".keylight.lock";
@@ -34,7 +41,7 @@ export type StepState =
   | { is: "waiting" }
   /** An interactive step its session delivered at `at`, awaiting the person's answer. */
   | { is: "delivered"; at: string }
-  /** An explicitly held autonomous step, with `delivered` once its delivery is ready. */
+  /** An explicitly held autonomous step, with `delivered` once its delivery has stood through a turn end or quit. */
   | { is: "held"; delivered: boolean }
   /** An autonomous session that stopped without delivering. */
   | { is: "stalled" }
@@ -58,6 +65,7 @@ export interface StepRecord {
   changedAt: string;
   /** Identifies this opening of the step across runner and session replacements. */
   occurrence?: string;
+  sessionMode?: Pick<Step, "mode" | "confirm">;
   session?: StepSession;
   state?: StepState;
   /** Identifies the run that reported the current problem. */
@@ -68,6 +76,11 @@ export interface StepRecord {
 }
 
 export type StepProgress = Pick<StepRecord, "answer" | "heldAt" | "occurrence">;
+
+export function openedStep(step: Step, record: StepRecord | undefined): Step {
+  const session = record?.status === "open" ? record.sessionMode : undefined;
+  return session ? { ...step, mode: session.mode, confirm: session.confirm } : step;
+}
 
 /** The pane whose supervised runner drives the task, or, without a pane, one being opened since `since`. */
 export interface Runner {
@@ -366,18 +379,16 @@ export class TaskRecord {
   }
 
   /**
-   * The task's current step, the first of `workflow` not done, with its
-   * runner's pane while the runner drives it: a code step runs without a
-   * session, a session step while it is open. A later step may be open from
-   * a run the person started, and a runner that keeps a done step's session
-   * drives no step.
+   * The step this runner drives, which can start later than the first
+   * unfinished step with --from. The first unfinished step is the fallback
+   * for a code step or a runner recorded before it named its step.
    */
-  runningStep(workflow: ResolvedWorkflow): { name: string; pane: string; since: string } | undefined {
-    const next = this.nextStep(workflow);
+  runningStep(workflow: ResolvedWorkflow): (ResolvedStep & { pane: string; since: string }) | undefined {
     const runner = this.stored.runner;
+    const next = runner?.step ? workflow.steps.find(({ name }) => name === runner.step) : this.nextStep(workflow);
     if (!next || !runner?.pane || runner.pane === this.stored.retained?.pane) return undefined;
     const driven = next.step.code !== undefined || this.step(next.name)?.status === "open";
-    return driven ? { name: next.name, pane: runner.pane, since: runner.since } : undefined;
+    return driven ? { ...next, pane: runner.pane, since: runner.since } : undefined;
   }
 
   /** The pane `step`'s session was last reopened in, which may have closed since. */
@@ -426,7 +437,12 @@ export class TaskRecord {
   openStep(
     name: string,
     session: StepSession,
-    { continuing = false, taken = [], pane }: { continuing?: boolean; taken?: string[]; pane?: string } = {},
+    {
+      continuing = false,
+      taken = [],
+      pane,
+      sessionMode,
+    }: { continuing?: boolean; taken?: string[]; pane?: string; sessionMode?: StepRecord["sessionMode"] } = {},
   ) {
     this.change((stored) => {
       const previous = stored.steps[name];
@@ -437,6 +453,7 @@ export class TaskRecord {
         changedAt: now(),
         session,
         occurrence: kept ? kept.occurrence : crypto.randomUUID(),
+        sessionMode: kept?.sessionMode ?? sessionMode,
         answer: kept?.answer,
         heldAt: kept?.heldAt,
         state: kept?.state,
@@ -481,16 +498,17 @@ export class TaskRecord {
     occurrence: string | undefined,
     settings: Settings,
     liveRunner: Runner | undefined,
-    stateOf: (step: StepRecord) => StepState,
+    stateOf: (progress: StepRecord, step: Step) => StepState,
   ): boolean {
     let changed = false;
     this.change((stored) => {
       const step = stored.steps[name];
       const workflow = resolveWorkflow(settings, stored.workflow, stored.profile);
-      const current = workflow.steps.find(({ name }) => stored.steps[name]?.status !== "done");
-      if (current?.name !== name || step?.status !== "open" || step.occurrence !== occurrence)
+      const configured = workflow.steps.find((candidate) => candidate.name === name);
+      if (!configured || step?.status !== "open" || step.occurrence !== occurrence)
         throw new TaskError(`${name} is no longer the targeted open step.`);
-      if (current.step.mode !== "headless") throw new TaskError(`${name} is interactive.`);
+      const active = openedStep(configured.step, step);
+      if (active.mode !== "headless") throw new TaskError(`${name} is interactive.`);
       const runner = stored.runner;
       if (
         liveRunner &&
@@ -499,7 +517,7 @@ export class TaskRecord {
         throw new TaskError(`${name} has no live supervised runner.`);
       if (Boolean(step.heldAt) === Boolean(liveRunner)) return false;
       step.heldAt = liveRunner ? now() : undefined;
-      step.state = stateOf(step);
+      step.state = stateOf(step, active);
       changed = true;
     });
     return changed;

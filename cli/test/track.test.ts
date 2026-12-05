@@ -94,6 +94,15 @@ describe("deriveStepState", () => {
     expect(deriveStepState([...ended, at({ event: "exit", session: "s", code: 143 })], autonomous).conclude).toBe(
       "done",
     );
+    const interrupted = [...ended, prompt(), at({ event: "exit", session: "s", code: 143 })];
+    expect(deriveStepState(interrupted, autonomous)).toEqual({
+      state: { is: "problem", problem: "the session exited with status 143" },
+      session: "s",
+    });
+    expect(deriveStepState(interrupted, { ...interactive, confirm: false })).toEqual({
+      state: { is: "working" },
+      session: "s",
+    });
   });
 
   test("only the latest launch counts, another session's lines are left out, and a new session is named by its first line", () => {
@@ -155,11 +164,14 @@ describe("holding an autonomous step", () => {
   });
 
   test("replay starts at the current opening even when a rerun resumes the same session", () => {
-    const prior = [...started(), delivery(), turnEnd()];
+    const old = (event: StepEvent) => ({ ...event, occurrence: "old-opening" });
+    const prior = [...started(), delivery(), turnEnd()].map(old);
     const occurrence = "new-opening";
     const fresh = at({ event: "launch", session: "s", prompted: true, occurrence });
     expect(deriveStepState(prior, autonomous, { occurrence }).conclude).toBeUndefined();
-    expect(deriveStepState([...prior, fresh, prompt(), turnEnd()], autonomous, { occurrence }).state).toEqual({
+    const stale = [delivery(), turnEnd(), at({ event: "exit", session: "s", code: 0 })].map(old);
+    const current = [prompt(), turnEnd()].map((event) => ({ ...event, occurrence }));
+    expect(deriveStepState([...prior, fresh, ...stale, ...current], autonomous, { occurrence }).state).toEqual({
       is: "stalled",
     });
   });
