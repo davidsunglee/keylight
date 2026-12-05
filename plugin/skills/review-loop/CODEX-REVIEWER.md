@@ -20,7 +20,9 @@ Reference for driving the fixed `codex exec` reviewer from any invoking host, su
 
 The launcher uses `codex app-server --print-startup-config` and `jq` before it sends the review prompt. Codex can substitute a managed approval or sandbox policy for a requested value. Startup reporting shows the presence of managed requirements and omits the contents of the managed command rules. [Startup reporting](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/app-server/src/startup_config.rs#L165-L174) · [Requirements mapping](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/app-server/src/request_processors/config_processor.rs#L479)
 
-The launcher proceeds with Codex 0.174.0 on macOS or Linux when the report explicitly contains no managed requirements and the system rules directory has no loadable rules. This Codex version retains the system rule layer even with `--ignore-rules`; its path on these hosts is `/etc/codex/rules`. A preflight error in `codex.log` is terminal for that launch. [System configuration path](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/loader/mod.rs#L89) · [Rule discovery](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/exec_policy.rs#L715-L738)
+The launcher proceeds with Codex 0.174.0 on macOS or Linux when the report explicitly contains no managed requirements and the system rules directory has no loadable rules. This Codex version retains the system rule layer even with `--ignore-rules`; its path on these hosts is `/etc/codex/rules`. [System configuration path](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/loader/mod.rs#L89) · [Rule discovery](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/exec_policy.rs#L715-L738)
+
+The launcher uses Bun and the Codex configuration API to disable and verify inherited MCP servers before it opens a thread. The same launch options disable apps, plugins, hooks and automatic skill dependency installation. Local skills remain available. A preflight error in `codex.log` is terminal for that launch.
 
 ## The pinned model
 
