@@ -8,6 +8,7 @@ Reference for driving the fixed `codex exec` reviewer from any invoking host, su
 |---|---|
 | `-C <dir>` | The reviewer's working root. Point it at the worktree, not the primary checkout. |
 | `-s read-only` | The reviewer reads and reports; it cannot edit. Keeps the two axes adversarial — a reviewer that can fix what it finds stops reporting it. |
+| `-c 'approval_policy="never"'` | Keep the reviewer inside that sandbox, even when the invoking session or Codex configuration uses automatic review. The invoking session may request approval to start the process. |
 | `--output-schema <file>` | Constrains the **final message** only. Subagents, tool calls, and reasoning run normally; just the report takes the schema's shape. |
 | `-o <file>` | Writes that final message to a file. The reason findings never pass through a terminal. |
 | `--json` | JSONL events on stdout. Useful for watching a round mid-flight; the loop reads `-o` instead. |

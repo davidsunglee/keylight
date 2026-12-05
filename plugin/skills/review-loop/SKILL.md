@@ -60,7 +60,7 @@ Round 1:
 
 ```bash
 codex exec \
-  -C "$WORKTREE" -s read-only \
+  -C "$WORKTREE" -s read-only -c 'approval_policy="never"' \
   -m gpt-6.2-sol -c model_reasoning_effort=high \
   --output-schema "$SKILL/findings-schema.json" \
   -o "$ROUND/findings.json" \
@@ -76,7 +76,7 @@ Rounds 2+, against the id recorded last round:
 
 ```bash
 codex exec \
-  -C "$WORKTREE" -s read-only \
+  -C "$WORKTREE" -s read-only -c 'approval_policy="never"' \
   -m gpt-6.2-sol -c model_reasoning_effort=high \
   --output-schema "$SKILL/findings-schema.json" \
   -o "$ROUND/findings.json" \

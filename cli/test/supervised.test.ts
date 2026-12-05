@@ -358,7 +358,7 @@ describe.serial("a supervised run", () => {
     expect(launch?.argv).toContain(
       'hooks.Stop=[{hooks=[{type="command",command="keylight step event turn-end",timeout=30}]}]',
     );
-    expect(launch?.argv).toContain("never");
+    expect(launch?.argv).toContain("--approve-for-me");
   }, 30_000);
 
   test("the worktree step runs in its own pane and hands off to a step in the task worktree", async () => {

@@ -68,6 +68,10 @@ function printHelp(): never {
   const command = [program, ...argv.slice(0, argv.indexOf("--help"))].join(" ");
   const file = join(dir as string, "help", `${command}.txt`);
   if (!existsSync(file)) {
+    if (program === "codex" && process.env.KEYLIGHT_STEP) {
+      process.stdout.write("      --approve-for-me\n");
+      process.exit(0);
+    }
     process.stderr.write(`error: unrecognized subcommand in "${command}"\n`);
     process.exit(2);
   }

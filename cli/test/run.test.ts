@@ -602,16 +602,7 @@ describe.serial("profiles", () => {
       "▸ tdd  codex · gpt-x · medium · interactive",
     ]);
     const [questions, , tdd] = harness.launches() as [Launch, Launch, Launch];
-    const options = [
-      "-m",
-      "gpt-x",
-      "-c",
-      'model_reasoning_effort="medium"',
-      "-s",
-      "workspace-write",
-      "--add-dir",
-      folder,
-    ];
+    const options = ["-m", "gpt-x", "-c", 'model_reasoning_effort="medium"', "--approve-for-me", "--add-dir", folder];
     expect(questions.program).toBe("codex");
     expect(questions.argv).toEqual([
       "exec",
@@ -673,6 +664,23 @@ describe.serial("profiles", () => {
       changedAt: expect.any(String),
       session: { harness: "codex" },
     });
+  });
+
+  test("reports an unsupported default before starting Codex and keeps explicit permissions available", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using harness = fakeHarness();
+    harness.help("codex exec", "Usage: codex exec [OPTIONS]\n  -s, --sandbox <SANDBOX>\n");
+    writeWorkflows(repo, 'profiles:\n  default:\n    "*": { harness: codex }\n');
+
+    const unsupported = await keylight("task", "run", "--until", "research-questions");
+    expect(unsupported.code).toBe(1);
+    expect(unsupported.stderr).toContain("`codex exec` must support --approve-for-me. Update Codex");
+    expect(harness.launches()).toEqual([]);
+
+    writeWorkflows(repo, 'profiles:\n  default:\n    "*": { harness: codex, permissions: workspace-write }\n');
+    harness.plan({ "research-questions": [{ write: { "01-research-questions-demo.md": "" } }] });
+    expect((await keylight("task", "run", "--until", "research-questions")).code).toBe(0);
+    expect(harness.launches()[0]?.argv.slice(0, 4)).toEqual(["exec", "-s", "workspace-write", "--add-dir"]);
   });
 
   test("an unknown profile or harness is a settings error", async () => {

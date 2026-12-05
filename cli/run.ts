@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { Config } from "./config";
 import { ConfigError, TaskError } from "./errors";
 import { type EvidenceContext, missingEvidence, stepCwd, stepEnv } from "./evidence";
-import { HARNESSES, type PreparedSession, type Problem, type SessionRequest } from "./harness";
+import { HARNESSES, type PreparedSession, type Problem, type SessionRequest, sessionStartupProblem } from "./harness";
 import { type AnswerOutcome, TaskRecord } from "./record";
 import { ask, choose, nextLine, shellQuote } from "./say";
 import {
@@ -384,6 +384,8 @@ async function runStep(resolved: ResolvedStep, ctx: RunContext, run: StepRun, mo
   const env = { ...stepEnv(ctx, name), ...session.env };
   const program = session.argv[0]!;
   if (!Bun.which(program, { PATH: env.PATH, cwd })) return { problem: `${program} is not on PATH` };
+  const startupProblem = sessionStartupProblem(session, { cwd, env });
+  if (startupProblem) return { problem: startupProblem };
   return mode.runSession({
     name,
     step,

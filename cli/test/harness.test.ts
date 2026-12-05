@@ -69,7 +69,7 @@ describe("preparing a session", () => {
     expect(namingCommand("Name it.")).toEqual(["claude", "-p", "Name it.", "--model", "haiku"]);
   });
 
-  test("Codex: exec when headless, resume by id, and a writable sandbox unless the profile names one", () => {
+  test("Codex: exec when headless, resume by id, and automatic approval review by default", () => {
     const codex = HARNESSES.codex;
     const launch: Launch = { harness: "codex", model: "gpt-x", effort: "low", args: ["--search"] };
     expect(codex.prepare(request(launch, "headless"))).toEqual({
@@ -80,8 +80,7 @@ describe("preparing a session", () => {
         "gpt-x",
         "-c",
         'model_reasoning_effort="low"',
-        "-s",
-        "workspace-write",
+        "--approve-for-me",
         "--add-dir",
         "/s",
         "--search",
@@ -102,19 +101,17 @@ describe("preparing a session", () => {
     ]);
     const resumed = codex.prepare(request({ harness: "codex" }, "interactive", { id: "thread-1" }));
     expect(resumed).toMatchObject({
-      argv: ["codex", "resume", "-s", "workspace-write", "--add-dir", "/s", "thread-1"],
+      argv: ["codex", "resume", "--approve-for-me", "--add-dir", "/s", "thread-1"],
       id: "thread-1",
     });
     const told = codex.prepare(request({ harness: "codex" }, "interactive", { id: "thread-1", message: "Mind it" }));
     expect(told.argv.slice(-2)).toEqual(["thread-1", "Mind it"]);
   });
 
-  test("Codex runs the pull request step with full access, so it can push, unless the profile names a sandbox", () => {
+  test("the pull request step uses the same default permissions as other steps", () => {
     const pr = (launch: Launch) =>
       HARNESSES[launch.harness].prepare({ ...request(launch, "headless"), step: "pr" }).argv;
-    const sandbox = (argv: string[]) => argv[argv.indexOf("-s") + 1];
-    expect(sandbox(pr({ harness: "codex" }))).toBe("danger-full-access");
-    expect(sandbox(pr({ harness: "codex", permissions: "workspace-write" }))).toBe("workspace-write");
+    expect(pr({ harness: "codex" }).slice(0, 5)).toEqual(["codex", "exec", "--approve-for-me", "--add-dir", "/s"]);
     const claude = pr({ harness: "claude" });
     expect(claude.filter((arg) => arg.startsWith("--"))).toEqual([
       "--session-id",
@@ -125,6 +122,41 @@ describe("preparing a session", () => {
       "--add-dir",
     ]);
     expect(claude[claude.indexOf("--permission-mode") + 1]).toBe("auto");
+  });
+
+  test.each(
+    [
+      ["-s", "workspace-write"],
+      ["-sread-only"],
+      ["--sandbox=read-only"],
+      ["-a", "never"],
+      ["-a=never"],
+      ["--ask-for-approval=never"],
+      ["--approve-for-me"],
+      ["--full-auto"],
+      ["--yolo"],
+      ["--dangerously-bypass-approvals-and-sandbox"],
+      ["-c", 'approval_policy="never"'],
+      ['-capproval_policy="never"'],
+      ['-c=approvals_reviewer="user"'],
+      ["--config", 'sandbox_mode="read-only"'],
+      ['--config=approvals_reviewer="user"'],
+      ["--config=sandbox_workspace_write.network_access=true"],
+      ['--config="default_permissions"="profile"'],
+    ].map((args) => [args.join(" "), args] as const),
+  )("rejects conflicting Codex args: %s", (given, args) => {
+    const launch: Launch = { harness: "codex", args };
+    const reported = args[0] === "-s" || args[0] === "-a" ? args[0] : given;
+    expect(() => HARNESSES.codex.prepare(request(launch, "interactive"))).toThrow(
+      `Codex argument ${JSON.stringify(reported)} conflicts`,
+    );
+  });
+
+  test("passes native Codex profiles and unrelated overrides through", () => {
+    const args = ["--profile", "native", "-c", "features.shell_snapshot=false", "--search"];
+    const launch: Launch = { harness: "codex", args };
+    const argv = HARNESSES.codex.prepare(request(launch, "interactive")).argv;
+    expect(argv.slice(1, -1)).toEqual(["--approve-for-me", "--add-dir", "/s", ...args]);
   });
 
   test("only Claude Code takes sub-agent settings, and only then does the label name them", () => {
@@ -213,20 +245,10 @@ describe("preparing a supervised session", () => {
     expect(resumed.label).toBe("claude · opus · interactive · resuming");
   });
 
-  test("Codex: the same hooks in every launch, and nobody asked for approval in an autonomous one", () => {
+  test("Codex: the same hooks and default permissions on fresh and resumed launches", () => {
     const launch: Launch = { harness: "codex" };
     expect(HARNESSES.codex.prepare(supervised(launch, "headless"))).toEqual({
-      argv: [
-        "codex",
-        "-s",
-        "workspace-write",
-        "-a",
-        "never",
-        ...CODEX_HOOKS,
-        "--add-dir",
-        "/s",
-        "Run the `kl:create-tdd` skill.\n\nGo.",
-      ],
+      argv: ["codex", "--approve-for-me", ...CODEX_HOOKS, "--add-dir", "/s", "Run the `kl:create-tdd` skill.\n\nGo."],
       env: { KEYLIGHT_HARNESS: "codex" },
       id: undefined,
       label: "codex · autonomous",
@@ -235,12 +257,23 @@ describe("preparing a supervised session", () => {
     expect(HARNESSES.codex.prepare(supervised(launch, "interactive", { id: "t1" })).argv).toEqual([
       "codex",
       "resume",
-      "-s",
-      "workspace-write",
+      "--approve-for-me",
       ...CODEX_HOOKS,
       "--add-dir",
       "/s",
       "t1",
+    ]);
+  });
+
+  test("Codex: explicit workspace-write keeps the autonomous approval policy, including on resume", () => {
+    const launch: Launch = { harness: "codex", permissions: "workspace-write" };
+    const expected = ["-s", "workspace-write", "-a", "never"];
+    expect(HARNESSES.codex.prepare(supervised(launch, "headless")).argv.slice(1, 5)).toEqual(expected);
+    expect(HARNESSES.codex.prepare(supervised(launch, "headless", { id: "t1" })).argv.slice(2, 6)).toEqual(expected);
+    expect(HARNESSES.codex.prepare(supervised(launch, "interactive")).argv.slice(1, 4)).toEqual([
+      "-s",
+      "workspace-write",
+      "-c",
     ]);
   });
 
@@ -269,7 +302,6 @@ describe.serial("an interactive Codex session", () => {
 /** The permission modes each CLI names in its permission option's description. */
 const CHOICES: Record<string, string> = {
   "--permission-mode <mode>": '(choices: "acceptEdits", "auto")',
-  "-s, --sandbox <SANDBOX_MODE>": "[possible values: workspace-write, danger-full-access]",
 };
 
 /**
@@ -310,6 +342,7 @@ const CODEX_OPTIONS = [
   "-s, --sandbox <SANDBOX_MODE>",
   "    --add-dir <DIR>",
   "-a, --ask-for-approval <APPROVAL_POLICY>",
+  "    --approve-for-me",
 ];
 
 async function checkHarness(): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -337,13 +370,15 @@ describe.serial("check:harness", () => {
     expect(result.stdout).toContain(
       "ok    claude headless: -p --session-id --output-format --verbose --permission-mode",
     );
-    expect(result.stdout).toContain("ok    codex headless: -m -c -s --add-dir  (`codex exec --help`)");
+    expect(result.stdout).toContain("ok    codex headless: -m -c --approve-for-me --add-dir  (`codex exec --help`)");
     expect(result.stdout).toContain("ok    codex waking a supervisor: --thread --message  (`codex queue --help`)");
-    expect(result.stdout).toContain("ok    codex reopened with a message: -m -c -s --add-dir  (`codex resume --help`)");
     expect(result.stdout).toContain(
-      "ok    codex supervised pr step, default permissions: -s -a -c --add-dir danger-full-access  (`codex --help`)",
+      "ok    codex reopened with a message: -m -c --approve-for-me --add-dir  (`codex resume --help`)",
     );
-    expect(result.stdout.trim().split("\n")).toHaveLength(22);
+    expect(result.stdout).toContain(
+      "ok    codex supervised pr step, default permissions: --approve-for-me -c --add-dir  (`codex --help`)",
+    );
+    expect(result.stdout.trim().split("\n")).toHaveLength(25);
     expect(harness.launches()).toEqual([]);
   });
 
@@ -361,7 +396,7 @@ describe.serial("check:harness", () => {
       "codex exec",
       helpListing(
         "codex exec",
-        CODEX_OPTIONS.filter((option) => !option.startsWith("-s,")),
+        CODEX_OPTIONS.filter((option) => !option.includes("--approve-for-me")),
       ),
     );
 
@@ -372,7 +407,7 @@ describe.serial("check:harness", () => {
         "      claude --resume 00000000-0000-4000-8000-000000000000 --permission-mode PERMISSIONS",
     );
     expect(result.stderr).toContain(
-      "FAIL  codex headless: `codex exec --help` does not list -s\n      codex exec -m MODEL",
+      "FAIL  codex headless: `codex exec --help` does not list --approve-for-me\n      codex exec -m MODEL",
     );
     expect(result.stderr).toContain(
       'FAIL  codex interactive, resumed: `codex resume --help` exited with status 2: error: unrecognized subcommand in "codex resume"\n',
@@ -388,19 +423,13 @@ describe.serial("check:harness", () => {
       helpListing("claude", [...CLAUDE_OPTIONS, "--autocompact <auto|tokens>"]).replace('"auto"', '"default"'),
     );
     for (const command of ["codex", "codex exec", "codex resume"]) {
-      harness.help(
-        command,
-        helpListing(command, [...CODEX_OPTIONS, "--profile <danger-full-access>"]).replace(", danger-full-access", ""),
-      );
+      harness.help(command, helpListing(command, CODEX_OPTIONS));
     }
 
     const result = await checkHarness();
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(
       "FAIL  claude supervised pr step, default permissions: `claude --help` does not list --permission-mode auto\n",
-    );
-    expect(result.stderr).toContain(
-      "FAIL  codex supervised pr step, default permissions: `codex --help` does not list -s danger-full-access\n",
     );
   });
 
