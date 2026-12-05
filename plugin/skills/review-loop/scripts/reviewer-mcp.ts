@@ -17,7 +17,8 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 function replyReader(stream: ReadableStream<Uint8Array>) {
-  const lines = createInterface({ input: Readable.fromWeb(stream) })[Symbol.asyncIterator]();
+  const input = Readable.from(stream, { objectMode: false });
+  const lines = createInterface({ input })[Symbol.asyncIterator]();
   return async (id: number): Promise<Record<string, unknown>> => {
     for (;;) {
       const next = await lines.next();
