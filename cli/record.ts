@@ -18,6 +18,7 @@ import {
   observeAttempt,
   observedAttempts,
   openOccurrence,
+  resumeDigest,
   type TellAttempt,
   type TellDecision,
   type TellHistory,
@@ -32,94 +33,38 @@ import {
 } from "../core/tells";
 import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
+import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings, type Step } from "./settings";
+
 import {
-  type Launch,
-  type ResolvedStep,
-  type ResolvedWorkflow,
-  resolveWorkflow,
-  type Settings,
-  type Step,
-} from "./settings";
+  type AnswerOutcome,
+  canAskForAnswer,
+  type Opening,
+  openedStep,
+  type StepRecord,
+  type StepSession,
+  type StepState,
+  sameAnswer,
+  type WithdrawnDelivery,
+} from "./step-progress";
+
+export {
+  type AnswerOutcome,
+  canAskForAnswer,
+  openedStep,
+  type StepProgress,
+  type StepRecord,
+  type StepSession,
+  type StepState,
+  sameAnswer,
+} from "./step-progress";
 
 const RECORD_FILE = ".keylight.json";
 
-export interface StepSession {
-  harness: Launch["harness"];
-  /** Absent until the harness reports it. */
-  id?: string;
-}
-
-/**
- * What an open step's supervised run is waiting for. The step's runner keeps it
- * current. A hold or release also records the resulting state.
- */
-export type StepState =
-  | { is: "working" }
-  /** An interactive session idle in its pane, for the person to carry on there. */
-  | { is: "waiting" }
-  /** An interactive step its session delivered at `at`, awaiting the person's answer. */
-  | { is: "delivered"; at: string }
-  /** An explicitly held autonomous step, with `delivered` once its delivery has stood through a turn end or quit. */
-  | { is: "held"; delivered: boolean }
-  /** An autonomous session that stopped without delivering. */
-  | { is: "stalled" }
-  /** A session from which no hook has arrived since its launch. */
-  | { is: "not-started" }
-  /** The harness confirmed a human permission prompt, named by its occurrence. */
-  | { is: "permission"; request: string }
-  | { is: "problem"; problem: string };
-
-/** How the person answered whether a step is complete: done, done and stopping, or not yet. */
-export type AnswerOutcome = "done" | "done-stop" | "open";
-
-/** The person's answer for a step, given through `keylight step answer`. */
-export interface StepAnswer {
-  outcome: AnswerOutcome;
-  at: string;
-}
-
-export function sameAnswer(a: StepAnswer | undefined, b: StepAnswer | undefined) {
-  return a?.outcome === b?.outcome && a?.at === b?.at;
-}
-
-export interface StepRecord {
-  status: "open" | "done";
-  changedAt: string;
-  /** Identifies this opening of the step across runner and session replacements. */
-  occurrence?: string;
-  sessionMode?: Pick<Step, "mode" | "confirm">;
-  session?: StepSession;
-  state?: StepState;
-  /** Identifies the run that reported the current problem. */
-  problemAt?: string;
-  /** Kept once the step is done, to say whether the person's answer ended it. */
-  answer?: StepAnswer;
-  heldAt?: string;
-  freshAnswer?: true;
-  /** The process checking the evidence for an affirmative answer. */
-  checkingAnswer?: number;
-}
-
-type TellProgress = ReturnType<typeof tellProgress>;
 interface ClaimedTellReport {
   ref: string;
   outcome: TellOutcome;
   freshAnswer: boolean;
   choice?: { ref: string; words: string[] };
-}
-
-type Opening = StepRecord & TellProgress;
-
-export type StepProgress = Pick<StepRecord, "answer" | "heldAt" | "occurrence" | "freshAnswer" | "checkingAnswer"> &
-  TellProgress;
-
-export function canAskForAnswer(opening?: StepProgress): boolean {
-  return !opening?.pendingTells && !opening?.checkingAnswer && (!opening?.answer || opening.answer.outcome === "open");
-}
-
-export function openedStep(step: Step, record: StepRecord | undefined): Step {
-  const session = record?.status === "open" ? record.sessionMode : undefined;
-  return session ? { ...step, mode: session.mode, confirm: session.confirm } : step;
 }
 
 /** The pane whose supervised runner drives the task, or, without a pane, one being opened since `since`. */
@@ -252,15 +197,20 @@ function targetedOpening(stored: Stored, name: string, occurrence?: string) {
   return current;
 }
 
-function matchesTarget(stored: Stored, target: TellTarget) {
+type AcceptanceTarget =
+  | TellTarget
+  | (Pick<TellTarget, "step" | "occurrence" | "session" | "launch"> & { pane?: never });
+
+function matchesTarget(stored: Stored, target: AcceptanceTarget) {
   const step = stored.steps[target.step];
   return (
     openSupervisedStep(stored) === target.step &&
     step?.occurrence === target.occurrence &&
     step.session?.id === target.session &&
-    stored.runner?.step === target.step &&
-    stored.runner.pane === target.pane &&
-    stored.runner.since === target.since
+    (!target.pane ||
+      (stored.runner?.step === target.step &&
+        stored.runner.pane === target.pane &&
+        stored.runner.since === target.since))
   );
 }
 
@@ -524,6 +474,7 @@ export class TaskRecord {
         answer: kept?.answer,
         heldAt: kept?.heldAt,
         freshAnswer: kept?.freshAnswer,
+        withdrawnDelivery: kept?.withdrawnDelivery,
         checkingAnswer: kept?.checkingAnswer,
         state: kept?.state,
         problemAt: kept?.problemAt,
@@ -555,7 +506,13 @@ export class TaskRecord {
   recordState(name: string, state: StepState, observed?: StepRecord) {
     this.change((stored) => {
       const step = stored.steps[name];
-      if (observed && (step?.heldAt !== observed.heldAt || step?.occurrence !== observed.occurrence)) return false;
+      if (
+        observed &&
+        (step?.heldAt !== observed.heldAt ||
+          step?.occurrence !== observed.occurrence ||
+          step?.withdrawnDelivery?.eventCount !== observed.withdrawnDelivery?.eventCount)
+      )
+        return false;
       const problemAt = state.is === "problem" ? (stored.runner?.since ?? step?.problemAt ?? now()) : undefined;
       stored.steps[name] = { status: "open", changedAt: now(), ...step, state, problemAt };
     });
@@ -565,14 +522,18 @@ export class TaskRecord {
     return tellStatus(this.stored, name);
   }
 
-  acceptTell(target: TellTarget, words: string, stillReady: (opening: Opening) => boolean) {
+  acceptTell(target: AcceptanceTarget, words: string, stillReady: (opening: Opening) => boolean | WithdrawnDelivery) {
     const id = crypto.randomUUID();
     this.change((stored) => {
-      if (!matchesTarget(stored, target) || !stillReady(openingIn(stored, target.step)!))
-        throw new TaskError(`${target.step}'s opening changed. Check its status and try again.`);
+      const ready = matchesTarget(stored, target) && stillReady(openingIn(stored, target.step)!);
+      if (!ready) throw new TaskError(`${target.step}'s opening changed. Check its status and try again.`);
       const step = stored.steps[target.step]!;
       if (step.answer && step.answer.outcome !== "open")
         throw new TaskError(`${target.step} has already been confirmed.`);
+      if (typeof ready === "object") {
+        step.withdrawnDelivery = ready;
+        step.state = { is: "working" };
+      }
       if (processIsAlive(step.checkingAnswer)) step.freshAnswer = true;
       stored.tells ??= [];
       stored.tells.push({ id, at: now(), step: target.step, occurrence: target.occurrence, text: words });
@@ -580,7 +541,11 @@ export class TaskRecord {
     return id;
   }
 
-  claimTellAttempt(target: TellTarget, readyEvents: (attempt?: TellAttempt) => TellObservation[] | undefined) {
+  claimTellAttempt(
+    target: TellTarget,
+    readyEvents: (attempt?: TellAttempt) => TellObservation[] | undefined,
+    prepareResume?: (marked: string) => string,
+  ) {
     let claimed: { ref: string; message: string } | undefined;
     this.change((stored) => {
       if (!matchesTarget(stored, target)) return false;
@@ -588,7 +553,7 @@ export class TaskRecord {
       const events = readyEvents(previous);
       if (!events) return false;
       const observed = observeAttempt(previous, events);
-      claimed = claimWaitingTells(stored, target);
+      claimed = claimWaitingTells(stored, target, prepareResume);
       return !!claimed || observed;
     });
     return claimed;
@@ -621,7 +586,15 @@ export class TaskRecord {
     });
   }
 
-  matchTell(step: string, occurrence: string, launch: string, session: string, ref: string, message: string) {
+  matchTell(
+    step: string,
+    occurrence: string,
+    launch: string,
+    session: string,
+    ref: string,
+    message: string,
+    origin?: (resumed: boolean) => boolean,
+  ) {
     const attempt = this.stored.tellAttempts?.find(
       (a) =>
         a.ref === ref &&
@@ -631,7 +604,8 @@ export class TaskRecord {
         a.session === session &&
         !a.turn,
     );
-    if (!attempt) return;
+    if (!attempt || (origin && !origin(!!attempt.resumeDigest))) return;
+    if (attempt.resumeDigest) return resumeDigest(message) === attempt.resumeDigest ? ref : undefined;
     if (message === tellMessage(ref, attemptWords(this.stored, attempt))) return ref;
   }
 

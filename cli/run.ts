@@ -145,7 +145,7 @@ export interface SessionRun {
   next: string | undefined;
   ctx: RunContext;
   /** The step's recorded session prepared for resuming, with `message` first and then the `notes` it takes. */
-  resumption(id: string, message: string, notes: string[]): PreparedSession;
+  resumption(id: string, message: string, notes: string[]): PreparedSession & { message: string };
   checkEvidence(): string | null;
   conclude(): Outcome;
 }
@@ -390,16 +390,16 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
     env,
     next: run.next,
     ctx,
-    resumption: (id, message, notes) =>
-      HARNESSES[launch.harness].prepare(
-        mode.request(
-          {
-            ...requestTarget(resolved, launch, ctx),
-            resume: { id, message: [message, notesMessage(notes)].filter(Boolean).join("\n\n") },
-          },
-          step,
-        ),
-      ),
+    resumption: (id, message, notes) => {
+      const resumed = mode.request(
+        {
+          ...requestTarget(resolved, launch, ctx),
+          resume: { id, message: [message, notesMessage(notes)].filter(Boolean).join("\n\n") },
+        },
+        step,
+      );
+      return { ...HARNESSES[launch.harness].prepare(resumed), message: resumed.resume!.message ?? "" };
+    },
     checkEvidence: () => missingEvidence(name, step, ctx, cwd),
     conclude: () => concludeStep(name, step, ctx, cwd, run.next),
   });

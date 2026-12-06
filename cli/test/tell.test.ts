@@ -174,18 +174,33 @@ ${words.join("\n\n")}`;
       launch: env.KEYLIGHT_STEP_LAUNCH,
     });
     script.beforeSample = () => hook("turn-end");
-    expect((await tell("While the delivery ends")).stderr).toContain("delivery awaiting confirmation");
-    for (const kind of ["tool-end", "prompt"]) {
-      hook("permission-prompt");
-      script.beforeSample = () => hook(kind);
-      expect((await tell("While the picker clears")).stderr).toContain("delivery awaiting confirmation");
-    }
+    const revision = "Revise the delivered work.";
+    expect((await tell(revision)).code).toBe(0);
+    expect(readRecord(repo).step(step)?.state?.is).not.toBe("delivered");
+    const revisionPrompt = await eventually(() => submits[1], "the revision on the same Claude launch");
+    expect(revisionPrompt.text).toEndWith(revision);
+    await mod.fire("turn.start", { text: revisionPrompt.text, turnId: "revision" });
+    await mod.fire("turn.complete", { turnId: "revision", reason: "answer" });
+    await eventually(() => readRecord(repo).tellHistory(step)[1]?.endedAt, "the revision turn to end");
+    expect(readRecord(repo).step(step)?.state?.is).not.toBe("delivered");
+    appendEvent(repo.folder("demo"), step, {
+      event: "delivery",
+      session,
+      occurrence: env.KEYLIGHT_STEP_OCCURRENCE,
+      launch: env.KEYLIGHT_STEP_LAUNCH,
+    });
+    hook("turn-end");
+    await eventually(() => readRecord(repo).step(step)?.state?.is === "delivered", "a fresh delivery");
+    script.state.status = "waiting";
+    fixture.rex.programStatus(pane, { app: "claude-code", state: "blocked", kind: "permission" });
+    expect((await tell("While the picker is open")).stderr).toContain("permission dialog");
+    expect(readRecord(repo).step(step)?.state?.is).toBe("delivered");
     expect(
       readRecord(repo)
         .tellHistory(step)
         .map((t) => t.text),
-    ).toEqual([words]);
-    expect(submits).toHaveLength(1);
+    ).toEqual([words, revision]);
+    expect(submits).toHaveLength(2);
   });
 
   test("replacing the Claude runner after take requires a decision before another submission", async () => {

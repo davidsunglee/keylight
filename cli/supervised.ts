@@ -17,15 +17,7 @@
 import { join } from "node:path";
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import {
-  appendEvent,
-  eventReader,
-  recordHook,
-  replayHook,
-  type StepEvent,
-  tellAttemptReader,
-  tellObservationMonitor,
-} from "./events";
+import { appendEvent, eventReader, recordHook, replayHook, tellAttemptReader, tellObservationMonitor } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import {
   currentSession,
@@ -39,7 +31,6 @@ import {
 } from "./harness";
 import {
   type AnswerOutcome,
-  documentedSteps,
   openedStep,
   type Retained,
   type Runner,
@@ -50,9 +41,10 @@ import {
 } from "./record";
 import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
-import { nextLine, shellQuote, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
+import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
+import { submitWaitingTell } from "./tell";
 import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, trackStep } from "./track";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
@@ -62,7 +54,9 @@ const DELIVER =
 const CONFIRM =
   "Once it is delivered, end your final reply by telling the person that the supervisor is waiting for them to confirm the step there.";
 const CARRY_ON = "keylight restarted the runner this session reports to. Carry on with the step from where it stopped.";
-const SENT_BACK = "The person says the step is not complete yet. Ask them what is missing.";
+const INCOMPLETE = "The person says the step is not complete yet.";
+const SENT_BACK = `${INCOMPLETE} Ask them what is missing.`;
+const REVISE = `${INCOMPLETE} Carry out the requested revisions above. Ask the person only if you need clarification.`;
 
 /** How long a claim on the runner waits for the pane it opened to take it, before it counts as abandoned. */
 const CLAIM_ABANDONED_MS = 30_000;
@@ -378,138 +372,6 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   return 0;
 }
 
-function changedTellTarget(
-  event: StepEvent,
-  target: { occurrence: string; launch: string; session: string },
-  claiming: boolean,
-) {
-  if (event.occurrence !== target.occurrence) return false;
-  if (event.event === "launch") return true;
-  if (event.launch !== target.launch) return false;
-  switch (event.event) {
-    case "exit":
-    case "delivery":
-    case "permission":
-    case "permission-prompt":
-      return true;
-    case "prompt":
-      return claiming || event.session !== target.session;
-    default:
-      return false;
-  }
-}
-
-async function sampleTell(record: TaskRecord, name: string, tracked: Tracked) {
-  const runner = record.runner;
-  const opening = tracked.recorded;
-  const pane = runner?.pane;
-  if (!pane || runner.step !== name || !opening?.session) return { problem: `${name} has no live supervised runner.` };
-  const harness = HARNESSES[opening.session.harness];
-  const occurrence = opening.occurrence;
-  const session = opening.session.id;
-  const foreground = tracked.foreground;
-  const sampled = foreground?.pane === pane && tracked.session === session ? foreground : undefined;
-  const launch = sampled?.launch;
-  const target =
-    occurrence && session && launch
-      ? { step: name, occurrence, pane, since: runner.since, launch, session, directory: sampled?.directory }
-      : undefined;
-  let readiness: Awaited<ReturnType<typeof harness.readTellReadiness>>;
-  try {
-    if (!isPaneAlive(pane)) return { problem: `${name} has no live supervised runner.` };
-    readiness = await harness.readTellReadiness(pane, sampled?.activityAt, target);
-  } catch (error) {
-    if (error instanceof TaskError) return { problem: error.message };
-    throw error;
-  }
-  if (readiness === "permission" || readiness === "question")
-    return { problem: `${name} has a ${readiness} dialog open in pane ${pane}.` };
-  if (!target) return { problem: `${name}'s opening prompt has not reached a known live session.` };
-  if (readiness === "unavailable")
-    return { problem: `${name}’s Claude tell mod is unavailable or has stopped responding in pane ${pane}.` };
-  if (readiness === "unknown") return { problem: `${name}'s foreground session is ${readiness} in pane ${pane}.` };
-  return {
-    canSubmit: readiness === "idle",
-    target,
-    harness,
-    readyEvents: (latest: StepEvent[], forClaim = false) => {
-      if (latest === tracked.events) return latest;
-      if (latest.length <= tracked.events.length) return;
-      if (latest.slice(tracked.events.length).some((e) => changedTellTarget(e, target, forClaim))) return;
-      return latest;
-    },
-  };
-}
-
-export async function tellStep(
-  config: Config,
-  settings: Settings,
-  named: string | undefined,
-  name: string,
-  instruction: string | { action: "resend" | "dismiss"; ref: string },
-) {
-  const repo = currentRepo();
-  const task = currentTask(repo, named);
-  const folder = taskFolder(repo, config, task);
-  const record = TaskRecord.open(folder);
-  if (typeof instruction !== "string") {
-    if (!record) throw new TaskError(`No tell attempt ${instruction.ref} was recorded for ${name}.`);
-    console.log(record.resolveTellAttempt(name, instruction.ref, instruction.action, tellAttemptReader(folder, name)));
-    return 0;
-  }
-  return acceptLiveTell(record, settings, folder, task, name, instruction);
-}
-
-async function acceptLiveTell(
-  record: TaskRecord | null,
-  settings: Settings,
-  folder: string,
-  task: string,
-  name: string,
-  words: string,
-) {
-  if (!words.trim()) throw new TaskError("a tell needs some text.");
-  const workflow = record?.resolved(settings) ?? resolveWorkflow(settings, settings.default, settings.profile);
-  const resolved = workflow.steps.find((candidate) => candidate.name === name);
-  if (!resolved) throw new TaskError(`"${name}" is not a step of the ${workflow.workflow} workflow.`);
-  if (!resolved.step.skill) throw new TaskError(`${name} is a code step and opens no session.`);
-  if (record ? record.isDone(name) : documentedSteps(folder, workflow, settings).includes(name)) {
-    if (!record?.step(name)?.session?.id) throw new TaskError(`${name} is done and has no recorded session to reopen.`);
-    const command = shellQuote([
-      "keylight",
-      "step",
-      "reopen",
-      "--task",
-      task,
-      ...(name.startsWith("-") ? ["--"] : []),
-      name,
-    ]);
-    throw new TaskError(`${name} is done.\n${nextLine(command)}`);
-  }
-  const opening = record?.step(name);
-  if (!record || opening?.status !== "open") {
-    const command = shellQuote(["keylight", "step", "note", "--task", task, `--step=${name}`, "TEXT"]);
-    throw new TaskError(`${name} has not opened.\n${nextLine(command)}`);
-  }
-  const events = eventReader(folder, name);
-  const observed = events();
-  const sample = await sampleTell(record, name, {
-    ...deriveStepState(observed, openedStep(resolved.step, opening), opening),
-    events: observed,
-    recorded: opening,
-  });
-  if (!sample.target) throw new TaskError(sample.problem);
-  const id = record.acceptTell(sample.target, words, (current) => {
-    const latest = sample.readyEvents(events());
-    if (!latest) return false;
-    if (deriveStepState(latest, openedStep(resolved.step, current), current).awaitingConfirmation)
-      throw new TaskError(`${name} has a delivery awaiting confirmation.`);
-    return true;
-  });
-  console.log(`Accepted tell ${id} for ${name}.`);
-  return 0;
-}
-
 export function setStepHold(
   config: Config,
   settings: Settings,
@@ -657,8 +519,12 @@ function recoverOpenStep(
   previous: ReturnType<TaskRecord["step"]>,
   events: ReturnType<typeof eventReader>,
 ): Derived | undefined {
-  if (previous?.status !== "open" || previous.queuedTell) return undefined;
+  if (previous?.status !== "open") return undefined;
   const replayed = deriveStepState(events(), step, previous);
+  if (previous.queuedTell)
+    return replayed.exitedLaunch && previous.withdrawnDelivery?.exitedLaunch === replayed.exitedLaunch
+      ? replayed
+      : undefined;
   if (replayed.conclude && previous.answer?.outcome !== "open" && previous.answer) return replayed;
   if (previous.state?.is === "problem") return undefined;
   if (needsNoSession(replayed)) return replayed;
@@ -671,10 +537,14 @@ interface LiveSession {
   running: boolean;
 }
 
-function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSession, resumed: boolean): LiveSession {
+function launchSession(
+  { name, cwd, env, ctx }: SessionRun,
+  session: PreparedSession,
+  resumed: boolean,
+  launch: string = crypto.randomUUID(),
+): LiveSession {
   const { record, folder } = ctx;
   const occurrence = record.step(name)?.occurrence;
-  const launch = crypto.randomUUID();
   const runtime = stepHarness(session.env)?.tellRuntime;
   const directory = runtime?.open(launch, ctx.config.root, folder);
   appendEvent(folder, name, {
@@ -751,8 +621,8 @@ function endedByPerson(ctx: RunContext, ended: string): boolean {
 }
 
 /** The session a runner starts the step with, if any, given what the runner it replaces left. */
-function firstLaunch(run: SessionRun, previous: StepRecord | undefined, replayed: Derived | undefined) {
-  if (needsNoSession(replayed)) return undefined;
+function firstLaunch(run: SessionRun, previous: ReturnType<TaskRecord["step"]>, replayed: Derived | undefined) {
+  if (needsNoSession(replayed) || (previous?.queuedTell && replayed?.exitedLaunch)) return undefined;
   // A session the person sent back while no runner ran is told so as it resumes.
   const sentBack = replayed && previous?.answer?.outcome === "open" ? run.session.id : undefined;
   return sentBack ? run.resumption(sentBack, SENT_BACK, run.notes) : run.session;
@@ -857,44 +727,87 @@ function commitConclusion(run: SessionRun, events: ReturnType<typeof eventReader
   return problem ? { problem } : tracked.conclude === "done-stop" && run.next ? "done-stop" : "done";
 }
 
-function launchAfterExit(run: SessionRun, queuedTell: boolean): LiveSession | { problem: string } {
+function resumeWithTells(
+  run: SessionRun,
+  tracked: Tracked,
+  events: ReturnType<typeof eventReader>,
+  id: string | undefined,
+  occurrence: string | undefined,
+  notes: string[],
+) {
+  const {
+    name,
+    ctx: { record },
+  } = run;
+  const launch = crypto.randomUUID();
+  if (!id || !occurrence) return { problem: "the recorded conversation cannot be resumed with this harness" };
+  let next!: PreparedSession;
+  const runner = record.runner;
+  if (!runner?.pane) return;
+  const target = {
+    step: name,
+    occurrence,
+    launch,
+    session: id,
+    pane: runner.pane,
+    since: runner.since,
+  };
+  const read = tellAttemptReader(record.folder, name, events);
+  const claimed = record.claimTellAttempt(
+    target,
+    (previous) => {
+      const latest = read(previous);
+      return latest === tracked.events ? latest : undefined;
+    },
+    (marked) => {
+      const prepared = run.resumption(id, [marked, REVISE].join("\n\n"), notes);
+      next = prepared;
+      return prepared.message;
+    },
+  );
+  if (!claimed) return;
+  let live: LiveSession;
+  try {
+    live = launchSession(run, next, true, launch);
+  } catch (error) {
+    const problem = `the revision session could not start: ${error instanceof Error ? error.message : String(error)}`;
+    record.tellReceipt(claimed.ref, { receipt: "failed", problem }, true);
+    return { problem };
+  }
+  record.tellReceipt(claimed.ref, { receipt: "queued" }, true);
+  record.takeNotes(name, notes);
+  return live;
+}
+
+function launchAfterExit(
+  run: SessionRun,
+  tracked: Tracked,
+  events: ReturnType<typeof eventReader>,
+): LiveSession | { problem: string } | undefined {
   const {
     name,
     step,
     ctx: { record },
   } = run;
-  const previous = record.step(name)?.session;
+  const opening = tracked.recorded;
+  const previous = opening?.session;
   const needsNewSession = previous !== undefined && previous.harness !== run.launch.harness;
   const id = needsNewSession ? undefined : previous?.id;
   if (!needsNewSession && !id)
     return { problem: "its session ended before its harness named it, so it cannot be resumed" };
   const notes = id ? record.notes(name) : run.notes;
-  const next = id ? run.resumption(id, queuedTell ? "" : SENT_BACK, notes) : run.session;
+  const revision =
+    opening?.withdrawnDelivery?.exitedLaunch && opening.withdrawnDelivery.exitedLaunch === tracked.exitedLaunch;
+  const next = id ? run.resumption(id, opening?.queuedTell ? "" : SENT_BACK, notes) : run.session;
   const problem = sessionStartupProblem(next, run);
   if (problem) return { problem };
+  if (revision && opening.queuedTell) {
+    return resumeWithTells(run, tracked, events, id, opening.occurrence, notes);
+  }
   if (needsNewSession) record.openStep(name, { harness: run.launch.harness, id: next.id }, { continuing: true });
   const live = launchSession(run, next, id !== undefined && step.mode === "headless");
   record.takeNotes(name, notes);
   return live;
-}
-
-async function submitWaitingTell(
-  run: SessionRun,
-  live: LiveSession | undefined,
-  events: ReturnType<typeof eventReader>,
-  tracked: Tracked,
-) {
-  const record = run.ctx.record;
-  const sample = await sampleTell(record, run.name, tracked);
-  if (sample.canSubmit && sample.target.launch === live?.launch) {
-    const read = tellAttemptReader(record.folder, run.name, events);
-    const attempt = record.claimTellAttempt(sample.target, (previous) => sample.readyEvents(read(previous), true));
-    if (attempt) {
-      void Promise.resolve(sample.harness.submitTell(sample.target, attempt)).then((receipt) =>
-        record.tellReceipt(attempt.ref, receipt, true),
-      );
-    }
-  }
 }
 
 async function trackSession(
@@ -913,12 +826,12 @@ async function trackSession(
     const sessionRunning = () => live?.running ?? false;
     const tracked = await trackStep({ events, name, step, record, sessionRunning, checkTell, report });
     if (tracked.submitTell) {
-      await submitWaitingTell(run, live, events, tracked);
+      await submitWaitingTell(run, live?.launch, events, tracked);
       await Bun.sleep(scaled(PASS_INTERVAL_MS));
       continue;
     }
     if (tracked.state.is === "problem") {
-      if (live?.running) await live.child.end();
+      await live?.child.end();
       return { problem: tracked.state.problem };
     }
     if (tracked.conclude) {
@@ -926,8 +839,8 @@ async function trackSession(
       if (outcome) return finish(run, live, outcome, () => checkTell(tracked.recorded, tracked.foreground));
       continue;
     }
-    const next = launchAfterExit(run, !!tracked.recorded?.queuedTell);
-    if ("problem" in next) return next;
+    const next = launchAfterExit(run, tracked, events);
+    if (next && "problem" in next) return next;
     live = next;
   }
 }

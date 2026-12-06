@@ -103,7 +103,7 @@ export type HookObservation =
   | { event: "tell-prompt"; session: string; ref: string; promptId: string }
   | { event: "tell-drop"; session: string; ref: string; outcome: string }
   | { event: "tell-gap"; session: string; turn: string }
-  | { event: "tell-start"; session: string; ref: string; turn: string }
+  | { event: "tell-start"; session: string; ref: string; turn: string; promptId?: string }
   | { event: "tell-end"; session: string; turn: string; outcome: string }
   /** A prompt reached the session: one the person typed, or one the harness wrote, such as a sub-agent's return. */
   | { event: "prompt"; session?: string; by: "person" | "harness"; promptId?: string; turn?: string; ref?: string }
@@ -495,7 +495,7 @@ const claude: Harness = {
     if (kind === "prompt" && session && promptId && matchTell?.(session, message))
       return { event: kind, session, promptId, by: "person" };
     const ref = kind === "tell-start" && session && promptId && matchTell?.(session, message, promptId);
-    if (kind === "tell-start" && session && turn && ref) return { event: kind, session, turn, ref };
+    if (kind === "tell-start" && session && turn && ref) return { event: kind, session, turn, ref, promptId };
     return readClaudeHook(kind, raw);
   },
   readTellReadiness: (_pane, _activity, target) => sampleClaude(target),

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export interface TellTarget {
   step: string;
   occurrence: string;
@@ -40,6 +42,8 @@ export interface TellAttempt extends Partial<TellReceipt> {
   launch: string;
   session: string;
   tells: string[];
+  /** Identifies the complete first message, including notes and runner instructions. */
+  resumeDigest?: string;
   turn?: string;
   endedAt?: string;
   outcome?: string;
@@ -336,7 +340,11 @@ export function attemptWords(stored: TellHistory, attempt: TellAttempt) {
   return attemptTells(stored, attempt).map((tell) => tell.text);
 }
 
-export function claimWaitingTells(stored: TellHistory, target: TellTarget) {
+export function resumeDigest(message: string) {
+  return createHash("sha256").update(message).digest("hex");
+}
+
+export function claimWaitingTells(stored: TellHistory, target: TellTarget, prepareResume?: (marked: string) => string) {
   const { step, occurrence, launch, session } = target;
   const progress = tellProgress(stored, occurrence);
   if (!progress.queuedTell || progress.activeAttempt) return;
@@ -355,12 +363,19 @@ export function claimWaitingTells(stored: TellHistory, target: TellTarget) {
     ref = crypto.randomUUID().slice(0, 8);
   } while (attempts.some((a) => a.ref === ref));
   if (authorization) authorization.resendRef = ref;
-  attempts.push({ ref, step, occurrence, launch, session, tells: waiting.map((tell) => tell.id) });
-  return {
+  const marked = tellMessage(
     ref,
-    message: tellMessage(
-      ref,
-      waiting.map((tell) => tell.text),
-    ),
-  };
+    waiting.map((tell) => tell.text),
+  );
+  const message = prepareResume?.(marked) ?? marked;
+  attempts.push({
+    ref,
+    step,
+    occurrence,
+    launch,
+    session,
+    tells: waiting.map((tell) => tell.id),
+    ...(prepareResume && { resumeDigest: resumeDigest(message) }),
+  });
+  return { ref, message };
 }
