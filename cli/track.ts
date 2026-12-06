@@ -190,8 +190,13 @@ export function deriveStepState(
 
 function queuedExitProblem(latest: Launched, progress: StepProgress, problem?: string): StepState | undefined {
   if (!progress.queuedTell || !latest.exit) return;
-  // Only a launch made after authorization could have been started for this resend.
-  if (progress.resendAuthorizedAt && latest.launch && latest.launch.at <= progress.resendAuthorizedAt) return;
+  const resend = progress.resend;
+  if (resend) {
+    // Earlier records have only a timestamp. A tie cannot establish that the exit preceded the decision.
+    const alreadyExited =
+      resend.exitedLaunch === undefined ? latest.exit.at < resend.at : latest.launch?.launch === resend.exitedLaunch;
+    if (alreadyExited) return;
+  }
   return { is: "problem", problem: problem ?? "the session exited with a tell waiting to be submitted" };
 }
 

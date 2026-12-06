@@ -58,13 +58,38 @@ describe("deriveStepState", () => {
   });
 
   test("an exit with an unclaimed tell leaves the opening recoverable", () => {
-    const resendAuthorizedAt = tick();
+    const authorized = tick();
     const events = [...started(), delivery(), turnEnd(), at({ event: "exit", session: "s", code: 0 })];
     const waiting = { pendingTells: true, queuedTell: true } as const;
-    for (const progress of [waiting, { ...waiting, resendAuthorizedAt }])
+    for (const progress of [waiting, { ...waiting, resend: { action: "resend" as const, at: authorized } }])
       expect(deriveStepState(events, autonomous, progress)).toMatchObject({
         state: { is: "problem", problem: "the session exited with a tell waiting to be submitted" },
       });
+  });
+
+  test("an authorized resend only resumes an exit already observed at the decision", () => {
+    const launched = { ...launch("s"), launch: "replacement" };
+    for (const [code, problem] of [
+      [0, "the session exited without delivering"],
+      [7, "the session exited with status 7"],
+    ] as const) {
+      const exit = at({ event: "exit", session: "s", launch: launched.launch, code });
+      const events = [launched, prompt(), exit];
+      const waiting = { pendingTells: true, queuedTell: true } as const;
+      const resend = { action: "resend", at: exit.at } as const;
+      for (const exitedLaunch of [null, "original"])
+        expect(deriveStepState(events, autonomous, { ...waiting, resend: { ...resend, exitedLaunch } }).state).toEqual({
+          is: "problem",
+          problem,
+        });
+      expect(
+        deriveStepState(events, autonomous, { ...waiting, resend: { ...resend, exitedLaunch: launched.launch } }).state
+          .is,
+      ).toBe("working");
+      expect(deriveStepState(events, autonomous, { ...waiting, resend: { ...resend, at: tick() } }).state.is).toBe(
+        "working",
+      );
+    }
   });
 
   test("a previous turn's Stop finishes its delivery and preserves the foreground prompt", () => {

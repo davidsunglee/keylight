@@ -21,6 +21,8 @@ export type TellOutcome = "uncertain" | "failed" | "following" | "turn-end-uncer
 interface RecordedDecision {
   action: TellDecision;
   at: string;
+  /** The last exited launch observed under the resend decision's lock, or null if there was none. */
+  exitedLaunch?: string | null;
   resendRef?: string;
   following?: true;
 }
@@ -148,7 +150,13 @@ function pendingDecisionRef(attempt: TellAttempt, occurrence: string | undefined
   if (!attempt.decision) return attempt.ref;
 }
 
-export function decideAttempt(attempt: TellAttempt, ref: string, action: TellDecision, at: string) {
+export function decideAttempt(
+  attempt: TellAttempt,
+  ref: string,
+  action: TellDecision,
+  at: string,
+  events: TellObservation[],
+) {
   const key = ref === attempt.ref ? "decision" : "turnEndDecision";
   const recorded = attempt[key];
   if (recorded && recorded.action !== action)
@@ -160,7 +168,14 @@ export function decideAttempt(attempt: TellAttempt, ref: string, action: TellDec
     const message = pending ? `The outstanding decision is ${pending}.` : "It has no outstanding decision.";
     return { problem: `Tell attempt ${ref} is ${attemptState(attempt)}. ${message}` };
   }
-  attempt[key] ??= { action, at };
+  if (!recorded) {
+    const decision: RecordedDecision = { action, at };
+    if (action === "resend") {
+      const exit = events.findLast((event) => event.occurrence === attempt.occurrence && event.event === "exit");
+      decision.exitedLaunch = exit?.launch ?? null;
+    }
+    attempt[key] = decision;
+  }
   return {
     message: action === "resend" ? `Authorized resending tell attempt ${ref}.` : `Dismissed tell attempt ${ref}.`,
   };
@@ -244,7 +259,7 @@ function awaitingResend(attempt: TellAttempt) {
 export function tellProgress(
   stored: TellHistory,
   occurrence: string,
-): { lastTell?: string; activeAttempt?: string; resendAuthorizedAt?: string; queuedTell?: true; pendingTells?: true } {
+): { lastTell?: string; activeAttempt?: string; resend?: RecordedDecision; queuedTell?: true; pendingTells?: true } {
   const last = stored.tells?.findLast((tell) => tell.occurrence === occurrence);
   if (!last) return {};
   // A resend claims the same group before any waiting suffix can be submitted.
@@ -255,7 +270,7 @@ export function tellProgress(
     attempt && !resend && !attempt.endedAt && (attempt.turnEndDecision ?? attempt.decision)?.action !== "dismiss";
   return {
     lastTell: last.id,
-    ...(resend && { resendAuthorizedAt: resend.at }),
+    ...(resend && { resend }),
     ...(queued && { queuedTell: true as const }),
     ...(active && { activeAttempt: attempt.ref }),
     ...((queued || active) && { pendingTells: true as const }),

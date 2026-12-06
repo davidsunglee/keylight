@@ -133,12 +133,13 @@ describe.serial("telling the foreground step", () => {
     }, 30_000);
   }
 
-  test.each(["original delivered", "original exited", "replacement exited"] as const)(
-    "a resend resumes a delivered interactive step after recovery: %s",
+  test.each(["original delivered", "original exited", "replacement exited", "replacement fails after resend"] as const)(
+    "a recovered runner handles a resend around the session's exit: %s",
     async (recovery) => {
       using repo = tempRepo({ tasks: ["demo"] });
       using fixture = supervised(repo, `${PAIR}${profile}steps:\n  ${step}: { mode: interactive }\n`);
       const { harness, rex } = fixture;
+      const replaced = recovery.startsWith("replacement");
       harness.plan({
         [step]: [
           {
@@ -152,6 +153,9 @@ describe.serial("telling the foreground step", () => {
             ],
           },
           ...(recovery === "replacement exited" ? [{ session: [{ exit: 0 }] }] : []),
+          ...(recovery === "replacement fails after resend"
+            ? [{ session: [{ hook: "prompt" as const }, { awaitCue: "fail" }, { exit: 7 }] }]
+            : []),
           { session: [{ hook: "prompt" }, { hook: "turn-end" }] },
         ],
       });
@@ -165,7 +169,7 @@ describe.serial("telling the foreground step", () => {
       expect((await tell(words)).code).toBe(0);
       await eventually(() => sends()[0], "the original submission");
       const ref = await eventually(() => readRecord(repo).tellHistory(step)[0]?.ref, "the recorded claim");
-      if (recovery !== "replacement exited") {
+      if (!replaced) {
         harness.cue("deliver");
         await eventually(() => stepRecords(repo)[step]?.state?.is === "delivered", "the earlier turn's delivery");
       }
@@ -177,10 +181,23 @@ describe.serial("telling the foreground step", () => {
       expect((await keylight("task", "wait")).stdout).toContain(`dismiss tell attempt ${ref}.`);
       if (recovery === "replacement exited")
         await eventually(() => stepRecords(repo)[step]?.state?.is === "delivered", "the replacement's clean exit");
-      const beforeResend = recovery === "replacement exited" ? 2 : 1;
+      if (recovery === "replacement fails after resend")
+        await eventually(() => {
+          const launch = sessions()[1]?.env.KEYLIGHT_STEP_LAUNCH;
+          return launch && events().some((event) => event.launch === launch && event.event === "prompt");
+        }, "the replacement's working turn");
+      const beforeResend = replaced ? 2 : 1;
       expect(sessions()).toHaveLength(beforeResend);
       const nextPane = "block:fake-2";
       expect((await keylight("step", "tell", step, "--resend", ref)).code).toBe(0);
+      if (recovery === "replacement fails after resend") {
+        harness.cue("fail");
+        await eventually(() => stepRecords(repo)[step]?.state?.is === "problem", "the replacement's recorded failure");
+        expect((await keylight("task", "wait")).stdout).toContain("the session exited with status 7");
+        expect(sessions()).toHaveLength(2);
+        expect(sends()).toHaveLength(1);
+        return;
+      }
       await eventually(() => {
         const launch = sessions()[beforeResend]?.env.KEYLIGHT_STEP_LAUNCH;
         return launch && events().some((event) => event.launch === launch && event.event === "turn-end");
