@@ -236,7 +236,7 @@ ${words.join("\n\n")}`;
             { hook: "prompt" },
             { hook: "turn-end" },
             { awaitCue: "finish" },
-            ...delivers("01-research-questions-demo.md", { exit: 0 }),
+            ...delivers("01-research-questions-demo.md", { awaitCue: "quit" }, { exit: 0 }),
           ],
         },
       ],
@@ -289,6 +289,10 @@ ${words.join("\n\n")}`;
     using _replacement = recovery === "resend at idle" ? await loadClaudeMod(launch, restored) : undefined;
     const decision = recovery === "dismiss" ? "--dismiss" : "--resend";
     expect((await spawnKeylight(["step", "tell", step, decision, waiting, "--task", "demo"])).code).toBe(0);
+    if (recovery === "dismiss") {
+      fixture.harness.cue("finish");
+      await eventually(() => readRecord(repo).retained, "the dismissed turn's retained session");
+    }
     await healthy.fire("turn.complete", { turnId: "unobserved-end", reason: "answer" });
     expect(lostReports.size).toBe(0);
     restored.state.status = "idle";
@@ -299,6 +303,7 @@ ${words.join("\n\n")}`;
     expect(readRecord(repo).tellHistory(step)[1]?.turnEndDecision?.resendRef).toBeUndefined();
     expect(submits).toHaveLength(1);
     fixture.harness.cue("finish");
+    fixture.harness.cue("quit");
     expect((await run).code).toBe(0);
   }
 

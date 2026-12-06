@@ -218,7 +218,7 @@ function tellMatcher(folder: string, step: string, occurrence: string | undefine
   };
 }
 
-export function tellObservationMonitor(record: TaskRecord, step: string) {
+export function tellObservationMonitor(record: TaskRecord, step: string, events: ReturnType<typeof eventReader>) {
   let nextCheck = Date.now() + 5000;
   return async (
     opening: ReturnType<TaskRecord["step"]>,
@@ -240,6 +240,7 @@ export function tellObservationMonitor(record: TaskRecord, step: string) {
         launch: target.launch,
         turn: watching.turn,
       });
+    record.reconcileTellEvents(step, events());
   };
 }
 

@@ -2,7 +2,7 @@
 // log. The runner keeps no state of its own: a runner that replaces another
 // reads the same log and reaches the same conclusion.
 
-import { type eventReader, type StepEvent, tellObservationMonitor } from "./events";
+import type { eventReader, StepEvent, tellObservationMonitor } from "./events";
 import type { StepProgress, StepState, TaskRecord } from "./record";
 import { asksPerson, type Step } from "./settings";
 
@@ -241,7 +241,7 @@ export interface Tracking {
   step: Step;
   record: TaskRecord;
   sessionRunning: () => boolean;
-  submitTell: (tracked: Tracked) => Promise<void>;
+  checkTell: ReturnType<typeof tellObservationMonitor>;
   /** Called with the step's state on every pass. */
   report: (state: StepState) => void;
 }
@@ -249,14 +249,13 @@ export interface Tracking {
 export interface Tracked extends Derived {
   events: StepEvent[];
   recorded?: ReturnType<TaskRecord["step"]>;
+  submitTell?: true;
 }
 
 /**
- * Follows the step's log and what the person says in the record until the
- * step concludes, its session has failed, or the step needs a session while
- * none runs, as when the person sent back the delivery of a session they had
- * quit. A delivery waiting for release or an answer needs no session. Keeps the
- * step's state and session id in the record current.
+ * Tracks the step's state and session id until the runner needs to act on
+ * a queued tell, conclusion, failure or resumption. A delivery waiting for
+ * release or an answer needs no session.
  */
 export async function trackStep({
   events,
@@ -264,10 +263,9 @@ export async function trackStep({
   step,
   record,
   sessionRunning,
-  submitTell,
+  checkTell,
   report,
 }: Tracking): Promise<Tracked> {
-  const checkTell = tellObservationMonitor(record, name);
   for (;;) {
     record.reload();
     const observed = events();
@@ -280,6 +278,8 @@ export async function trackStep({
     const tracked = { ...derived, events: observed, recorded };
     const running = sessionRunning();
     const queued = recorded?.queuedTell && !recorded.activeAttempt;
+    await checkTell(recorded, derived.foreground);
+    if (queued && running) return { ...tracked, submitTell: true };
     const unattended =
       derived.state.is !== "delivered" &&
       !derived.awaitingDecision &&
@@ -287,9 +287,7 @@ export async function trackStep({
       !recorded?.freshAnswer &&
       !recorded?.checkingAnswer &&
       !running;
-    await checkTell(recorded, derived.foreground);
-    if (queued && running) await submitTell(tracked);
-    else if (queued || derived.conclude || derived.state.is === "problem" || unattended) return tracked;
+    if (queued || derived.conclude || derived.state.is === "problem" || unattended) return tracked;
     await Bun.sleep(scaled(PASS_INTERVAL_MS));
   }
 }
