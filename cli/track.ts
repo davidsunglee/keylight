@@ -248,8 +248,8 @@ export async function trackStep({ events, name, step, record, sessionRunning, re
     if (derived.session && !recorded?.session?.id) record.recordSession(name, derived.session);
     if (!sameState(recorded?.state, derived.state)) record.recordState(name, derived.state, recorded);
     report(derived.state);
-    if (recorded?.queuedTell && !recorded.activeAttempt && sessionRunning())
-      return { ...derived, events: observed, recorded, submitTell: true };
+    if (recorded?.queuedTell && !recorded.activeAttempt)
+      return { ...derived, events: observed, recorded, ...(sessionRunning() && { submitTell: true }) };
     const unattended =
       derived.state.is !== "delivered" &&
       !derived.awaitingDecision &&

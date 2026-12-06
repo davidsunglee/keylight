@@ -47,6 +47,20 @@ export interface TellHistory {
   tellAttempts?: TellAttempt[];
 }
 
+interface TellRecipient {
+  tellDecisions?: Record<string, string>;
+}
+
+interface TellRecord extends TellHistory {
+  steps: Record<string, { status: "open" | "done"; occurrence?: string }>;
+  supervisor?: TellRecipient;
+}
+
+export function openOccurrence(stored: TellRecord, name: string) {
+  const opening = stored.steps[name];
+  return opening?.status === "open" ? opening.occurrence : undefined;
+}
+
 export interface TellObservation {
   event: string;
   at: string;
@@ -84,16 +98,22 @@ export function observedAttempts(attempts: TellAttempt[] | undefined, name: stri
   return updates;
 }
 
+function applyObservation(attempt: TellAttempt, update: ReturnType<typeof observedAttempt>) {
+  if (!update || attempt.endedAt) return false;
+  const resend = awaitingResend(attempt);
+  if (resend && (update.endedAt || (update.turn && !attempt.turn))) resend.following = true;
+  attempt.turn ??= update.turn;
+  if (update.endedAt) attempt.endedAt = update.endedAt;
+  if (update.lostLaunch) attempt.lostLaunch = true;
+  return true;
+}
+
+export function observeAttempt(attempt: TellAttempt | undefined, events: TellObservation[]) {
+  return !!attempt && !attempt.endedAt && applyObservation(attempt, observedAttempt(attempt, events));
+}
+
 export function applyObservations(attempts: TellAttempt[] | undefined, updates: ReturnType<typeof observedAttempts>) {
-  for (const attempt of attempts ?? []) {
-    const update = updates.get(attempt.ref);
-    if (!update || attempt.endedAt) continue;
-    const resend = awaitingResend(attempt);
-    if (resend && (update.endedAt || (update.turn && !attempt.turn))) resend.following = true;
-    attempt.turn ??= update.turn;
-    if (update.endedAt) attempt.endedAt = update.endedAt;
-    if (update.lostLaunch) attempt.lostLaunch = true;
-  }
+  for (const attempt of attempts ?? []) applyObservation(attempt, updates.get(attempt.ref));
 }
 
 const heading = "A note from the user for this step [tell ";
@@ -118,13 +138,13 @@ function attemptState(attempt: TellAttempt) {
   return attempt.lostLaunch ? "uncertain" : (attempt.receipt ?? "uncertain");
 }
 
-function qualifiedDecision(attempt: TellAttempt) {
-  return !!(attempt.decision?.following && attempt.turn && attempt.lostLaunch);
+function missingTurnEnd(attempt: TellAttempt) {
+  return !!(attempt.turn && attempt.lostLaunch && (!attempt.decision || attempt.decision.following));
 }
 
-export function pendingDecisionRef(attempt: TellAttempt) {
-  if (!needsDecision(attempt) || attempt.turnEndDecision) return;
-  if (qualifiedDecision(attempt)) return `${attempt.ref}/2`;
+function pendingDecisionRef(attempt: TellAttempt, occurrence: string | undefined) {
+  if (attempt.occurrence !== occurrence || !needsDecision(attempt) || attempt.turnEndDecision) return;
+  if (missingTurnEnd(attempt)) return `${attempt.ref}/2`;
   if (!attempt.decision) return attempt.ref;
 }
 
@@ -135,29 +155,52 @@ export function decideAttempt(attempt: TellAttempt, ref: string, action: TellDec
     return {
       problem: `Tell attempt ${ref} already has a ${recorded.action} decision (${attemptState(attempt)}).`,
     };
-  if (!recorded && ref !== pendingDecisionRef(attempt))
-    return { problem: `Tell attempt ${ref} is ${attemptState(attempt)} and has no outstanding decision.` };
+  const pending = pendingDecisionRef(attempt, attempt.occurrence);
+  if (!recorded && ref !== pending) {
+    const message = pending ? `The outstanding decision is ${pending}.` : "It has no outstanding decision.";
+    return { problem: `Tell attempt ${ref} is ${attemptState(attempt)}. ${message}` };
+  }
   attempt[key] ??= { action, at };
   return {
     message: action === "resend" ? `Authorized resending tell attempt ${ref}.` : `Dismissed tell attempt ${ref}.`,
   };
 }
 
-export function nextTellOutcome(attempt: TellAttempt): TellOutcome | undefined {
+export function nextTellReport(stored: TellRecord) {
+  for (const attempt of stored.tellAttempts ?? []) {
+    const report = tellReport(stored, attempt);
+    if (report) return { ...attempt, ...report };
+  }
+}
+
+export function tellReport(stored: TellRecord, attempt: TellAttempt) {
   const outcome = reportableOutcome(attempt);
-  if (outcome && !attempt.reported?.includes(outcome)) return outcome;
+  if (!outcome) return;
+  const decisionRef = pendingDecisionRef(attempt, openOccurrence(stored, attempt.step));
+  const toldDecision = stored.supervisor?.tellDecisions?.[attempt.step];
+  if (decisionRef ? toldDecision === `${attempt.ref}:${outcome}` : attempt.reported?.includes(outcome)) return;
+  return { outcome, decisionRef };
+}
+
+export function acknowledgeTellReport(attempt: TellAttempt, outcome: TellOutcome, recipient?: TellRecipient) {
+  const reported = Array.isArray(attempt.reported) ? attempt.reported : [];
+  if (!reported.includes(outcome)) attempt.reported = [...reported, outcome];
+  if (recipient && (outcome === "uncertain" || outcome === "failed" || outcome === "turn-end-uncertain")) {
+    recipient.tellDecisions ??= {};
+    recipient.tellDecisions[attempt.step] = `${attempt.ref}:${outcome}`;
+  }
 }
 
 function reportableOutcome(attempt: TellAttempt): TellOutcome | undefined {
   if (attempt.endedAt) return "turn-ended";
   if (attempt.turnEndDecision) return;
-  if (qualifiedDecision(attempt)) return "turn-end-uncertain";
+  if (missingTurnEnd(attempt)) return "turn-end-uncertain";
   if (attempt.decision?.following) return "following";
   if (attempt.decision || !needsDecision(attempt)) return;
   return attempt.receipt === "failed" && !attempt.turn ? "failed" : "uncertain";
 }
 
-function attemptFacts(attempt: TellAttempt) {
+function attemptFacts(attempt: TellAttempt, occurrence: string | undefined) {
   const { ref, session, turn, endedAt, problem, decision, receipt } = attempt;
   const turnEndDecision = attempt.turnEndDecision && { ref: `${ref}/2`, ...attempt.turnEndDecision };
   return {
@@ -169,12 +212,13 @@ function attemptFacts(attempt: TellAttempt) {
     decision,
     receipt,
     state: attemptState(attempt),
-    decisionRef: pendingDecisionRef(attempt),
+    decisionRef: pendingDecisionRef(attempt, occurrence),
     turnEndDecision,
   };
 }
 
-export function tellStatus(stored: TellHistory, name: string) {
+export function tellStatus(stored: TellRecord, name: string) {
+  const occurrence = openOccurrence(stored, name);
   const byTell = new Map<string, TellAttempt[]>();
   for (const attempt of stored.tellAttempts ?? []) {
     if (attempt.step !== name) continue;
@@ -187,7 +231,7 @@ export function tellStatus(stored: TellHistory, name: string) {
   return (stored.tells ?? [])
     .filter((tell) => tell.step === name)
     .map((tell) => {
-      const attempts = byTell.get(tell.id)?.map(attemptFacts);
+      const attempts = byTell.get(tell.id)?.map((attempt) => attemptFacts(attempt, occurrence));
       return { ...tell, state: "waiting", ...attempts?.at(-1), ...(attempts && attempts.length > 1 && { attempts }) };
     });
 }
@@ -217,17 +261,27 @@ export function tellProgress(
   };
 }
 
+function attemptTells(stored: TellHistory, attempt: TellAttempt) {
+  const ids = new Set(attempt.tells);
+  return (stored.tells ?? []).filter((tell) => ids.has(tell.id));
+}
+
+export function attemptWords(stored: TellHistory, attempt: TellAttempt) {
+  return attemptTells(stored, attempt).map((tell) => tell.text);
+}
+
 export function claimWaitingTells(stored: TellHistory, target: TellTarget) {
   const { step, occurrence, launch, session } = target;
   const progress = tellProgress(stored, occurrence);
   if (!progress.queuedTell || progress.activeAttempt) return;
   const previous = stored.tellAttempts?.findLast((attempt) => attempt.occurrence === occurrence);
-  const tells = stored.tells!.filter((tell) => tell.occurrence === occurrence);
   const authorization = previous && awaitingResend(previous);
-  const ids = new Set(previous?.tells);
+  const tells = stored.tells!;
   const waiting = authorization
-    ? tells.filter((tell) => ids.has(tell.id))
-    : tells.slice(previous ? tells.findIndex((tell) => tell.id === previous.tells.at(-1)) + 1 : 0);
+    ? attemptTells(stored, previous)
+    : tells
+        .slice(previous ? tells.findIndex((tell) => tell.id === previous.tells.at(-1)) + 1 : 0)
+        .filter((tell) => tell.occurrence === occurrence);
   stored.tellAttempts ??= [];
   const attempts = stored.tellAttempts;
   let ref: string;

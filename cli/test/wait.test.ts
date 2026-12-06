@@ -408,7 +408,7 @@ describe.serial("keylight task wait", () => {
       const decide = (ref: string, action: string) =>
         keylight("step", "tell", step, `--${action}`, ref, "--task", "demo");
       record.tellReceipt(ref, { receipt: "uncertain" });
-      expect((await decide(qualified, "resend")).stderr).toContain("no outstanding decision");
+      expect((await decide(qualified, "resend")).stderr).toContain(`The outstanding decision is ${ref}.`);
       expect((await keylight("task", "wait")).stdout).toContain(`dismiss tell attempt ${ref}.`);
       const first = await decide(ref, "resend");
       expect(first.code).toBe(0);
