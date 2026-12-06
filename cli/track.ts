@@ -103,10 +103,7 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean) {
 function nextLaunch(event: Extract<StepEvent, { event: "launch" }>, previous: Launched | undefined): Launched {
   const session = launched(event);
   session.session = event.session;
-  if (event.resumed && previous && event.session === previous.session) {
-    session.deliveryTurns = previous.deliveryTurns;
-    session.finishedAt = previous.finishedAt;
-  }
+  if (event.resumed && previous && event.session === previous.session) session.finishedAt = previous.finishedAt;
   return session;
 }
 
