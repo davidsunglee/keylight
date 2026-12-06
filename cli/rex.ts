@@ -25,8 +25,9 @@ export interface Split {
  * named block only in the session those name, and a task's panes can be in
  * another session than the pane keylight runs in.
  */
-function rex(args: string[]) {
+function rex(args: string[], server?: string) {
   const { REX_BLOCK: _block, REX_SESSION: _session, ...env } = process.env;
+  if (server) env.REX_SERVER = server;
   try {
     return Bun.spawnSync(["rex", ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   } catch (err) {
@@ -81,8 +82,8 @@ export function isPaneAlive(pane: string): boolean {
 }
 
 /** The program's own record, which can coexist with the runner's status in the same pane. */
-export function nativeProgramStatus(pane: string, app: string) {
-  const result = rex(["block", "call", "-b", pane, "program_status"]);
+export function nativeProgramStatus(pane: string, app: string, server?: string) {
+  const result = rex(["block", "call", "-b", pane, "program_status"], server);
   if (result.exitCode !== 0) return undefined;
   const records = reply<{
     records: { id?: string; app?: string; state?: string; kind?: string; updated_at?: string }[];

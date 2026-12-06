@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "n
 import { join } from "node:path";
 import { withRecordLock } from "../core/record-lock";
 import { tellReference } from "../core/tells";
-import { type HookObservation, hookKinds, isHookKind, stepHarness } from "./harness";
+import { HARNESSES, type HookObservation, hookKinds, isHookKind, stepHarness } from "./harness";
 import { TaskRecord } from "./record";
 import { nativeProgramStatus } from "./rex";
 
@@ -34,9 +34,20 @@ const EVENTS_DIR = ".keylight-events";
 
 const logFile = (folder: string, step: string) => join(folder, EVENTS_DIR, `${step}.jsonl`);
 
+function recordedOutcome(folder: string, step: string, outcome: Observation) {
+  if (outcome.event !== "tell-end" && outcome.event !== "tell-drop") return false;
+  return readEvents(folder, step).some((e) => {
+    if (e.occurrence !== outcome.occurrence || e.launch !== outcome.launch || e.session !== outcome.session)
+      return false;
+    if (e.event === "tell-end" && outcome.event === e.event) return outcome.turn === e.turn;
+    return e.event === "tell-drop" && outcome.event === e.event && outcome.ref === e.ref;
+  });
+}
+
 export function appendEvent(folder: string, step: string, observation: Observation) {
   // A prompt and automatic completion must agree on which arrived first.
   withRecordLock(folder, () => {
+    if (recordedOutcome(folder, step, observation)) return;
     mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
     appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
   });
@@ -128,8 +139,12 @@ export function permissionPromptReader(read: ReturnType<typeof stepEventReader>)
   };
 }
 
-function foregroundReadiness(pane: string | undefined, activeTurn: () => boolean | undefined) {
-  const native = pane && nativeProgramStatus(pane, "claude-code");
+function foregroundReadiness(
+  pane: string | undefined,
+  server: string | undefined,
+  activeTurn: () => boolean | undefined,
+) {
+  const native = pane && nativeProgramStatus(pane, "claude-code", server);
   if (!native) return "unknown";
   if (native.state === "blocked") return native.kind === "permission" ? "permission" : "question";
   const active = activeTurn();
@@ -181,6 +196,47 @@ function tellMatcher(folder: string, step: string, occurrence: string | undefine
   };
 }
 
+export function tellObservationMonitor(record: TaskRecord, step: string) {
+  let nextCheck = Date.now() + 5000;
+  return async (
+    opening: ReturnType<TaskRecord["step"]>,
+    foreground?: { launch: string; pane: string; directory?: string },
+  ) => {
+    if (!opening?.activeAttempt || !foreground?.directory || Date.now() < nextCheck) return;
+    nextCheck = Date.now() + 5000;
+    const runtime = opening.session && HARNESSES[opening.session.harness].tellRuntime;
+    if (!runtime || !opening.session?.id || !opening.occurrence) return;
+    const target = { ...foreground, session: opening.session.id, occurrence: opening.occurrence };
+    const replay = replayHook(record.folder, step, opening.session.harness, target);
+    runtime.replay(target.launch, foreground.directory, record.folder, replay);
+    const watching = opening.observedTurn;
+    if (watching?.launch === target.launch && !(await runtime.observesTurn(target, watching.turn)))
+      appendEvent(record.folder, step, {
+        event: "tell-gap",
+        session: target.session,
+        occurrence: target.occurrence,
+        launch: target.launch,
+        turn: watching.turn,
+      });
+  };
+}
+
+export function replayHook(
+  folder: string,
+  step: string,
+  harness: string,
+  { launch, occurrence }: { launch?: string; occurrence?: string },
+) {
+  const env = {
+    KEYLIGHT_TASK_FOLDER: folder,
+    KEYLIGHT_STEP: step,
+    KEYLIGHT_HARNESS: harness,
+    KEYLIGHT_STEP_LAUNCH: launch,
+    KEYLIGHT_STEP_OCCURRENCE: occurrence,
+  };
+  return (kind: string, payload: string) => recordHook(kind, payload, env);
+}
+
 /**
  * `keylight step event <kind>`, run by a supervised session's hook with the
  * harness's payload on standard input. The runner names the harness, task
@@ -206,8 +262,6 @@ export function recordHook(
   const launch = env.KEYLIGHT_STEP_LAUNCH;
   const data = (parsed ?? {}) as {
     session_id?: string;
-    prompt?: string;
-    outcome?: string;
     pane?: string;
     foreground_turn?: string | null;
   };
@@ -224,15 +278,15 @@ export function recordHook(
       );
       return last && last.event === "prompt";
     };
-    return { output: foregroundReadiness(data.pane, activeTurn) };
+    return { output: foregroundReadiness(data.pane, env.KEYLIGHT_TELL_REX_SERVER, activeTurn) };
   }
-  if (kind === "tell-drop") {
-    const ref = data.session_id && matchTell(data.session_id, data.prompt ?? "");
-    if (ref) TaskRecord.open(folder)?.tellReceipt(ref, { receipt: "failed", problem: data.outcome });
-    return null;
-  }
-  if (kind === "tell-gap")
+  if (kind === "tell-gap") {
+    if (launch && env.KEYLIGHT_TELL_DIRECTORY)
+      harness.tellRuntime?.replay(launch, env.KEYLIGHT_TELL_DIRECTORY, folder, (kind, payload) =>
+        recordHook(kind, payload, env),
+      );
     return { output: JSON.stringify(interruptedTurns(folder, step, occurrence, launch, data.session_id)) };
+  }
   const observation = harness.readHook(kind, parsed, matchTell);
   if (observation) {
     appendEvent(folder, step, { ...observation, occurrence, launch });

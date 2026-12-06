@@ -15,6 +15,7 @@ interface Script {
   session?: string;
   afterTake?: () => void;
   submission?: Promise<void>;
+  failOnce?: Set<string>;
 }
 
 export async function loadClaudeMod(launch: Launch, script: Script, env = launch.env) {
@@ -58,7 +59,9 @@ export async function loadClaudeMod(launch: Launch, script: Script, env = launch
     },
     process: {
       run(args: string[], { stdin }: { stdin: string }) {
-        const result = recordHook(args.at(-1)!, stdin, env);
+        const kind = args.at(-1)!;
+        if (script.failOnce?.delete(kind)) return { exitCode: 1, stderr: "transport unavailable" };
+        const result = recordHook(kind, stdin, env);
         return typeof result === "string"
           ? { exitCode: 1, stderr: result }
           : { exitCode: 0, stdout: result?.output ?? "" };

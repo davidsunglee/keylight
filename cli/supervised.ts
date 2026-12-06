@@ -17,7 +17,7 @@
 import { join } from "node:path";
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { appendEvent, eventReader, type StepEvent } from "./events";
+import { appendEvent, eventReader, recordHook, replayHook, type StepEvent } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import {
   currentSession,
@@ -115,6 +115,7 @@ function runnerCommand(task: string, config: Config, range: HandedRange | undefi
   return [
     "env",
     ...paneEnv(config),
+    ...(process.env.REX_SERVER ? [`REX_SERVER=${process.env.REX_SERVER}`] : []),
     process.execPath,
     ENTRY,
     "task",
@@ -369,12 +370,26 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   return 0;
 }
 
-function changedTellTarget(event: StepEvent, target: { occurrence: string; launch: string }, claiming: boolean) {
+function changedTellTarget(
+  event: StepEvent,
+  target: { occurrence: string; launch: string; session: string },
+  claiming: boolean,
+) {
   if (event.occurrence !== target.occurrence) return false;
   if (event.event === "launch") return true;
   if (event.launch !== target.launch) return false;
-  if (event.event === "exit" || event.event === "delivery" || event.event === "permission-prompt") return true;
-  return claiming && event.event === "prompt";
+  switch (event.event) {
+    case "exit":
+    case "delivery":
+    case "permission":
+    case "permission-prompt":
+    case "turn-end":
+      return true;
+    case "prompt":
+      return claiming || event.session !== target.session;
+    default:
+      return false;
+  }
 }
 
 async function sampleTell(record: TaskRecord, name: string, events: ReturnType<typeof eventReader>, tracked: Tracked) {
@@ -660,7 +675,11 @@ function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSes
   const sessionEnv = {
     ...env,
     ...session.env,
-    ...(runtime && { KEYLIGHT_TELL_DIRECTORY: directory ?? "", KEYLIGHT_TELL_SESSION: session.id ?? "" }),
+    ...(runtime && {
+      KEYLIGHT_TELL_DIRECTORY: directory ?? "",
+      KEYLIGHT_TELL_SESSION: session.id ?? "",
+      KEYLIGHT_TELL_REX_SERVER: process.env.REX_SERVER ?? "",
+    }),
     KEYLIGHT_STEP_LAUNCH: launch,
     ...(occurrence && { KEYLIGHT_STEP_OCCURRENCE: occurrence }),
   };
@@ -676,8 +695,8 @@ function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSes
     // Logged before the session counts as gone, so the exit is read before its absence.
     appendEvent(folder, name, { event: "exit", session: session.id, code, occurrence, launch });
     if (runtime && directory) {
+      runtime.close(launch, directory, folder, (kind, payload) => recordHook(kind, payload, sessionEnv));
       record.reconcileTellEvents(name, eventReader(folder, name)());
-      runtime.close(launch, directory, folder);
     }
     live.running = false;
   });
@@ -766,11 +785,16 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const { name, launch, session, ctx, step } = run;
   const { record } = ctx;
   const events = eventReader(ctx.folder, name);
-  record.recoverTellAttempts(name, events);
   const previousLaunch = events().findLast((event) => event.event === "launch");
   const previousSession = record.step(name)?.session;
   if (previousLaunch?.launch && previousLaunch.directory && previousSession)
-    HARNESSES[previousSession.harness].tellRuntime?.close(previousLaunch.launch, previousLaunch.directory, ctx.folder);
+    HARNESSES[previousSession.harness].tellRuntime?.close(
+      previousLaunch.launch,
+      previousLaunch.directory,
+      ctx.folder,
+      replayHook(ctx.folder, name, previousSession.harness, previousLaunch),
+    );
+  record.recoverTellAttempts(name, events);
   const previous = run.fresh ? undefined : record.step(name);
   const replayed = recoverOpenStep(run, previous, events);
   const first = firstLaunch(run, previous, replayed);

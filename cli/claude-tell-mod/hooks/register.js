@@ -4,11 +4,39 @@ async function observe($, kind, payload) {
   return result.stdout.trim();
 }
 
+async function reportOutcome($, runtime, kind, payload, key) {
+  const path = `${runtime.directory}/report-${kind}-${encodeURIComponent(key)}`;
+  const report = JSON.stringify({ kind, payload });
+  try {
+    if (await $.fs.exists(runtime.directory)) {
+      await $.fs.write(`${path}.part`, report);
+      await $.fs.rename(`${path}.part`, path);
+    }
+  } catch {
+    // The original hooks may outlive their runner and its launch directory.
+  }
+  runtime.reports.set(path, { kind, payload });
+  await sendReport($, runtime, path);
+}
+
+async function sendReport($, runtime, path) {
+  if (runtime.pending.has(path)) return;
+  runtime.pending.add(path);
+  try {
+    const report = runtime.reports.get(path);
+    await observe($, report.kind, report.payload);
+    runtime.reports.delete(path);
+    if (await $.fs.exists(path)) await $.fs.remove(path);
+  } catch {
+    // The next tick retries the same observation without repeating the submission.
+  } finally {
+    runtime.pending.delete(path);
+  }
+}
+
 async function readiness($, runtime, pane) {
   const { state } = await $.session.info();
-  if (state?.status === "waiting")
-    return ["permission prompt", "sandbox request"].includes(state.waitingFor) ? "permission" : "question";
-  if (state?.status === "busy")
+  if (state?.status === "waiting" || state?.status === "busy")
     return observe($, "tell-readiness", { pane, session_id: runtime.session, foreground_turn: runtime.turn });
   return state?.status === "idle" ? "idle" : "unknown";
 }
@@ -18,7 +46,11 @@ async function check($, runtime, name) {
   const path = `${directory}/${name}`;
   const offer = JSON.parse(await $.fs.read(path));
   if (offer.launch !== launch || offer.occurrence !== occurrence || offer.session !== (await $.session.id())) return;
-  const state = await readiness($, runtime, offer.pane);
+  const state = offer.observingTurn
+    ? runtime.turns.has(offer.observingTurn) || runtime.turn === offer.observingTurn
+      ? "working"
+      : "unknown"
+    : await readiness($, runtime, offer.pane);
   if (name.startsWith("ask-")) {
     if (offer.session === (await $.session.id()))
       await $.fs.rename(path, `${directory}/answer-${name.slice(4)}-${state}`);
@@ -32,7 +64,13 @@ async function check($, runtime, name) {
       ? await $.prompt.submit({ text: offer.message, asUser: true })
       : { drop: "the foreground Claude conversation changed before submission" };
   if (result.drop !== undefined) {
-    await observe($, "tell-drop", { session_id: offer.session, prompt: offer.message, outcome: result.drop });
+    await reportOutcome(
+      $,
+      runtime,
+      "tell-drop",
+      { session_id: offer.session, prompt: offer.message, outcome: result.drop },
+      offer.ref,
+    );
     if (await $.fs.exists(taken)) await $.fs.remove(taken);
   }
 }
@@ -52,6 +90,7 @@ async function tick($, runtime) {
   if (runtime.ticking) return;
   runtime.ticking = true;
   try {
+    for (const path of runtime.reports.keys()) void sendReport($, runtime, path);
     for (const entry of await $.fs.list(runtime.directory)) {
       if (/^(?:ask|answer)-[a-z0-9-]+$/.test(entry.name) && Date.now() - entry.mtimeMs > 5000) {
         await $.fs.remove(`${runtime.directory}/${entry.name}`);
@@ -68,7 +107,7 @@ async function tick($, runtime) {
 }
 
 export function register(on) {
-  const runtime = { pending: new Set() };
+  const runtime = { pending: new Set(), reports: new Map() };
   on("session.start", async ($, event, next) => {
     runtime.directory = await $.env.get("KEYLIGHT_TELL_DIRECTORY");
     if (runtime.directory) {
@@ -122,12 +161,20 @@ export function register(on) {
     if (runtime.directory && event.agentId === undefined) {
       if (runtime.session !== (await $.session.id())) return next(event);
       if (runtime.turn === undefined || runtime.turn === event.turnId) runtime.turn = null;
-      if (runtime.turns.delete(event.turnId))
-        await observe($, "tell-end", {
-          session_id: await $.session.id(),
-          turn_id: event.turnId,
-          outcome: event.reason,
-        });
+      if (runtime.turns.has(event.turnId)) {
+        await reportOutcome(
+          $,
+          runtime,
+          "tell-end",
+          {
+            session_id: await $.session.id(),
+            turn_id: event.turnId,
+            outcome: event.reason,
+          },
+          event.turnId,
+        );
+        runtime.turns.delete(event.turnId);
+      }
     }
     return next(event);
   });

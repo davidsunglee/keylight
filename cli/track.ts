@@ -2,7 +2,7 @@
 // log. The runner keeps no state of its own: a runner that replaces another
 // reads the same log and reaches the same conclusion.
 
-import type { eventReader, StepEvent } from "./events";
+import { type eventReader, type StepEvent, tellObservationMonitor } from "./events";
 import type { StepProgress, StepState, TaskRecord } from "./record";
 import { asksPerson, type Step } from "./settings";
 
@@ -130,6 +130,7 @@ function applyObservation(latest: Launched, event: StepEvent, standing: boolean)
     event.event === "tell-start" ||
     event.event === "tell-end" ||
     event.event === "tell-prompt" ||
+    event.event === "tell-drop" ||
     event.event === "tell-gap"
   )
     return;
@@ -255,6 +256,7 @@ export interface Tracked extends Derived {
  * step's state and session id in the record current.
  */
 export async function trackStep({ events, name, step, record, sessionRunning, report }: Tracking): Promise<Tracked> {
+  const checkTell = tellObservationMonitor(record, name);
   for (;;) {
     record.reload();
     const observed = events();
@@ -275,6 +277,7 @@ export async function trackStep({ events, name, step, record, sessionRunning, re
       !sessionRunning();
     if (derived.conclude || derived.state.is === "problem" || unattended)
       return { ...derived, events: observed, recorded };
+    await checkTell(recorded, derived.foreground);
     await Bun.sleep(scaled(PASS_INTERVAL_MS));
   }
 }
