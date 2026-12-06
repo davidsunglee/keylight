@@ -40,6 +40,8 @@ interface Launched {
   /** Latest observed activity since the foreground prompt, until its matching stop. */
   foregroundActivityAt?: string;
   session?: string;
+  /** A hook or delivery from this launch named its conversation. */
+  observedSession?: string;
   /** Whether any hook has reported from it. */
   heard: boolean;
   /** The runner's own message is yet to reach it. */
@@ -79,6 +81,8 @@ function endTurn(session: Launched, event: Extract<StepEvent, { event: "turn-end
 
 function applyHook(session: Launched, event: StepEvent, standing: boolean) {
   session.heard = true;
+  const named = event.launch === session.launch?.launch && event.session;
+  if (named) session.observedSession = named;
   if (event.event === "turn-end") return endTurn(session, event);
   if (event.event === "prompt" || session.foregroundActivityAt) session.foregroundActivityAt = event.at;
   session.idle = false;
@@ -86,7 +90,7 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean) {
     session.foregroundTurn = event.turn;
     if (session.awaitingOwn) {
       session.awaitingOwn = false;
-      session.openingPrompt = Boolean(event.session && (!session.launch?.launch || event.launch));
+      session.openingPrompt = Boolean(named);
     }
     // A prompt logged without saying who wrote it is counted as the person's.
     else if (event.by !== "harness") {
@@ -199,7 +203,7 @@ export function deriveStepState(
   if (latest.exit?.code === 0 && (occurrence || launch?.launch))
     derived.cleanExit = {
       launch: latest.exit.launch,
-      session: latest.openingPrompt ? latest.session : undefined,
+      session: latest.observedSession,
       withdrawn,
     };
   if (latest.openingPrompt && !latest.exit && launch?.pane && launch.launch)

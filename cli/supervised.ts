@@ -858,6 +858,7 @@ function reportStopped(ctx: RunContext, step: string | undefined, problem: strin
 }
 
 export const supervisedRun: RunMode = {
+  sessionOptions: { supervised: true },
   begin(ctx: RunContext) {
     const pane = currentPane();
     if (!pane || !(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -877,13 +878,12 @@ export const supervisedRun: RunMode = {
     if (request.start) {
       return {
         ...request,
-        supervised: true,
         start: { ...request.start, parts: [...request.start.parts, ...delivery] },
       };
     }
     const carryOn = step.mode === "headless" ? [CARRY_ON] : [];
     const message = [request.resume.message, ...carryOn, ...delivery].filter(Boolean).join("\n\n");
-    return { ...request, supervised: true, resume: { ...request.resume, message } };
+    return { ...request, resume: { ...request.resume, message } };
   },
   runSession,
   async afterStep(ctx, ended, next, until) {

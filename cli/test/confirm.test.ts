@@ -524,9 +524,11 @@ describe.serial("revising a delivery after a clean exit", () => {
         const { harness, rex } = fixture;
         const events = eventReader(repo.folder("demo"), "tdd");
         const opening = () => readRecord(repo).step("tdd");
+        const delivery = delivers("03-tdd-demo.md", { exit: 0 });
+        const withoutPrompt = delivery.filter((move) => !("hook" in move && move.hook === "prompt"));
         harness.plan({
           tdd: [
-            { session: delivers("03-tdd-demo.md", { exit: 0 }) },
+            { session: runner === "replacement" ? withoutPrompt : delivery },
             { session: [{ awaitCue: "redeliver" }, { run: "keylight step deliver" }, STAYS] },
             { session: [{ hook: "prompt" }, STAYS] },
           ],
