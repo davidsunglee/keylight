@@ -16,7 +16,7 @@ const interactive: Step = { mode: "interactive" };
 
 let clock = Date.parse("2026-12-01T00:00:00Z");
 const tick = () => new Date(++clock).toISOString();
-const at = (event: Observation): StepEvent => ({ ...event, at: tick() });
+const at = <T extends Observation>(event: T): T & { at: string } => ({ ...event, at: tick() });
 const launch = (session?: string) => at({ event: "launch", session, prompted: true });
 const prompt = (by: "person" | "harness" = "person") => at({ event: "prompt", session: "s", by });
 const turnEnd = (background = 0, agents?: string[]) =>

@@ -1,0 +1,2 @@
+# Claude generates its editor configuration when it loads the local mod.
+/tsconfig.json

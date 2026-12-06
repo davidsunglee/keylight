@@ -21,7 +21,7 @@ export interface Derived {
   /** The session the latest launch reports as, once a line names it. */
   session?: string;
   /** The live launch whose opening prompt reached its pane. */
-  foreground?: { pane: string; launch: string; activityAt?: string };
+  foreground?: { pane: string; launch: string; directory?: string; activityAt?: string };
   /** How the runner concludes the step now, once its evidence is checked. */
   conclude?: "done" | "done-stop";
   /** A finished delivery waiting for a release or an answer check, even without a live session. */
@@ -126,6 +126,7 @@ function readLaunches(events: StepEvent[], occurrence: string | undefined, sentB
 }
 
 function applyObservation(latest: Launched, event: StepEvent, standing: boolean) {
+  if (event.event === "tell-start" || event.event === "tell-end") return;
   if (event.event === "exit") {
     latest.exit = { code: event.code, at: event.at, standing };
     if (latest.deliveryTurns && event.code === 0 && standing) latest.finishedAt ??= event.at;
@@ -184,6 +185,7 @@ export function deriveStepState(
       pane: launch.pane,
       launch: launch.launch,
       activityAt: latest.foregroundActivityAt,
+      ...(launch.directory && { directory: launch.directory }),
     };
   return derived;
 }

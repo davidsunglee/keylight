@@ -3,7 +3,10 @@
 // here against fake CLIs whose help a test writes.
 
 import { describe, expect, test } from "bun:test";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { closeClaudeTellDirectory, openClaudeTellDirectory } from "../claude-tell";
 import { HARNESSES, namingCommand, type Resumption, type SessionRequest, stepHarness } from "../harness";
 import type { Launch, Step } from "../settings";
 import { fakeHarness, tempDir } from "./support";
@@ -14,6 +17,41 @@ function request(launch: Launch, mode: Step["mode"], resume?: Resumption): Sessi
   const target = { step: "tdd", task: "demo", folder: "/s", mode, launch };
   return resume ? { ...target, resume } : { ...target, start: { skill: "kl:create-tdd", parts: ["Go."] } };
 }
+
+test("Claude distinguishes an observed start, a known drop, a lost take and a withdrawn offer", async () => {
+  const { submitTell } = HARNESSES.claude;
+  const launch = crypto.randomUUID();
+  const target = {
+    step: "tdd",
+    occurrence: "one",
+    pane: "p",
+    since: "now",
+    launch,
+    session: "s",
+    directory: join(tmpdir(), `keylight-claude-${launch}`),
+  };
+  const send = (ref: string) => submitTell(target, { ref, message: "words" });
+  expect(await send("ae")).toMatchObject({ receipt: "failed", problem: expect.stringContaining("publish") });
+  expect(openClaudeTellDirectory(target.launch, "/")).toBeUndefined();
+  const directory = openClaudeTellDirectory(target.launch, "/artifacts")!;
+  target.directory = directory;
+  try {
+    const lost = send("aa");
+    const stale = send("ab");
+    const started = send("ac");
+    const dropped = send("ad");
+    for (const ref of ["aa", "ac", "ad"]) renameSync(join(directory, `offer-${ref}`), join(directory, `taken-${ref}`));
+    writeFileSync(join(directory, "started-ac"), "turn");
+    writeFileSync(join(directory, "drop-ad"), "plugin declined");
+    expect(await started).toEqual({ receipt: "queued" });
+    expect(await dropped).toEqual({ receipt: "failed", problem: "plugin declined" });
+    expect(await lost).toMatchObject({ receipt: "uncertain" });
+    expect(await stale).toMatchObject({ receipt: "failed", problem: expect.stringContaining("before taking") });
+    expect(existsSync(join(directory, "offer-ab"))).toBe(false);
+  } finally {
+    closeClaudeTellDirectory(target.launch, directory);
+  }
+}, 12000);
 
 describe("preparing a session", () => {
   test("Claude Code: a named session with an id, streamed when headless, resumed by id", () => {
@@ -222,6 +260,8 @@ describe("preparing a supervised session", () => {
         autonomous.id as string,
         "--settings",
         CLAUDE_HOOKS,
+        "--plugin-dir",
+        join(import.meta.dir, "../claude-tell-mod"),
         "--permission-mode",
         "auto",
         "--model",
@@ -244,6 +284,8 @@ describe("preparing a supervised session", () => {
       "Go on.",
       "--settings",
       CLAUDE_HOOKS,
+      "--plugin-dir",
+      join(import.meta.dir, "../claude-tell-mod"),
       "--model",
       "opus",
       "--add-dir",
@@ -342,6 +384,7 @@ const CLAUDE_OPTIONS = [
   "--add-dir <directories...>",
   "-r, --resume [value]",
   "--settings <file-or-json>",
+  "--plugin-dir <path>",
 ];
 const CODEX_OPTIONS = [
   "-c, --config <key=value>",

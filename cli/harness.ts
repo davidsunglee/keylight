@@ -8,6 +8,14 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FileSink } from "bun";
+import type { TellReceipt, TellTarget } from "../core/tells";
+import {
+  CLAUDE_TELL_MOD,
+  closeClaudeTellDirectory,
+  offerClaude,
+  openClaudeTellDirectory,
+  sampleClaude,
+} from "./claude-tell";
 import { nativeProgramStatus } from "./rex";
 import type { Launch, Step } from "./settings";
 
@@ -70,7 +78,14 @@ export interface SessionResult {
 }
 
 /** What a supervised session's hook reports, named the same in both harnesses. */
-export type HookKind = "prompt" | "turn-end" | "permission" | "permission-prompt" | "tool-end";
+export type HookKind =
+  | "prompt"
+  | "turn-end"
+  | "permission"
+  | "permission-prompt"
+  | "tool-end"
+  | "tell-start"
+  | "tell-end";
 
 /** The background work a turn end lists: how much, and the sub-agents among it by id. */
 interface StillRunning {
@@ -80,6 +95,8 @@ interface StillRunning {
 
 /** What a hook reports, in keylight's terms: the harness's payload read once, where it arrives. */
 export type HookObservation =
+  | { event: "tell-start"; session: string; ref: string; turn: string }
+  | { event: "tell-end"; session: string; turn: string; outcome: string }
   /** A prompt reached the session: one the person typed, or one the harness wrote, such as a sub-agent's return. */
   | { event: "prompt"; session?: string; by: "person" | "harness"; turn?: string; ref?: string }
   /** The session's turn ended, with this much background work still running, `agents` naming its sub-agents. */
@@ -89,8 +106,14 @@ export type HookObservation =
   /** The harness confirmed a human permission prompt. The id distinguishes repeated prompts. */
   | { event: "permission-prompt"; session?: string; id: string };
 
+type TellReadiness = "idle" | "working" | "permission" | "question" | "unknown" | "unavailable";
+
 export interface Harness {
   prepare(request: SessionRequest): PreparedSession;
+  tellRuntime?: {
+    open(launch: string, artifactRoot: string): string | undefined;
+    close(launch: string, directory: string): void;
+  };
   /** A manual run: the session from launch to exit. */
   run(session: PreparedSession, io: SessionIo): Promise<SessionResult>;
   readHook(
@@ -101,8 +124,9 @@ export interface Harness {
   readTellReadiness(
     pane: string,
     foregroundActivityAt?: string,
-  ): "idle" | "working" | "permission" | "question" | "unknown";
-  submitTell(session: string, message: string): { receipt: "queued" | "failed" | "uncertain"; problem?: string };
+    target?: TellTarget,
+  ): TellReadiness | Promise<TellReadiness>;
+  submitTell(target: TellTarget, attempt: { ref: string; message: string }): TellReceipt | Promise<TellReceipt>;
   /** The session a command runs inside, from the environment the harness gives its tool calls. */
   sessionId(env: Record<string, string | undefined>): string | undefined;
   /**
@@ -149,7 +173,7 @@ const HOOK_EVENTS = {
   "turn-end": "Stop",
   permission: "PermissionRequest",
   "tool-end": "PostToolUse",
-} satisfies Record<Exclude<HookKind, "permission-prompt">, string>;
+} satisfies Record<Exclude<HookKind, "permission-prompt" | "tell-start" | "tell-end">, string>;
 const PERMISSION_NOTIFICATION = "permission_prompt";
 const hookCommand = (kind: HookKind) => `keylight step event ${kind}`;
 const HOOK_TIMEOUT_S = 30;
@@ -163,13 +187,14 @@ const HARNESS_VAR = "KEYLIGHT_HARNESS";
 const HOOK_KINDS = Object.keys(HOOK_EVENTS) as (keyof typeof HOOK_EVENTS)[];
 
 export const isHookKind = (kind: string): kind is HookKind =>
-  kind === "permission-prompt" || Object.hasOwn(HOOK_EVENTS, kind);
+  kind === "tell-start" || kind === "tell-end" || kind === "permission-prompt" || Object.hasOwn(HOOK_EVENTS, kind);
 
 /** The parts of a hook payload either harness sends that keylight reads. */
 interface HookPayload {
   session_id?: unknown;
   prompt?: unknown;
   turn_id?: unknown;
+  outcome?: unknown;
   background_tasks?: unknown;
   agent_id?: unknown;
   tool_name?: unknown;
@@ -206,6 +231,7 @@ function hookReader(
 ): Harness["readHook"] {
   return (kind, raw) => {
     const payload = (raw ?? {}) as HookPayload;
+    if (kind === "tell-start" || kind === "tell-end") return;
     const session = sessionOf(payload);
     if (kind === "prompt") return { event: kind, ...session, by: writtenBy(text(payload.prompt) ?? "") };
     if (kind === "turn-end") return { event: kind, ...session, ...stillRunning(payload) };
@@ -306,7 +332,7 @@ const harnessEnv = ({ supervised, launch }: SessionRequest): Record<string, stri
 function claudeSessionFlags(request: SessionRequest): string[] {
   const { mode, launch, supervised } = request;
   const flags = isOneShot(request) ? ["--output-format", "stream-json", "--verbose"] : [];
-  if (supervised) flags.push("--settings", claudeHooks());
+  if (supervised) flags.push("--settings", claudeHooks(), "--plugin-dir", CLAUDE_TELL_MOD);
   const permissions = launch.permissions ?? (mode === "headless" ? "auto" : undefined);
   if (permissions) flags.push("--permission-mode", permissions);
   return flags;
@@ -406,9 +432,24 @@ async function streamHeadless(argv: string[], io: SessionIo, log: string): Promi
 
 const claude: Harness = {
   prepare: prepareClaude,
-  readHook: readClaudeHook,
-  readTellReadiness: () => "unknown",
-  submitTell: () => ({ receipt: "failed", problem: "this Claude session cannot receive a tell" }),
+  tellRuntime: {
+    open: openClaudeTellDirectory,
+    close: closeClaudeTellDirectory,
+  },
+  readHook(kind, raw, matchTell) {
+    const payload = (raw ?? {}) as HookPayload;
+    const session = text(payload.session_id);
+    const turn = text(payload.turn_id);
+    const outcome = text(payload.outcome);
+    if (kind === "tell-end" && session && turn && outcome) return { event: kind, session, turn, outcome };
+    const ref =
+      (kind === "prompt" || kind === "tell-start") && session && matchTell?.(session, text(payload.prompt) ?? "");
+    if (kind === "tell-start" && session && turn && ref) return { event: kind, session, turn, ref };
+    if (kind === "prompt" && ref) return { event: kind, session, by: "harness" };
+    return readClaudeHook(kind, raw);
+  },
+  readTellReadiness: (_pane, _activity, target) => sampleClaude(target),
+  submitTell: offerClaude,
   sessionId: (env) => env.CLAUDE_CODE_SESSION_ID || undefined,
   // A background command's exit starts a turn by itself.
   wake: () => null,
@@ -587,7 +628,7 @@ export function queueCommand(thread: string, message: string): string[] {
 }
 
 /** Codex starts no turn when a background command exits, so the message is queued to the session itself. */
-function queueCodex(thread: string, message: string): ReturnType<Harness["submitTell"]> {
+function queueCodex(thread: string, message: string): TellReceipt {
   try {
     const result = Bun.spawnSync(queueCommand(thread, message), {
       env: process.env,
@@ -637,7 +678,7 @@ const codex: Harness = {
       status.state === "idle" && Date.parse(status.updated_at ?? "") > Date.parse(foregroundActivityAt);
     return interrupted ? "idle" : "working";
   },
-  submitTell: queueCodex,
+  submitTell: (target, attempt) => queueCodex(target.session, attempt.message),
   sessionId: (env) => env.CODEX_THREAD_ID || undefined,
   wake: (thread, message) => queueCodex(thread, message).problem ?? null,
   async run(session, io) {

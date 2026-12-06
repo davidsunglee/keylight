@@ -1,0 +1,5 @@
+{
+  "name": "keylight-tell",
+  "version": "0.1.0",
+  "description": "Receives the person's tells in a supervised Keylight step."
+}
