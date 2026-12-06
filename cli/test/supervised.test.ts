@@ -525,7 +525,7 @@ describe.serial("keylight task run --supervised", () => {
       const folder = repo.folder("demo");
       appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
       if (finished === "answered") {
-        readRecord(repo).recordAnswer("research-questions", "done");
+        expect((await keylight("step", "answer", "done")).code).toBe(0);
       } else {
         if (finished === "implicitly held") {
           const file = join(folder, ".keylight.json");

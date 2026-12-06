@@ -22,8 +22,8 @@ export interface Derived {
   session?: string;
   /** How the runner concludes the step now, once its evidence is checked. */
   conclude?: "done" | "done-stop";
-  /** A delivery ready to conclude once its hold is released, even without a live session. */
-  awaitingRelease?: true;
+  /** A finished delivery waiting for a release or an answer check, even without a live session. */
+  awaitingDecision?: true;
 }
 
 /** What the latest launch's session has done. */
@@ -195,12 +195,15 @@ function stateFromLaunch(latest: Launched, step: Step, progress: StepProgress, n
   if (waitingExit) return { state: queuedExitProblem(problem), session };
   const request = latest.permissionPrompt;
   const active: Derived = { state: request ? { is: "permission", request } : state, session };
-  if (progress.pendingTells || progress.freshAnswer || progress.checkingAnswer) return active;
+  if (progress.pendingTells) return active;
+  const ready = !problem && endedAt !== undefined && !asksPerson(step) && (latest.idle || quitAt !== undefined);
+  const waiting: Derived = ready ? { ...active, awaitingDecision: true } : active;
+  if (progress.checkingAnswer) return waiting;
+  if (progress.freshAnswer) return active;
   if (answer && answer.outcome !== "open") return { state, session, conclude: answer.outcome };
   if (problem) return { state: { is: "problem", problem }, session };
-  const ready = endedAt !== undefined && !asksPerson(step) && (latest.idle || quitAt !== undefined);
   if (ready && !held) return { state, session, conclude: "done" };
-  return ready ? { ...active, awaitingRelease: true } : active;
+  return waiting;
 }
 
 const sameState = (a: StepState | undefined, b: StepState) => JSON.stringify(a) === JSON.stringify(b);
@@ -241,7 +244,7 @@ export async function trackStep({ events, name, step, record, sessionRunning, re
     if (recorded?.queuedTell && sessionRunning()) return { ...derived, events: observed, recorded, submitTell: true };
     const unattended =
       derived.state.is !== "delivered" &&
-      !derived.awaitingRelease &&
+      !derived.awaitingDecision &&
       !recorded?.pendingTells &&
       !recorded?.freshAnswer &&
       !recorded?.checkingAnswer &&

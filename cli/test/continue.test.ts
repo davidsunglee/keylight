@@ -232,7 +232,8 @@ describe.serial("a run on a workflow with done steps after its first unfinished 
       { workflow: "product" },
     );
     await Bun.sleep(5);
-    readRecord(repo).recordAnswer("prd", "done");
+    writeFileSync(join(repo.folder("demo"), "01-prd-demo.md"), "# PRD\n");
+    expect((await keylight("step", "answer", "done")).code).toBe(0);
     readRecord(repo).finishStep("prd");
 
     expect(await keylight("task", "run", "--supervised", "--from", "worktree", "--until", "pr")).toMatchObject({
