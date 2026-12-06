@@ -82,13 +82,14 @@ export const step: Entity = {
     ]),
     tell: {
       summary: "send an instruction to an open supervised step",
-      args: '<step> ("<text>" | --resend REF | --dismiss REF)',
+      args: "[--task TASK] (-- STEP TEXT | STEP --resend REF | STEP --dismiss REF)",
       options: {
         ...TASK,
         resend: { value: "REF", once: true, about: "authorize another submission of this attempt's tells" },
         dismiss: { value: "REF", once: true, about: "stop waiting for this attempt" },
       },
       details: [
+        "For a new tell, pass STEP and TEXT as two shell-quoted literal arguments after --.",
         "A busy step receives waiting tells together on its next available turn. A tell sends a pending delivery back for revision.",
         "Use task status to see the words and progress, and task wait for the outcome. Use the reported decision reference to resend or dismiss.",
       ],
@@ -98,7 +99,7 @@ export const step: Entity = {
         const deciding = resend !== undefined || dismiss !== undefined;
         if ((resend !== undefined && dismiss !== undefined) || positionals.length !== (deciding ? 1 : 2))
           throw new TaskError(
-            `keylight step tell takes a step and one quoted instruction, --resend REF or --dismiss REF.
+            `keylight step tell takes -- STEP TEXT with one quoted instruction, or STEP with --resend REF or --dismiss REF.
 ${nextLine("keylight step tell --help")}`,
           );
         const [{ loadSettings }, { tellStep }] = await Promise.all([import("../settings"), import("../tell")]);

@@ -10,7 +10,7 @@ import { atTerminal, eventually, keylight, scopedEnv, spawnKeylight, tempRepo } 
 const step = "research-questions";
 const pane = "block:fake-1";
 const profile = 'profiles:\n  default:\n    "*": { harness: codex }\n';
-const tell = (text: string) => keylight("step", "tell", step, "--task", "demo", "--", text);
+const tell = (text: string) => keylight("step", "tell", "--task", "demo", "--", step, text);
 
 describe.serial("telling the foreground step", () => {
   test("Claude admission and native turns stay with the claimed opening across a mod reload", async () => {
@@ -75,7 +75,7 @@ describe.serial("telling the foreground step", () => {
       expect((await tell("changed during sampling")).stderr).toContain("opening changed");
     }
     script.beforeSample = () => recordHook("tool-end", "{}", launch.env);
-    const words = ["First\n  exact line.  ", "Then the second."];
+    const words = ["First\n  exact line.  ", "--help"];
     for (const word of words) {
       const result = await tell(word);
       expect(result.code, result.stderr).toBe(0);
@@ -363,7 +363,7 @@ ${words.join("\n\n")}`;
         "the opening",
       );
       status(1, "working");
-      const words = ["First\nline.", "Then the second."];
+      const words = ["First\nline.", "--dismiss=REF"];
       for (const word of words) expect((await tell(word)).code).toBe(0);
       if (interrupted !== "waiting") {
         status(1, "idle");

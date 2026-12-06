@@ -96,7 +96,7 @@ keylight task run --from tdd                    # go back to a step: resumes its
 keylight task run --from tdd --until tdd        # one step; --dry-run prints the commands instead
 keylight task run --note "start with the CLI"   # a note for the first session the run starts
 keylight step note "keep phases small"          # a note for the next session step, or --step STEP
-keylight step tell implement-outline "Cover the empty migration." --task retry-policy
+keylight step tell --task retry-policy -- implement-outline 'Cover the empty migration.'
 keylight task status                            # the steps, how far they are and what the task needs, as YAML
 keylight workflow list [--task TASK]            # each workflow, when it fits and its steps (and what a task has left)
 ```
@@ -160,8 +160,9 @@ is an ordinary session in its pane, which you can watch and type into.
   exits, and its pane closes. If the session quits before delivering, the
   runner leaves the step open and reports the failure to the supervisor.
 - **Ask the supervisor to tell an open step something.** Give it the exact
-  instruction, or approve wording it drafts. `keylight step tell STEP "TEXT"`
-  reports whether the runner accepted it. A busy step receives waiting tells
+  instruction, or approve wording it drafts. `keylight step tell --task TASK -- STEP TEXT`
+  takes the step and exact words as two shell-quoted arguments and reports
+  whether the runner accepted the tell. A busy step receives waiting tells
   together in order on its next available turn. A permission or question
   dialog stays yours to answer in the step pane, where you also read replies.
   An accepted revision sends a pending delivery back to the same conversation,
@@ -193,10 +194,12 @@ is an ordinary session in its pane, which you can watch and type into.
   stopped, the workflow finished, or a tell attempt has an outcome),
   prints it and wakes the supervisor's session: Claude Code by exiting, Codex
   by queueing the line to its own session with `codex queue`. The task record
-  keeps what was last reported, so each condition is reported once and a new
-  supervisor hears where the task stands. `keylight task status` prints the
+  keeps what was last reported so a new supervisor hears where the task stands.
+  If a wait exits after waking the supervisor but before recording that wake,
+  the next wait can repeat the report. `keylight task status` prints the
   current condition as `needs` and shows each tell's words, time and progress.
-  If submission is uncertain, the supervisor shows you the words and asks
+  When a tell needs your decision, the supervisor shows you the words,
+  the observed outcome and the full decision reference, and asks
   whether to resend or dismiss. Use `keylight step tell STEP --resend REF` or
   `keylight step tell STEP --dismiss REF` with the full reference the report
   gives for that decision.
