@@ -387,6 +387,69 @@ describe.serial("keylight task wait", () => {
     }
   }, 15_000);
 
+  test("a grouped report survives hand-off, a failed wake and a waiter dying before acknowledgment", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    using harness = fakeHarness();
+    using _pane = inSupervisor({ CODEX_THREAD_ID: "old-thread" });
+    const record = supervisedTask(repo, rex);
+    const runner = record.runner!;
+    const pane = runner.pane!;
+    record.recordSession("research", "step-thread");
+    const target = {
+      step: "research",
+      occurrence: record.step("research")!.occurrence!,
+      launch: "launch",
+      pane,
+      since: runner.since,
+      session: "step-thread",
+    };
+    const ids = ["First.", "Second."].map((word) => record.acceptTell(target, word, () => true));
+    const { ref } = record.claimTellAttempt(target, () => true)!;
+    const turn = { ...target, turn: "tell-turn", at: new Date().toISOString() };
+    record.reconcileTellEvents("research", [
+      { ...turn, event: "prompt", ref },
+      { ...turn, event: "turn-end" },
+    ]);
+    record.finishStep("research");
+    record.openStep("tdd", { harness: "claude" }, { pane });
+    record.recordState("tdd", { is: "delivered", at: turn.at });
+    appendEvent(repo.folder("demo"), "tdd", { event: "permission-prompt", id: "also-waiting" });
+
+    harness.plan({ queue: [{ exit: 1 }, { session: [{ awaitCue: "returned" }, { exit: 0 }] }] });
+    const failed = await keylight("task", "wait");
+    expect(failed.code).toBe(1);
+    for (const id of [ref, ...ids]) expect(failed.stdout).toContain(id);
+    record.recordSupervisor("block:next", () => null, "codex:new-thread");
+    using _next = scopedEnv({ REX_BLOCK: "block:next", CODEX_THREAD_ID: "new-thread" });
+    const abort = new AbortController();
+    const first = spawnKeylight(["task", "wait"], { signal: abort.signal });
+    const retry = spawnKeylight(["task", "wait"], { signal: abort.signal });
+    try {
+      await eventually(() => harness.launches().length === 2, "a single wake to the new supervisor");
+      await Bun.sleep(200);
+      expect(harness.launches()).toHaveLength(2);
+      const reporting = readRecord(repo).supervisor!.tellReporter!;
+      process.kill(reporting, "SIGKILL");
+      harness.cue("returned");
+      const results = await Promise.all([first, retry]);
+      expect(results.filter((out) => out.code === 0).map((out) => out.stdout)).toEqual([failed.stdout]);
+      const messages = harness.launches().map(({ argv }) => [argv[2], argv.at(-1)]);
+      const message = `keylight task wait: ${failed.stdout.trim()}`;
+      expect(messages).toEqual([
+        ["old-thread", message],
+        ["new-thread", message],
+        ["new-thread", message],
+      ]);
+      expect((await keylight("task", "wait")).stdout).toContain("confirmed permission prompt");
+      expect((await keylight("task", "wait")).stdout).toContain("tdd is delivered");
+    } finally {
+      harness.cue("returned");
+      abort.abort();
+      await Promise.allSettled([first, retry]);
+    }
+  }, 15_000);
+
   test("concurrent waits cannot wake the supervisor twice for one confirmation", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using rex = fakeRex(repo.home);

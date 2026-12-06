@@ -98,7 +98,10 @@ export interface Harness {
     payload: unknown,
     matchTell?: (session: string, message: string) => string | undefined,
   ): HookObservation | undefined;
-  readTellReadiness(pane: string): "idle" | "working" | "permission" | "question" | "unknown";
+  readTellReadiness(
+    pane: string,
+    foregroundActivityAt?: string,
+  ): "idle" | "working" | "permission" | "question" | "unknown";
   submitTell(session: string, message: string): { receipt: "queued" | "failed" | "uncertain"; problem?: string };
   /** The session a command runs inside, from the environment the harness gives its tool calls. */
   sessionId(env: Record<string, string | undefined>): string | undefined;
@@ -623,11 +626,16 @@ const codex: Harness = {
     }
     return observed;
   },
-  readTellReadiness(pane) {
+  readTellReadiness(pane, foregroundActivityAt) {
     const status = nativeProgramStatus(pane, "codex");
     if (status?.state === "blocked" && (status.kind === "question" || status.kind === "permission")) return status.kind;
-    if (status?.state === "done") return "idle";
-    return status?.state === "idle" || status?.state === "working" ? status.state : "unknown";
+    if (status?.state === "working") return "working";
+    if (status?.state !== "done" && status?.state !== "idle") return "unknown";
+    if (!foregroundActivityAt) return "idle";
+    // Escape can interrupt a Codex turn without a Stop hook. Its native idle update follows that turn's activity.
+    const interrupted =
+      status.state === "idle" && Date.parse(status.updated_at ?? "") > Date.parse(foregroundActivityAt);
+    return interrupted ? "idle" : "working";
   },
   submitTell: queueCodex,
   sessionId: (env) => env.CODEX_THREAD_ID || undefined,
