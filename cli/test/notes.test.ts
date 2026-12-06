@@ -151,8 +151,8 @@ describe.serial("keylight step note", () => {
     expect(await refused("x", "--step", "research")).toBe(
       "keylight: research is done, and no session of it opens again in the run.\nNext:  keylight step reopen research --note TEXT\n",
     );
-    expect(await refused("x", "--step", "tdd")).toBe(
-      "keylight: tdd's session has opened already: say it in its pane.\n",
+    expect(await refused("--step", "tdd", "--", "--cover the empty migration")).toBe(
+      "keylight: tdd's session has opened already. Give it the instruction in its session for a manual run, or use this command for a supervised run.\nNext:  keylight step tell --task demo -- tdd '--cover the empty migration'\n",
     );
     expect(await refused(" ")).toBe('keylight: a note needs some text.\nNext:  keylight step note "TEXT"\n');
     expect(await refused("keep", "it", "short")).toBe(

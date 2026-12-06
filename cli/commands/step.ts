@@ -81,13 +81,17 @@ export const step: Entity = {
       "You can release the step while its runner is down.",
     ]),
     tell: {
-      summary: "send an instruction to a running step",
+      summary: "send an instruction to an open supervised step",
       args: '<step> ("<text>" | --resend REF | --dismiss REF)',
       options: {
         ...TASK,
         resend: { value: "REF", once: true, about: "authorize another submission of this attempt's tells" },
         dismiss: { value: "REF", once: true, about: "stop waiting for this attempt" },
       },
+      details: [
+        "A busy step receives waiting tells together on its next available turn. A tell sends a pending delivery back for revision.",
+        "Use task status to see the words and progress, and task wait for the outcome. Use the reported decision reference to resend or dismiss.",
+      ],
       run: async ({ config, task, positionals, value }) => {
         const resend = value("resend");
         const dismiss = value("dismiss");
