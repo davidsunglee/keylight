@@ -8,12 +8,15 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withRecordLock } from "../core/record-lock";
 import {
+  acknowledgeTellReport,
   applyObservations,
+  attemptWords,
   claimWaitingTells,
   decideAttempt,
-  nextTellOutcome,
+  nextTellReport,
+  observeAttempt,
   observedAttempts,
-  pendingDecisionRef,
+  openOccurrence,
   type TellDecision,
   type TellHistory,
   type TellObservation,
@@ -21,6 +24,7 @@ import {
   type TellTarget,
   tellMessage,
   tellProgress,
+  tellReport,
   tellStatus,
 } from "../core/tells";
 import { findDocument } from "./documents";
@@ -126,6 +130,7 @@ export interface Supervisor {
   pane: string;
   session?: string;
   told?: string;
+  tellDecisions?: Record<string, string>;
   permissionReports?: Record<string, string>;
 }
 
@@ -578,10 +583,10 @@ export class TaskRecord {
     this.change((stored) => {
       const events = readyEvents();
       if (!matchesTarget(stored, target) || !events) return false;
-      const observations = observedAttempts(stored.tellAttempts, target.step, events);
-      applyObservations(stored.tellAttempts, observations);
+      const previous = stored.tellAttempts?.findLast((a) => a.occurrence === target.occurrence);
+      const observed = observeAttempt(previous, events);
       claimed = claimWaitingTells(stored, target);
-      return !!claimed || observations.size > 0;
+      return !!claimed || observed;
     });
     return claimed;
   }
@@ -592,11 +597,10 @@ export class TaskRecord {
       const attemptRef = ref.replace(/\/2$/, "");
       const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === attemptRef && attempt.step === name);
       if (!attempt) throw new TaskError(`No tell attempt ${ref} was recorded for ${name}.`);
-      const opening = stored.steps[name];
-      if (opening?.status !== "open" || opening.occurrence !== attempt.occurrence)
+      if (openOccurrence(stored, name) !== attempt.occurrence)
         throw new TaskError(`Tell attempt ${ref} belongs to a previous opening of ${name}.`);
       const before = attempt.turn;
-      applyObservations(stored.tellAttempts, observedAttempts([attempt], name, readEvents()));
+      observeAttempt(attempt, readEvents());
       if (!before && attempt.turn && !attempt.endedAt && !attempt.decision)
         result = { problem: `Tell attempt ${ref} has since started turn ${attempt.turn}. Check its status.` };
       else result = decideAttempt(attempt, ref, action, now());
@@ -624,9 +628,7 @@ export class TaskRecord {
         !a.turn,
     );
     if (!attempt) return;
-    const ids = new Set(attempt.tells);
-    const words = this.stored.tells?.filter((tell) => ids.has(tell.id)).map((tell) => tell.text) ?? [];
-    if (message === tellMessage(ref, words)) return ref;
+    if (message === tellMessage(ref, attemptWords(this.stored, attempt))) return ref;
   }
 
   private reconciled = new Map<string, { events: TellObservation[]; count: number }>();
@@ -838,20 +840,17 @@ export class TaskRecord {
   }
 
   get nextTellReport() {
-    for (const attempt of this.stored.tellAttempts ?? []) {
-      const outcome = nextTellOutcome(attempt);
-      if (outcome) return { ...attempt, outcome, decisionRef: pendingDecisionRef(attempt) };
-    }
-    return undefined;
+    return nextTellReport(this.stored);
   }
 
   claimTellReport(pane: string, ref: string, outcome: TellOutcome, session?: string) {
-    let claimed: { freshAnswer: boolean } | undefined;
+    let claimed: { freshAnswer: boolean; choice?: { ref: string; words: string[] } } | undefined;
     this.change((stored) => {
       const supervisor = stored.supervisor;
       if (!isSupervisor(supervisor, pane, session) || processIsAlive(stored.tellReporter)) return false;
       const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
-      if (!attempt || nextTellOutcome(attempt) !== outcome) return false;
+      const report = attempt && tellReport(stored, attempt);
+      if (!attempt || report?.outcome !== outcome) return false;
       const opening = openingIn(stored, attempt.step);
       const freshAnswer = Boolean(
         opening?.freshAnswer &&
@@ -860,7 +859,8 @@ export class TaskRecord {
           opening.lastTell === attempt.tells.at(-1),
       );
       stored.tellReporter = process.pid;
-      claimed = { freshAnswer };
+      const choice = report.decisionRef && { ref: report.decisionRef, words: attemptWords(stored, attempt) };
+      claimed = { freshAnswer, ...(choice && { choice }) };
     });
     return claimed;
   }
@@ -879,10 +879,8 @@ export class TaskRecord {
       stored.tellReporter = undefined;
       if (!delivered) return;
       const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
-      if (attempt) {
-        const reported = Array.isArray(attempt.reported) ? attempt.reported : [];
-        attempt.reported = [...reported, outcome];
-      }
+      if (attempt)
+        acknowledgeTellReport(attempt, outcome, sameRecipient(supervisor, pane, session) ? supervisor : undefined);
       if (freshCondition && sameRecipient(supervisor, pane, session)) supervisor.told = freshCondition;
     });
   }

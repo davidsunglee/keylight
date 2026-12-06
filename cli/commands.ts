@@ -14,6 +14,7 @@ export interface Option {
   /** What the option's value stands for, e.g. "STEP". Without one, the option is a switch. */
   value?: string;
   about: string;
+  once?: true;
 }
 
 export interface Command {
@@ -120,7 +121,8 @@ function refuseUnknown(spelled: string, rest: string[], help: string): number {
 function parseInvocation(path: string, command: Command, args: string[]): Invocation | "help" {
   const declared = { ...SHARED_OPTIONS, ...command.options };
   const options: ParseArgsOptionsConfig = { help: { type: "boolean", short: "h" } };
-  for (const [name, option] of Object.entries(declared)) options[name] = { type: option.value ? "string" : "boolean" };
+  for (const [name, option] of Object.entries(declared))
+    options[name] = { type: option.value ? "string" : "boolean", multiple: option.once };
   const { values, positionals } = parse(args, options, path);
   if (values.help) return "help";
   if (positionals.length && !command.args) {
@@ -129,7 +131,12 @@ function parseInvocation(path: string, command: Command, args: string[]): Invoca
         nextLine(`keylight ${path} --help`),
     );
   }
-  const value = (name: string) => (typeof values[name] === "string" ? values[name] : undefined);
+  const value = (name: string) => {
+    const option = values[name];
+    if (Array.isArray(option) && option.length > 1) throw new TaskError(`--${name} can be given only once.`);
+    const first = Array.isArray(option) ? option[0] : option;
+    return typeof first === "string" ? first : undefined;
+  };
   let config: Config | undefined;
   return {
     positionals,

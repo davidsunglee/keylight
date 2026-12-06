@@ -80,10 +80,12 @@ describe.serial("telling the foreground step", () => {
       expect(sends()).toHaveLength(1);
       if (interrupted === "started") {
         expect(history()[0]).toMatchObject({ turn: "original", state: "turn end uncertain" });
-        const dismissed = await decide("--dismiss", ref);
+        const qualified = `${ref}/2`;
+        expect(uncertain).toContain(qualified);
+        const dismissed = await decide("--dismiss", qualified);
         expect(dismissed.stdout).toContain(`Dismissed tell attempt ${ref}`);
-        expect((await decide("--dismiss", ref)).stdout).toBe(dismissed.stdout);
-        expect((await decide("--resend", ref)).stderr).toContain("already has a dismiss decision");
+        expect((await decide("--dismiss", qualified)).stdout).toBe(dismissed.stdout);
+        expect((await decide("--resend", qualified)).stderr).toContain("already has a dismiss decision");
         expect(stepRecords(repo)[step]?.heldAt).toBeTruthy();
         expect(stepRecords(repo)[step]?.pendingTells).toBeUndefined();
         const fresh = (await keylight("task", "wait")).stdout;
@@ -97,7 +99,7 @@ describe.serial("telling the foreground step", () => {
         expect((await keylight("task", "wait")).stdout).toContain(`${ref} ended`);
         expect((await statusFacts()).steps[0].tells[0]).toMatchObject({
           state: "turn ended",
-          decision: { action: "dismiss" },
+          turnEndDecision: { action: "dismiss" },
         });
         expect(sends()).toHaveLength(1);
         return;
@@ -131,6 +133,55 @@ describe.serial("telling the foreground step", () => {
     }, 30_000);
   }
 
+  test("a resend after recovery resumes a delivered interactive step that has no child", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, `${PAIR}${profile}steps:\n  ${step}: { mode: interactive }\n`);
+    const { harness, rex } = fixture;
+    harness.plan({
+      [step]: [
+        {
+          session: [
+            { hook: "prompt" },
+            { awaitCue: "deliver" },
+            { write: { "01-research-questions-demo.md": "# Done" } },
+            { run: "keylight step deliver" },
+            { hook: "turn-end" },
+          ],
+        },
+        { session: [{ hook: "prompt" }, { hook: "turn-end" }] },
+      ],
+    });
+    const events = eventReader(repo.folder("demo"), step);
+    const sessions = () => harness.launches().filter((l) => l.argv[0] !== "queue");
+    const words = "Keep the new case.";
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(() => stepRecords(repo)[step]?.session?.id, "the opening prompt");
+    rex.programStatus(pane, { app: "codex", state: "idle", updated_at: new Date().toISOString() });
+    expect((await tell(words)).code).toBe(0);
+    const ref = await eventually(() => readRecord(repo).tellHistory(step)[0]?.ref, "the recorded claim");
+    harness.cue("deliver");
+    await eventually(() => stepRecords(repo)[step]?.state?.is === "delivered", "the earlier turn's delivery");
+    rex.close(pane);
+    await eventually(() => !rex.alive(pane), "the runner to die");
+    expect((await keylight("step", "open")).code).toBe(0);
+    expect((await keylight("task", "wait")).stdout).toContain(`dismiss tell attempt ${ref}.`);
+    expect(sessions()).toHaveLength(1);
+    const nextPane = "block:fake-2";
+    expect((await keylight("step", "tell", step, "--resend", ref)).code).toBe(0);
+    await eventually(() => {
+      const launch = sessions()[1]?.env.KEYLIGHT_STEP_LAUNCH;
+      return launch && events().some((event) => event.launch === launch && event.event === "turn-end");
+    }, "the resumed session's opening turn");
+    rex.programStatus(nextPane, { app: "codex", state: "idle" });
+    const retry = await eventually(
+      () => harness.launches().filter((l) => l.argv[0] === "queue")[1],
+      "the authorized resend",
+    );
+    const newRef = readRecord(repo).tellHistory(step)[0]?.ref;
+    expect(newRef).not.toBe(ref);
+    expect(retry.argv.at(-1)).toBe(`A note from the user for this step [tell ${newRef}]:\n${words}`);
+  }, 30_000);
+
   test("only the targeted open session can receive a tell", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using _fixture = supervised(repo);
@@ -141,6 +192,8 @@ describe.serial("telling the foreground step", () => {
     ]) {
       expect((await keylight("step", "tell", step, ...options)).stderr).toContain("one quoted instruction");
     }
+    for (const flag of ["--resend", "--dismiss"])
+      expect((await keylight("step", "tell", step, flag, "aa", `${flag}=bb`)).stderr).toContain("only once");
     expect((await keylight("step", "tell", step, "--dismiss", "aa")).stderr).toContain("No tell attempt aa");
     expect((await tell(" \n ")).stderr).toContain("needs some text");
     expect((await tell("future")).stderr).toContain(`keylight step note --task demo --step=${step} TEXT`);

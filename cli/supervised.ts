@@ -778,7 +778,7 @@ function commitConclusion(run: SessionRun, events: ReturnType<typeof eventReader
   return problem ? { problem } : tracked.conclude === "done-stop" && run.next ? "done-stop" : "done";
 }
 
-function launchAfterExit(run: SessionRun): LiveSession | { problem: string } {
+function launchAfterExit(run: SessionRun, queuedTell: boolean): LiveSession | { problem: string } {
   const {
     name,
     step,
@@ -790,7 +790,7 @@ function launchAfterExit(run: SessionRun): LiveSession | { problem: string } {
   if (!needsNewSession && !id)
     return { problem: "its session ended before its harness named it, so it cannot be resumed" };
   const notes = id ? record.notes(name) : run.notes;
-  const next = id ? run.resumption(id, SENT_BACK, notes) : run.session;
+  const next = id ? run.resumption(id, queuedTell ? "" : SENT_BACK, notes) : run.session;
   const problem = sessionStartupProblem(next, run);
   if (problem) return { problem };
   if (needsNewSession) record.openStep(name, { harness: run.launch.harness, id: next.id }, { continuing: true });
@@ -844,7 +844,7 @@ async function trackSession(
       if (outcome) return finish(run, live, outcome);
       continue;
     }
-    const next = launchAfterExit(run);
+    const next = launchAfterExit(run, !!tracked.recorded?.queuedTell);
     if ("problem" in next) return next;
     live = next;
   }

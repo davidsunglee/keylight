@@ -85,8 +85,8 @@ export const step: Entity = {
       args: '<step> ("<text>" | --resend REF | --dismiss REF)',
       options: {
         ...TASK,
-        resend: { value: "REF", about: "authorize another submission of this attempt's tells" },
-        dismiss: { value: "REF", about: "stop waiting for this attempt" },
+        resend: { value: "REF", once: true, about: "authorize another submission of this attempt's tells" },
+        dismiss: { value: "REF", once: true, about: "stop waiting for this attempt" },
       },
       run: async ({ config, task, positionals, value }) => {
         const resend = value("resend");

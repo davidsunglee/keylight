@@ -226,15 +226,9 @@ function reportTell(record: TaskRecord, waiter: Waiter, attempt: NonNullable<Tas
       uncertain: `The outcome of ${step}'s tell attempt ${ref} is uncertain.`,
       failed: `Submission of ${step}'s tell attempt ${ref} failed.`,
     };
-    const decision = attempt.decisionRef;
-    const words = decision
-      ? record
-          .tellHistory(step)
-          .filter((tell) => tells.includes(tell.id))
-          .map((tell) => tell.text)
-      : [];
-    const line = [`${lines[outcome]} Tells: ${tells.join(", ")}.`, ...words].join("\n");
-    const choose = decision ? `Ask the person whether to resend or dismiss tell attempt ${decision}.` : undefined;
+    const choice = claim.choice;
+    const line = [`${lines[outcome]} Tells: ${tells.join(", ")}.`, ...(choice?.words ?? [])].join("\n");
+    const choose = choice ? `Ask the person whether to resend or dismiss tell attempt ${choice.ref}.` : undefined;
     delivered = sendReport({
       line: fresh ? `${line} Ask the person for a fresh completion decision.` : line,
       next: fresh ? stepAnswerCommand(waiter.task) : choose,

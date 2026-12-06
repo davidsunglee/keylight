@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError, TaskError } from "../errors";
 import { TaskRecord } from "../record";
@@ -129,20 +129,33 @@ describe("TaskRecord", () => {
 
   test("a change waits for the lock another process holds, and breaks one abandoned by a process that died", async () => {
     using folder = tempDir();
-    const record = TaskRecord.create(folder.path, TARGET, settings)!;
-    const lock = join(folder.path, ".keylight.lock");
-    writeFileSync(lock, "");
-    const holder = Bun.spawn(["sh", "-c", `sleep 0.2; rm "${lock}"`]);
-    const started = Date.now();
-    record.keepNote("tdd", "waited");
-    expect(Date.now() - started).toBeGreaterThanOrEqual(150);
+    TaskRecord.create(folder.path, TARGET, settings);
+    const script = `
+      const { withRecordLock } = await import(${JSON.stringify(join(import.meta.dir, "../../core/record-lock.ts"))});
+      withRecordLock(process.argv[1], () => {
+        console.log("locked");
+        Bun.sleepSync(60_000);
+      });
+    `;
+    const holder = Bun.spawn([process.execPath, "-e", script, folder.path], { stdout: "pipe" });
+    await holder.stdout.getReader().read();
+    const writer = Bun.spawn([
+      process.execPath,
+      "-e",
+      `const { TaskRecord } = await import(${JSON.stringify(join(import.meta.dir, "../record.ts"))});
+       TaskRecord.open(process.argv[1]).keepNote("tdd", "waited");`,
+      folder.path,
+    ]);
+    try {
+      await Bun.sleep(150);
+      expect(writer.exitCode).toBeNull();
+      expect(TaskRecord.open(folder.path)?.notes("tdd")).toEqual([]);
+    } finally {
+      holder.kill("SIGKILL");
+    }
     await holder.exited;
-
-    writeFileSync(lock, "");
-    utimesSync(lock, new Date(Date.now() - 5000), new Date(Date.now() - 5000));
-    record.keepNote("prd", "broke in");
-    expect(TaskRecord.open(folder.path)?.notes("prd")).toEqual(["broke in"]);
-    expect(existsSync(lock)).toBe(false);
+    expect(await writer.exited).toBe(0);
+    expect(TaskRecord.open(folder.path)?.notes("tdd")).toEqual(["waited"]);
   });
 
   test("changes from processes writing at once are all kept", async () => {
@@ -312,15 +325,51 @@ describe("tell claims belong to one supervised opening", () => {
     const { ref } = record.claimTellAttempt(target, () => [])!;
     const prompt = { ...target, event: "prompt", at: "1", ref, turn: "the-turn" };
     const exit = { occurrence: target.occurrence, launch: "a", event: "exit", at: "2" };
+    record.tellReceipt(ref, { receipt: "uncertain" });
+    expect(record.claimTellReport("supervisor", ref, "uncertain")).toBeDefined();
+    record.finishTellReport("supervisor", ref, "uncertain", true);
     record.reconcileTellEvents(step, [prompt, exit]);
     expect(record.tellHistory(step)[0]).toMatchObject({ state: "turn end uncertain", turn: prompt.turn });
-    expect(record.nextTellReport).toMatchObject({ ref, outcome: "uncertain" });
-    expect(record.claimTellReport("supervisor", ref, "uncertain")).toBeDefined();
+    expect(record.nextTellReport).toMatchObject({ ref, outcome: "turn-end-uncertain", decisionRef: `${ref}/2` });
+    expect(() => record.resolveTellAttempt(step, ref, "resend", () => [prompt, exit])).toThrow(
+      `The outstanding decision is ${ref}/2`,
+    );
+    expect(record.claimTellReport("supervisor", ref, "turn-end-uncertain")).toBeDefined();
     const stop = { ...prompt, at: "3", event: "turn-end" };
     record.reconcileTellEvents(step, [prompt, exit, stop]);
-    record.finishTellReport("supervisor", ref, "uncertain", true);
+    record.finishTellReport("supervisor", ref, "turn-end-uncertain", true);
     expect(record.nextTellReport).toMatchObject({ ref, outcome: "turn-ended" });
     expect(record.claimTellReport("supervisor", ref, "uncertain")).toBeUndefined();
+  });
+
+  test("only the current supervisor and opening can own an outstanding choice", () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    const step = "tdd";
+    const pane = "runner";
+    const since = record.takeRunner(pane, () => null).since;
+    record.openStep(step, { harness: "codex", id: "thread" }, { pane });
+    const target = { step, pane, since, occurrence: record.step(step)!.occurrence!, launch: "a", session: "thread" };
+    record.acceptTell(target, "Review the sample.", () => true);
+    const { ref } = record.claimTellAttempt(target, () => [])!;
+    record.tellReceipt(ref, { receipt: "failed" });
+    record.recordSupervisor("old", () => null);
+    expect(record.claimTellReport("old", ref, "failed")?.choice?.ref).toBe(ref);
+    record.finishTellReport("old", ref, "failed", true);
+    expect(record.nextTellReport).toBeUndefined();
+    record.recordSupervisor("new", () => null);
+    expect(record.claimTellReport("new", ref, "failed")?.choice?.ref).toBe(ref);
+    record.recordSupervisor("newer", () => null);
+    record.finishTellReport("new", ref, "failed", true);
+    expect(record.nextTellReport?.decisionRef).toBe(ref);
+    expect(record.claimTellReport("newer", ref, "failed")?.choice?.words).toEqual(["Review the sample."]);
+    record.finishTellReport("newer", ref, "failed", false);
+    record.tellReceipt(ref, { receipt: "uncertain" });
+    record.openStep(step, { harness: "codex", id: "fresh" }, { pane });
+    expect(record.tellHistory(step)[0]).toMatchObject({ state: "uncertain", decisionRef: undefined });
+    expect(record.nextTellReport).toMatchObject({ ref, outcome: "uncertain", decisionRef: undefined });
+    expect(record.claimTellReport("newer", ref, "uncertain")?.choice).toBeUndefined();
+    expect(() => record.resolveTellAttempt(step, ref, "dismiss", () => [])).toThrow("previous opening");
   });
 
   test("the resend claim follows an original start observed after authorization", () => {
