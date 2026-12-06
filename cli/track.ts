@@ -35,6 +35,7 @@ export interface Derived {
 interface Launched {
   /** When the runner launched it, and whether with a message, which its first prompt is. */
   launch?: Extract<StepEvent, { event: "launch" }>;
+  firstInOccurrence?: boolean;
   openingPrompt?: boolean;
   foregroundTurn?: string;
   /** Latest observed activity since the foreground prompt, until its matching stop. */
@@ -79,9 +80,15 @@ function endTurn(session: Launched, event: Extract<StepEvent, { event: "turn-end
   session.permissionPrompt = undefined;
 }
 
+function identifiesLaunch(session: Launched, event: StepEvent) {
+  if (event.launch === session.launch?.launch) return true;
+  // A delivery can omit the launch ID. Until a second launch, its occurrence identifies the sender.
+  return event.event === "delivery" && !event.launch && session.firstInOccurrence;
+}
+
 function applyHook(session: Launched, event: StepEvent, standing: boolean) {
   session.heard = true;
-  const named = event.launch === session.launch?.launch && event.session;
+  const named = identifiesLaunch(session, event) && event.session;
   if (named) session.observedSession = named;
   if (event.event === "turn-end") return endTurn(session, event);
   if (event.event === "prompt" || session.foregroundActivityAt) session.foregroundActivityAt = event.at;
@@ -109,6 +116,7 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean) {
 
 function nextLaunch(event: Extract<StepEvent, { event: "launch" }>, previous: Launched | undefined): Launched {
   const session = launched(event);
+  session.firstInOccurrence = !!event.occurrence && !previous?.launch;
   session.session = event.session;
   if (event.resumed && previous && event.session === previous.session) session.finishedAt = previous.finishedAt;
   return session;

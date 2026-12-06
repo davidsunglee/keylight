@@ -524,11 +524,17 @@ describe.serial("revising a delivery after a clean exit", () => {
         const { harness, rex } = fixture;
         const events = eventReader(repo.folder("demo"), "tdd");
         const opening = () => readRecord(repo).step("tdd");
-        const delivery = delivers("03-tdd-demo.md", { exit: 0 });
-        const withoutPrompt = delivery.filter((move) => !("hook" in move && move.hook === "prompt"));
+        const file = "03-tdd-demo.md";
+        const deliver =
+          program === "codex" ? "env -u KEYLIGHT_STEP_LAUNCH keylight step deliver" : "keylight step deliver";
         harness.plan({
           tdd: [
-            { session: runner === "replacement" ? withoutPrompt : delivery },
+            {
+              session:
+                runner === "replacement"
+                  ? [{ write: { [file]: "# Done\n" } }, { run: deliver }, { exit: 0 }]
+                  : delivers(file, { exit: 0 }),
+            },
             { session: [{ awaitCue: "redeliver" }, { run: "keylight step deliver" }, STAYS] },
             { session: [{ hook: "prompt" }, STAYS] },
           ],
