@@ -5,6 +5,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { tellReference } from "../core/tells";
 import { type HookObservation, isHookKind, stepHarness } from "./harness";
 import { TaskRecord, withRecordLock } from "./record";
 
@@ -128,10 +129,12 @@ export function recordHook(kind: string, payload: string, env: Record<string, st
   }
   const occurrence = env.KEYLIGHT_STEP_OCCURRENCE;
   const launch = env.KEYLIGHT_STEP_LAUNCH;
-  const matchTell = (session: string, message: string) =>
-    occurrence && launch && message.startsWith("A note from the user for this step [tell ")
-      ? TaskRecord.open(folder)?.matchTell(step, occurrence, launch, session, message)
+  const matchTell = (session: string, message: string) => {
+    const ref = tellReference(message);
+    return occurrence && launch && ref
+      ? TaskRecord.open(folder)?.matchTell(step, occurrence, launch, session, ref, message)
       : undefined;
+  };
   const observation = harness.readHook(kind, parsed, matchTell);
   if (observation) appendEvent(folder, step, { ...observation, occurrence, launch });
   return null;

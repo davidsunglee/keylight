@@ -31,6 +31,7 @@ import {
 } from "./harness";
 import {
   type AnswerOutcome,
+  documentedSteps,
   openedStep,
   type Retained,
   type Runner,
@@ -41,10 +42,10 @@ import {
 } from "./record";
 import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
-import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
+import { nextLine, shellQuote, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
-import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, tellLaunch, trackStep } from "./track";
+import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, tellSession, trackStep } from "./track";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
 
@@ -300,7 +301,10 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
     : step.mode === "interactive"
       ? "keylight concludes it once this turn ends."
       : `keylight concludes it once this turn ends and any hold is cleared with ${stepReleaseCommand(task, name)}.`;
-  console.log(`${name} is delivered. ${then}`);
+  const pending = opening?.pendingTells || opening?.freshAnswer;
+  console.log(
+    `${name} is delivered. ${pending ? "It stays open for outstanding tells and any fresh completion answer." : then}`,
+  );
   return 0;
 }
 
@@ -345,8 +349,7 @@ function acknowledge({ task, record, workflow, step }: OpenStep, recorded: strin
 
 /**
  * `keylight step answer`: records the person's answer for the task's open
- * step, for its runner to act on. Done is refused while the step's evidence
- * is missing.
+ * step. A tell can require the person to answer again after its turn.
  */
 export function answerStep(config: Config, settings: Settings, named: string | undefined, word: string): number {
   if (!isAnswer(word)) {
@@ -354,14 +357,10 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   }
   const open = findOpenStep(config, settings, named);
   const { task, folder, record, step } = open;
-  const observed = record.step(step.name);
   const events = eventReader(folder, step.name);
-  const snapshot = events();
-  let problem: string | null = null;
-  if (word !== "open" && !observed?.pendingTells) {
-    problem = missingEvidence(step.name, step.step, { task, folder, settings, record }, stepCwd(step.step, record));
-  }
-  const deferred = record.recordAnswer(step.name, word, observed, problem, () => events() === snapshot);
+  const deferred = record.recordAnswer(step.name, word, events, () =>
+    missingEvidence(step.name, step.step, { task, folder, settings, record }, stepCwd(step.step, record)),
+  );
   if (deferred) {
     console.log(`Kept ${step.name} open. A tell requires a fresh completion answer after its turn.`);
     return 0;
@@ -379,22 +378,28 @@ function sampleTell(
   const runner = record.runner;
   const opening = record.step(name);
   const pane = runner?.pane;
-  if (!pane || runner.step !== name || !opening?.session || !isPaneAlive(pane))
-    return { problem: `${name} has no live supervised runner.` };
+  if (!pane || runner.step !== name || !opening?.session) return { problem: `${name} has no live supervised runner.` };
   const harness = HARNESSES[opening.session.harness];
   const observed = events();
-  const readiness = harness.readTellReadiness(pane);
+  let readiness: ReturnType<typeof harness.readTellReadiness>;
+  try {
+    if (!isPaneAlive(pane)) return { problem: `${name} has no live supervised runner.` };
+    readiness = harness.readTellReadiness(pane);
+  } catch (error) {
+    if (error instanceof TaskError) return { problem: error.message };
+    throw error;
+  }
   if (readiness === "permission" || readiness === "question")
     return { problem: `${name} has a ${readiness} dialog open in pane ${pane}.` };
   const occurrence = opening.occurrence;
   const session = opening.session.id;
-  const launch = session && occurrence && tellLaunch(observed, occurrence, pane, session);
+  const sampled = tellSession(observed, openedStep(step, opening), opening, pane, session);
+  const launch = sampled?.launch;
   if (!occurrence || !session || !launch)
     return { problem: `${name}'s opening prompt has not reached a known live session.` };
   if (readiness !== "idle") return { problem: `${name}'s foreground session is ${readiness} in pane ${pane}.` };
-  const state = deriveStepState(observed, openedStep(step, opening), opening).state;
   return {
-    awaitingConfirmation: state.is === "delivered",
+    awaitingConfirmation: sampled.awaitingConfirmation,
     target: { step: name, occurrence, pane, since: runner.since, launch, session },
     harness,
     stillReady: () => events() === observed,
@@ -411,9 +416,23 @@ export function tellStep(config: Config, settings: Settings, named: string | und
   const resolved = workflow.steps.find((candidate) => candidate.name === name);
   if (!resolved) throw new TaskError(`"${name}" is not a step of the ${workflow.workflow} workflow.`);
   if (!resolved.step.skill) throw new TaskError(`${name} is a code step and opens no session.`);
-  if (record?.isDone(name)) throw new TaskError(`${name} is done.\n${nextLine(`keylight step reopen ${name}`)}`);
-  if (record?.step(name)?.status !== "open")
-    throw new TaskError(`${name} has not opened.\n${nextLine(`keylight step note --step ${name} "TEXT"`)}`);
+  if (record ? record.isDone(name) : documentedSteps(folder, workflow, settings).includes(name)) {
+    if (!record?.step(name)?.session?.id) throw new TaskError(`${name} is done and has no recorded session to reopen.`);
+    const command = shellQuote([
+      "keylight",
+      "step",
+      "reopen",
+      "--task",
+      task,
+      ...(name.startsWith("-") ? ["--"] : []),
+      name,
+    ]);
+    throw new TaskError(`${name} is done.\n${nextLine(command)}`);
+  }
+  if (record?.step(name)?.status !== "open") {
+    const command = shellQuote(["keylight", "step", "note", "--task", task, `--step=${name}`, "TEXT"]);
+    throw new TaskError(`${name} has not opened.\n${nextLine(command)}`);
+  }
   const sample = sampleTell(record, name, resolved.step, eventReader(folder, name));
   if (!sample.target) throw new TaskError(sample.problem);
   if (sample.awaitingConfirmation) throw new TaskError(`${name} has a delivery awaiting confirmation.`);
@@ -455,15 +474,14 @@ export function setStepHold(
       changed ? `Held ${target}. Release it with ${stepReleaseCommand(task, target)}.` : `${target} is already held.`,
     );
   else if (changed)
-    acknowledge(open, `Released ${target}`, "concludes it once it has delivered and its turn has ended");
+    acknowledge(open, `Released ${target}`, "checks the delivery, outstanding tells and any fresh completion answer");
   else console.log(`${target} is already released.`);
   return 0;
 }
 
 /**
  * The session step a note reaches when none is named: the first not done
- * whose session has not opened. The open step's session has had its opening
- * message, and anything more for it is said in its pane.
+ * whose session has not opened.
  */
 function nextSessionStep(record: TaskRecord, workflow: ResolvedWorkflow): string | undefined {
   const waiting = ({ name, step }: ResolvedStep) =>
@@ -555,8 +573,8 @@ async function keepSession({ ctx, name }: SessionRun, live: LiveSession) {
 
 /**
  * What the step's session did under the runner this one replaces, when that
- * runner died with the step open: the person's affirmative answer concludes
- * it. A delivery that needs no session can stand without resuming the same
+ * runner died with the step open. An outstanding tell or fresh decision
+ * keeps it open. A delivery that needs no session can stand without resuming the same
  * harness or session. A step that stopped at a problem relaunches.
  */
 function recoverOpenStep(
@@ -725,6 +743,7 @@ function commitConclusion(run: SessionRun, events: ReturnType<typeof eventReader
     ready =
       !current.pendingTells &&
       !current.freshAnswer &&
+      !current.checkingAnswer &&
       current.lastTell === tracked.recorded?.lastTell &&
       current.heldAt === tracked.recorded?.heldAt &&
       events() === tracked.events;

@@ -294,13 +294,21 @@ describe("tell claims belong to one supervised opening", () => {
       expect(record.step(name)?.pendingTells).toBe(true);
     }
     const replacement = TaskRecord.open(folder.path)!;
-    expect(replacement.matchTell(name, occurrence, "b", "thread", attempt.message)).toBeUndefined();
-    expect(replacement.matchTell(name, occurrence, "a", "thread", attempt.message)).toBe(attempt.ref);
+    expect(replacement.matchTell(name, occurrence, "b", "thread", attempt.ref, attempt.message)).toBeUndefined();
+    expect(replacement.matchTell(name, occurrence, "a", "thread", attempt.ref, attempt.message)).toBe(attempt.ref);
     const prompt = { ...target, event: "prompt", at: "1", ref: attempt.ref, turn: "the-turn" };
     const stop = { ...target, event: "turn-end", at: "2", turn: "the-turn" };
     replacement.reconcileTellEvents(name, [prompt, { ...stop, turn: "other" }, { ...stop, launch: "b" }]);
     expect(replacement.step(name)?.pendingTells).toBe(true);
-    replacement.reconcileTellEvents(name, [prompt, stop]);
+    const ended = [prompt, stop];
+    expect(() =>
+      replacement.recordAnswer(
+        name,
+        "done-stop",
+        () => ended,
+        () => "revision is missing",
+      ),
+    ).toThrow("revision is missing");
     expect(replacement.tellHistory(name)[0]).toMatchObject({ id, text: words, state: "turn ended", turn: "the-turn" });
     expect(replacement.step(name)?.pendingTells).toBeUndefined();
     replacement.recordAnswer(name, "done-stop");

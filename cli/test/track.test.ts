@@ -57,6 +57,14 @@ describe("deriveStepState", () => {
     expect(deriveStepState(ended, { ...interactive, confirm: false }).conclude).toBe("done");
   });
 
+  test("an exit with an unclaimed tell leaves the opening recoverable", () => {
+    const events = [...started(), delivery(), turnEnd(), at({ event: "exit", session: "s", code: 0 })];
+    const waiting = { pendingTells: true, queuedTell: true } as const;
+    expect(deriveStepState(events, autonomous, waiting)).toMatchObject({
+      state: { is: "problem", problem: "the session exited with a tell waiting to be submitted" },
+    });
+  });
+
   test("an autonomous session must deliver before a clean exit can conclude it", () => {
     const quit = () => at({ event: "exit", session: "s", code: 0 });
     expect(deriveStepState([...started(), quit()], autonomous)).toEqual({

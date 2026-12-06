@@ -6,6 +6,15 @@
 
 import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  applyObservations,
+  observedAttempts,
+  type Tell,
+  type TellAttempt,
+  type TellObservation,
+  type TellTarget,
+  tellMessage,
+} from "../core/tells";
 import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
 import {
@@ -78,57 +87,8 @@ export interface StepRecord {
   answer?: StepAnswer;
   heldAt?: string;
   freshAnswer?: true;
-}
-
-interface TellTarget {
-  step: string;
-  occurrence: string;
-  pane: string;
-  since: string;
-  launch: string;
-  session: string;
-}
-
-interface Tell {
-  id: string;
-  at: string;
-  text: string;
-  step: string;
-  occurrence: string;
-}
-
-interface TellAttempt {
-  ref: string;
-  step: string;
-  occurrence: string;
-  launch: string;
-  session: string;
-  tells: string[];
-  receipt?: "queued" | "failed" | "uncertain";
-  problem?: string;
-  turn?: string;
-  endedAt?: string;
-}
-
-interface TellObservation {
-  event: string;
-  at: string;
-  occurrence?: string;
-  launch?: string;
-  session?: string;
-  ref?: string;
-  turn?: string;
-}
-
-function observedAttempt(attempt: TellAttempt, events: TellObservation[]) {
-  let turn = attempt.turn;
-  for (const event of events) {
-    if (event.occurrence !== attempt.occurrence || event.launch !== attempt.launch || event.session !== attempt.session)
-      continue;
-    if (event.event === "prompt" && event.ref === attempt.ref) turn ??= event.turn;
-    if (turn && event.event === "turn-end" && event.turn === turn) return { turn, endedAt: event.at };
-  }
-  if (turn !== attempt.turn) return { turn };
+  /** The process checking the evidence for an affirmative answer. */
+  checkingAnswer?: number;
 }
 
 interface TellProgress {
@@ -139,7 +99,8 @@ interface TellProgress {
 
 type Opening = StepRecord & TellProgress;
 
-export type StepProgress = Pick<StepRecord, "answer" | "heldAt" | "occurrence" | "freshAnswer"> & TellProgress;
+export type StepProgress = Pick<StepRecord, "answer" | "heldAt" | "occurrence" | "freshAnswer" | "checkingAnswer"> &
+  TellProgress;
 
 export function openedStep(step: Step, record: StepRecord | undefined): Step {
   const session = record?.status === "open" ? record.sessionMode : undefined;
@@ -231,7 +192,7 @@ function openSupervisedStep(stored: Stored): string | undefined {
   return step?.status === "open" && step.occurrence === last.occurrence ? last.name : undefined;
 }
 
-function reporterIsAlive(pid: number | undefined): boolean {
+function processIsAlive(pid: number | undefined): boolean {
   if (!pid) return false;
   try {
     process.kill(pid, 0);
@@ -270,7 +231,8 @@ function tellView(stored: Stored, name: string, occurrence?: string) {
 }
 
 function openingIn(stored: Stored, name: string): Opening | undefined {
-  const step = stored.steps[name];
+  let step = stored.steps[name];
+  if (step?.checkingAnswer && !processIsAlive(step.checkingAnswer)) step = { ...step, checkingAnswer: undefined };
   if (step?.status !== "open" || !stored.tells?.length || !step.occurrence) return step;
   const tells = tellView(stored, name, step.occurrence);
   const last = tells.at(-1);
@@ -283,6 +245,13 @@ function openingIn(stored: Stored, name: string): Opening | undefined {
   };
 }
 
+function targetedOpening(stored: Stored, name: string, occurrence?: string) {
+  const current = openingIn(stored, name);
+  if (current?.status !== "open" || current.occurrence !== occurrence)
+    throw new TaskError(`${name} is no longer the targeted open step.`);
+  return current;
+}
+
 function matchesTarget(stored: Stored, target: TellTarget) {
   const step = stored.steps[target.step];
   return (
@@ -293,10 +262,6 @@ function matchesTarget(stored: Stored, target: TellTarget) {
     stored.runner.pane === target.pane &&
     stored.runner.since === target.since
   );
-}
-
-function tellMessage(ref: string, words: string[]) {
-  return `A note from the user for this step [tell ${ref}]:\n${words.join("\n\n")}`;
 }
 
 /** Removes from `step`'s notes those a session has taken, leaving any kept since they were read. */
@@ -585,6 +550,7 @@ export class TaskRecord {
         answer: kept?.answer,
         heldAt: kept?.heldAt,
         freshAnswer: kept?.freshAnswer,
+        checkingAnswer: kept?.checkingAnswer,
         state: kept?.state,
         problemAt: kept?.problemAt,
       };
@@ -649,6 +615,7 @@ export class TaskRecord {
       const step = stored.steps[target.step]!;
       if (step.answer && step.answer.outcome !== "open")
         throw new TaskError(`${target.step} has already been confirmed.`);
+      if (processIsAlive(step.checkingAnswer)) step.freshAnswer = true;
       stored.tells ??= [];
       stored.tells.push({ id, at: now(), step: target.step, occurrence: target.occurrence, text: words });
     });
@@ -684,9 +651,7 @@ export class TaskRecord {
     });
   }
 
-  matchTell(step: string, occurrence: string, launch: string, session: string, message: string) {
-    const ref = /^A note from the user for this step \[tell ([0-9a-f]+)\]:\n/.exec(message)?.[1];
-    if (!ref) return;
+  matchTell(step: string, occurrence: string, launch: string, session: string, ref: string, message: string) {
     const attempt = this.stored.tellAttempts?.find(
       (a) =>
         a.ref === ref &&
@@ -703,49 +668,66 @@ export class TaskRecord {
   }
 
   reconcileTellEvents(name: string, events: TellObservation[]) {
-    const updates = new Map<string, ReturnType<typeof observedAttempt>>();
-    for (const attempt of this.stored.tellAttempts ?? []) {
-      if (attempt.step !== name || attempt.endedAt) continue;
-      const observed = observedAttempt(attempt, events);
-      if (observed) updates.set(attempt.ref, observed);
-    }
-    if (updates.size)
-      this.change((stored) => {
-        for (const attempt of stored.tellAttempts ?? []) {
-          if (!attempt.endedAt && updates.has(attempt.ref)) Object.assign(attempt, updates.get(attempt.ref));
-        }
-      });
+    const updates = observedAttempts(this.stored.tellAttempts, name, events);
+    if (updates.size) this.change((stored) => applyObservations(stored.tellAttempts, updates));
   }
 
   recordAnswer(
     name: string,
     outcome: AnswerOutcome,
-    observed = this.step(name),
-    evidenceProblem?: string | null,
-    evidenceCurrent: () => boolean = () => true,
+    readEvents?: () => TellObservation[],
+    checkEvidence?: () => string | null,
   ) {
+    const occurrence = this.step(name)?.occurrence;
+    let observed: Opening | undefined;
+    let events: TellObservation[] | undefined;
     let deferred = false;
     this.change((stored) => {
-      const current = openingIn(stored, name);
-      if (current?.status !== "open" || current.occurrence !== observed?.occurrence)
-        throw new TaskError(`${name} is no longer the targeted open step.`);
+      events = readEvents?.();
+      if (events) applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, events));
+      observed = targetedOpening(stored, name, occurrence);
       const step = stored.steps[name]!;
-      if (!sameAnswer(current.answer, observed?.answer)) throw new TaskError(`${name} already has a newer answer.`);
-      if (
-        outcome !== "open" &&
-        (observed?.pendingTells || current.pendingTells || observed?.lastTell !== current.lastTell)
-      ) {
+      if (outcome === "open") {
+        step.answer = { outcome, at: now() };
+        if (!observed.pendingTells) step.freshAnswer = undefined;
+        step.checkingAnswer = undefined;
+      } else if (observed.pendingTells) {
         step.freshAnswer = true;
         step.answer = undefined;
         deferred = true;
-        return;
+      } else {
+        if (observed.checkingAnswer) throw new TaskError(`${name} already has an answer checking its evidence.`);
+        step.checkingAnswer = process.pid;
       }
-      if (outcome !== "open" && (current.heldAt !== observed?.heldAt || !evidenceCurrent()))
-        throw new TaskError(`${name} changed while checking its evidence. Answer again for its current state.`);
-      if (evidenceProblem) throw new TaskError(`${name} is not finished: ${evidenceProblem}.`);
-      step.freshAnswer = undefined;
-      step.answer = { outcome, at: now() };
     });
+    if (outcome === "open" || deferred) return deferred;
+    try {
+      const problem = checkEvidence?.();
+      this.change((stored) => {
+        const current = targetedOpening(stored, name, occurrence);
+        if (current.checkingAnswer !== process.pid || !sameAnswer(current.answer, observed?.answer))
+          throw new TaskError(`${name} already has a newer answer.`);
+        const step = stored.steps[name]!;
+        if (current.lastTell !== observed?.lastTell) {
+          step.freshAnswer = true;
+          step.answer = undefined;
+          deferred = true;
+        } else {
+          if (current.heldAt !== observed?.heldAt || readEvents?.() !== events)
+            throw new TaskError(`${name} changed while checking its evidence. Answer again for its current state.`);
+          if (problem) throw new TaskError(`${name} is not finished: ${problem}.`);
+          step.answer = { outcome, at: now() };
+          step.freshAnswer = undefined;
+        }
+        step.checkingAnswer = undefined;
+      });
+    } catch (error) {
+      this.change((stored) => {
+        if (stored.steps[name]?.checkingAnswer !== process.pid) return false;
+        stored.steps[name].checkingAnswer = undefined;
+      });
+      throw error;
+    }
     return deferred;
   }
 
@@ -872,7 +854,7 @@ export class TaskRecord {
     this.change((stored) => {
       const supervisor = stored.supervisor;
       if (!isSupervisor(supervisor, pane, session) || supervisor.permissionReports?.[step] === id) return;
-      if (stored.permissionReports?.[step] !== previous || reporterIsAlive(stored.permissionReporter)) return;
+      if (stored.permissionReports?.[step] !== previous || processIsAlive(stored.permissionReporter)) return;
       stored.permissionReporter = process.pid;
       claimed = true;
     });
