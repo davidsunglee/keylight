@@ -153,6 +153,16 @@ export function observeAttempt(attempt: TellAttempt | undefined, events: TellObs
   return !!attempt && !attempt.endedAt && applyObservation(attempt, observedAttempt(attempt, events));
 }
 
+export function checkResumeTurn(attempt: TellAttempt | undefined, read: (attempt: TellAttempt) => TellObservation[]) {
+  if (!attempt?.resumeDigest || attempt.turn || attempt.receipt !== "queued") return false;
+  observeAttempt(attempt, read(attempt));
+  if (!attempt.turn && attempt.receipt === "queued") {
+    attempt.receipt = "uncertain";
+    attempt.problem = "the resumed session did not identify the turn for its first message";
+  }
+  return true;
+}
+
 export function applyObservations(attempts: TellAttempt[] | undefined, updates: ReturnType<typeof observedAttempts>) {
   for (const attempt of attempts ?? []) applyObservation(attempt, updates.get(attempt.ref));
 }

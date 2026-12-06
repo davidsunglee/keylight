@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { eventReader, recordHook } from "../events";
 import { loadClaudeMod } from "./claude-mod-support";
 import type { Move } from "./fakes/harness";
-import { done, readRecord, statusFacts, stepRecords, valueAfter, writeRecord } from "./run-support";
+import { done, readRecord, statusFacts, stepRecords, valueAfter, writeRecord, writeWorkflows } from "./run-support";
 import { delivers, stillPending, supervised } from "./supervised-support";
 import { atTerminal, eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";
 
@@ -615,9 +615,9 @@ describe.serial("revising a delivery after a clean exit", () => {
     );
   }
 
-  test("a clean exit without a recorded conversation preserves confirmation", async () => {
+  test.each(["codex", "claude"])("%s exiting before its first prompt preserves confirmation", async (harness) => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: ${harness} }\n`);
     fixture.harness.plan({ tdd: [{ session: [{ write: { "03-tdd-demo.md": "# Done" } }, { exit: 0 }] }] });
     expect((await keylight("step", "open")).code).toBe(0);
     await eventually(
@@ -630,6 +630,61 @@ describe.serial("revising a delivery after a clean exit", () => {
     expect(readRecord(repo).tellHistory("tdd")).toHaveLength(0);
     expect((await wait()).stdout).toBe(AWAITS + ANSWER);
   });
+
+  test("an unusable Codex resume preserves the exited delivery for confirmation", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    const profile = (args: string) => `${TWO}profiles:\n  default:\n    "*": { harness: codex${args} }\n`;
+    using fixture = supervised(repo, profile(""));
+    fixture.harness.plan({ tdd: [{ session: delivers("03-tdd-demo.md", { exit: 0 }) }] });
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(() => readRecord(repo).step("tdd")?.state?.is === "delivered", "the quit delivery");
+    fixture.rex.close("block:fake-1");
+    await eventually(() => !fixture.rex.alive("block:fake-1"), "the runner to exit");
+    writeWorkflows(repo, profile(", args: [--sandbox, read-only]"));
+    expect((await keylight("step", "tell", "tdd", "Try again")).stderr).toContain(
+      "conflicts with keylight's permission settings",
+    );
+    expect(readRecord(repo).step("tdd")?.withdrawnDelivery).toBeUndefined();
+    expect(readRecord(repo).tellHistory("tdd")).toEqual([]);
+  });
+
+  test.each(["codex", "claude"])(
+    "%s exposes an unobserved first revision turn while the session is open",
+    async (harness) => {
+      using repo = tempRepo({ tasks: ["demo"] });
+      using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: ${harness} }\n`);
+      fixture.harness.plan({ tdd: [{ session: delivers("03-tdd-demo.md", { exit: 0 }) }, { session: [STAYS] }] });
+      expect((await keylight("step", "open")).code).toBe(0);
+      const events = eventReader(repo.folder("demo"), "tdd");
+      await eventually(() => events().some((event) => event.event === "exit"), "the quit delivery");
+      expect((await keylight("step", "tell", "tdd", "Revise this.")).code).toBe(0);
+      const resumed = await eventually(() => fixture.harness.launches()[1], "the revision child");
+      const message = harness === "claude" ? resumed.argv[2] : resumed.argv.at(-1);
+      const prompts = harness === "claude" ? [message] : ["Another prompt", message];
+      for (const [index, prompt] of prompts.entries()) {
+        recordHook(
+          "prompt",
+          JSON.stringify({
+            session_id: readRecord(repo).step("tdd")?.session?.id,
+            turn_id: String(index),
+            prompt_id: String(index),
+            prompt,
+          }),
+          resumed.env,
+        );
+      }
+      const tell = await eventually(() => {
+        const attempt = readRecord(repo).tellHistory("tdd")[0];
+        return attempt?.decisionRef ? attempt : undefined;
+      }, "the decision for the missing first turn");
+      expect(tell.state).toBe("uncertain");
+      expect(tell.turn).toBeUndefined();
+      expect((await wait()).stdout).toContain(`dismiss tell attempt ${tell.ref}`);
+      expect((await keylight("step", "tell", "tdd", "--dismiss", tell.ref!)).code).toBe(0);
+      expect(fixture.harness.launches()).toHaveLength(2);
+    },
+    15000,
+  );
 
   test("a crash after resume spawn waits for the original turn or the person's decision", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
@@ -645,8 +700,12 @@ describe.serial("revising a delivery after a clean exit", () => {
     expect((await keylight("step", "open")).code).toBe(0);
     const events = eventReader(repo.folder("demo"), "tdd");
     await eventually(() => events().some((e) => e.event === "exit"), "the delivery's clean exit");
+    const note = "Keep the cache intact.";
+    readRecord(repo).keepNote("tdd", note);
     expect((await keylight("step", "tell", "tdd", "Revise this once.")).code).toBe(0);
     const resumed = await eventually(() => harness.launches()[1], "a resumed child with no hook yet");
+    expect(resumed.argv.at(-1)).toContain(note);
+    expect(readRecord(repo).notes("tdd")).toEqual([]);
     rex.close("block:fake-1");
     await eventually(() => !rex.alive("block:fake-1"), "the runner to die after spawn");
     expect((await keylight("step", "open")).code).toBe(0);
@@ -656,12 +715,9 @@ describe.serial("revising a delivery after a clean exit", () => {
     recordHook("prompt", payload, resumed.env);
     recordHook("turn-end", payload, resumed.env);
     expect((await wait()).stdout).toContain(`${ref} ended`);
-    expect(
-      harness
-        .launches()
-        .flatMap((l) => l.argv)
-        .filter((arg) => arg.includes("Revise this once.")),
-    ).toHaveLength(1);
+    const argumentsUsed = harness.launches().flatMap((launch) => launch.argv);
+    for (const words of ["Revise this once.", note])
+      expect(argumentsUsed.filter((arg) => arg.includes(words))).toHaveLength(1);
   }, 30000);
 });
 

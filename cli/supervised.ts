@@ -45,7 +45,15 @@ import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { submitWaitingTell } from "./tell";
-import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, trackStep } from "./track";
+import {
+  type Derived,
+  deriveStepState,
+  NOT_STARTED_AFTER_MS,
+  PASS_INTERVAL_MS,
+  scaled,
+  type Tracked,
+  trackStep,
+} from "./track";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
 
@@ -515,20 +523,17 @@ async function keepSession({ ctx, name }: SessionRun, live: LiveSession, checkTe
  * harness or session. A step that stopped at a problem relaunches.
  */
 function recoverOpenStep(
-  { step, session, resumed }: SessionRun,
+  { step, resumeId }: SessionRun,
   previous: ReturnType<TaskRecord["step"]>,
   events: ReturnType<typeof eventReader>,
 ): Derived | undefined {
   if (previous?.status !== "open") return undefined;
   const replayed = deriveStepState(events(), step, previous);
-  if (previous.queuedTell)
-    return replayed.exitedLaunch && previous.withdrawnDelivery?.exitedLaunch === replayed.exitedLaunch
-      ? replayed
-      : undefined;
+  if (previous.queuedTell) return replayed.cleanExit?.withdrawn ? replayed : undefined;
   if (replayed.conclude && previous.answer?.outcome !== "open" && previous.answer) return replayed;
   if (previous.state?.is === "problem") return undefined;
   if (needsNoSession(replayed)) return replayed;
-  return resumed && replayed.session === session.id ? replayed : undefined;
+  return resumeId && replayed.session === resumeId ? replayed : undefined;
 }
 
 interface LiveSession {
@@ -541,6 +546,7 @@ function launchSession(
   { name, cwd, env, ctx }: SessionRun,
   session: PreparedSession,
   resumed: boolean,
+  notes: string[] = [],
   launch: string = crypto.randomUUID(),
 ): LiveSession {
   const { record, folder } = ctx;
@@ -570,9 +576,11 @@ function launchSession(
     ...(occurrence && { KEYLIGHT_STEP_OCCURRENCE: occurrence }),
   };
   let child: StartedSession;
+  record.takeNotes(name, notes);
   try {
     child = startSession(session, { cwd, env: sessionEnv });
   } catch (error) {
+    record.restoreNotes(name, notes);
     if (directory) runtime?.close(launch, directory, folder);
     throw error;
   }
@@ -622,10 +630,10 @@ function endedByPerson(ctx: RunContext, ended: string): boolean {
 
 /** The session a runner starts the step with, if any, given what the runner it replaces left. */
 function firstLaunch(run: SessionRun, previous: ReturnType<TaskRecord["step"]>, replayed: Derived | undefined) {
-  if (needsNoSession(replayed) || (previous?.queuedTell && replayed?.exitedLaunch)) return undefined;
+  if (needsNoSession(replayed) || (previous?.queuedTell && replayed?.cleanExit?.withdrawn)) return undefined;
   // A session the person sent back while no runner ran is told so as it resumes.
-  const sentBack = replayed && previous?.answer?.outcome === "open" ? run.session.id : undefined;
-  return sentBack ? run.resumption(sentBack, SENT_BACK, run.notes) : run.session;
+  const sentBack = replayed && previous?.answer?.outcome === "open" ? run.resumeId : undefined;
+  return sentBack ? run.resumption(sentBack, SENT_BACK, run.notes) : run.session();
 }
 
 const needsNoSession = (derived: Derived | undefined) =>
@@ -668,7 +676,7 @@ function statusReporter(run: SessionRun): (state: StepState) => void {
 }
 
 async function runSession(run: SessionRun): Promise<Outcome> {
-  const { name, launch, session, ctx, step } = run;
+  const { name, launch, ctx, step } = run;
   const { record } = ctx;
   const events = eventReader(ctx.folder, name);
   const previousLaunch = events().findLast((event) => event.event === "launch");
@@ -692,7 +700,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
     name,
     priorSession
       ? { ...priorSession, id: replayed?.session ?? priorSession.id }
-      : { harness: launch.harness, id: session.id },
+      : { harness: launch.harness, id: first?.id },
     {
       continuing,
       taken: first ? run.notes : [],
@@ -700,7 +708,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
       sessionMode: { mode: step.mode, confirm: step.confirm },
     },
   );
-  const live = first && launchSession(run, first, continuing && run.resumed && step.mode === "headless");
+  const live = first && launchSession(run, first, continuing && !!run.resumeId && step.mode === "headless");
   // Past the launch, which throws when its program cannot be spawned, so a step that never starts leaves it open.
   if (record.retained) record.takeOverRetained();
   return trackSession(run, live, events);
@@ -768,14 +776,17 @@ function resumeWithTells(
   if (!claimed) return;
   let live: LiveSession;
   try {
-    live = launchSession(run, next, true, launch);
+    const problem = sessionStartupProblem(next, run);
+    if (problem) throw new TaskError(problem);
+    live = launchSession(run, next, true, notes, launch);
   } catch (error) {
     const problem = `the revision session could not start: ${error instanceof Error ? error.message : String(error)}`;
     record.tellReceipt(claimed.ref, { receipt: "failed", problem }, true);
     return { problem };
   }
   record.tellReceipt(claimed.ref, { receipt: "queued" }, true);
-  record.takeNotes(name, notes);
+  const deadline = setTimeout(() => record.checkResumeTurn(claimed.ref, read), scaled(NOT_STARTED_AFTER_MS)).unref();
+  void live.child.exited.then(() => clearTimeout(deadline));
   return live;
 }
 
@@ -796,18 +807,13 @@ function launchAfterExit(
   if (!needsNewSession && !id)
     return { problem: "its session ended before its harness named it, so it cannot be resumed" };
   const notes = id ? record.notes(name) : run.notes;
-  const revision =
-    opening?.withdrawnDelivery?.exitedLaunch && opening.withdrawnDelivery.exitedLaunch === tracked.exitedLaunch;
-  const next = id ? run.resumption(id, opening?.queuedTell ? "" : SENT_BACK, notes) : run.session;
+  if (tracked.cleanExit?.withdrawn && opening?.queuedTell)
+    return resumeWithTells(run, tracked, events, id, opening.occurrence, notes);
+  const next = id ? run.resumption(id, opening?.queuedTell ? "" : SENT_BACK, notes) : run.session();
   const problem = sessionStartupProblem(next, run);
   if (problem) return { problem };
-  if (revision && opening.queuedTell) {
-    return resumeWithTells(run, tracked, events, id, opening.occurrence, notes);
-  }
   if (needsNewSession) record.openStep(name, { harness: run.launch.harness, id: next.id }, { continuing: true });
-  const live = launchSession(run, next, id !== undefined && step.mode === "headless");
-  record.takeNotes(name, notes);
-  return live;
+  return launchSession(run, next, id !== undefined && step.mode === "headless", notes);
 }
 
 async function trackSession(

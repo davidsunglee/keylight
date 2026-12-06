@@ -313,6 +313,27 @@ describe("TaskRecord", () => {
 });
 
 describe("tell claims belong to one supervised opening", () => {
+  test("a replacement cannot change the conversation of a waiting tell", () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    const name = "tdd";
+    const pane = "block:runner";
+    const { since } = record.takeRunner(pane, () => null);
+    const session = { harness: "codex", id: "original" } as const;
+    record.openStep(name, session, { pane });
+    const replacement = TaskRecord.open(folder.path)!;
+    const occurrence = record.step(name)!.occurrence!;
+    record.acceptTell(
+      { step: name, occurrence, pane, since, launch: "first", session: session.id },
+      "Make the revision.",
+      () => true,
+    );
+    expect(() => replacement.openStep(name, { harness: "claude", id: "another" }, { continuing: true })).toThrow(
+      "recorded codex conversation",
+    );
+    expect(TaskRecord.open(folder.path)?.step(name)).toMatchObject({ session, occurrence, queuedTell: true });
+  });
+
   test.each(["resend", "dismiss"] as const)("a late observation wins the race with %s", (action) => {
     using folder = tempDir();
     const record = TaskRecord.create(folder.path, TARGET, settings)!;

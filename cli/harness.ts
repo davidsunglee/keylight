@@ -324,10 +324,14 @@ function subagentEnv(launch: Launch): Record<string, string> {
   return env;
 }
 
-function label(request: SessionRequest, subagents: Record<string, string>): string {
-  const { launch, mode, resume, supervised } = request;
+export function sessionLabel({
+  launch,
+  mode,
+  resume,
+  supervised,
+}: Pick<SessionRequest, "launch" | "mode" | "resume" | "supervised">): string {
   const parts = [launch.harness, launch.model, launch.effort, supervised && mode === "headless" ? "autonomous" : mode];
-  if (Object.keys(subagents).length)
+  if (launch.harness === "claude" && (launch.subagents?.model || launch.subagents?.effort))
     parts.push(`sub-agents ${[launch.subagents?.model, launch.subagents?.effort].filter(Boolean).join(" · ")}`);
   if (resume) parts.push("resuming");
   return parts.filter(Boolean).join(" · ");
@@ -383,7 +387,7 @@ function prepareClaude(request: SessionRequest): PreparedSession {
   if (start) argv.push("--name", `${task} · ${step}`);
   argv.push(...(launch.args ?? []), "--add-dir", folder);
   const subagents = subagentEnv(launch);
-  return { argv, env: { ...subagents, ...harnessEnv(request) }, id, label: label(request, subagents), oneShot };
+  return { argv, env: { ...subagents, ...harnessEnv(request) }, id, label: sessionLabel(request), oneShot };
 }
 
 /** The parts of a stream-json event this code reads. */
@@ -590,7 +594,7 @@ function prepareCodex(request: SessionRequest): PreparedSession {
     argv,
     env: harnessEnv(request),
     id: resume?.id,
-    label: label(request, {}),
+    label: sessionLabel(request),
     oneShot,
     ...(launchProblem && { launchProblem }),
   };

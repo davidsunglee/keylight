@@ -65,6 +65,23 @@ describe("deriveStepState", () => {
     expect(deriveStepState(ended, { ...interactive, confirm: false }).conclude).toBe("done");
   });
 
+  test("an older recorded launch can send back only its own clean exit", () => {
+    const occurrence = "open";
+    const first = [...started(), at({ event: "exit", code: 0 })].map((event) => ({ ...event, occurrence }));
+    const progress = { occurrence };
+    const exited = deriveStepState(first, interactive, progress).cleanExit!;
+    expect(exited).toMatchObject({ session: "s", withdrawn: false });
+    const withdrawn = {
+      ...progress,
+      withdrawnDelivery: { eventCount: first.length, exitedLaunch: exited.launch },
+      queuedTell: true as const,
+    };
+    expect(deriveStepState(first, interactive, withdrawn).cleanExit?.withdrawn).toBe(true);
+    const again = deriveStepState([...first, ...first], interactive, withdrawn);
+    expect(again.cleanExit?.withdrawn).toBe(false);
+    expect(again.state.is).toBe("problem");
+  });
+
   test("an exit with an unclaimed tell leaves the opening recoverable", () => {
     const authorized = tick();
     const events = [...started(), delivery(), turnEnd(), at({ event: "exit", session: "s", code: 0 })];

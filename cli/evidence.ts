@@ -34,7 +34,10 @@ export function stepVars(
 }
 
 /** The runner's environment for a step's session or check, without what would point either at the runner's pane. */
-export function stepEnv(ctx: EvidenceContext, name?: string): Record<string, string> {
+export function stepEnv(
+  ctx: Pick<EvidenceContext, "task" | "folder" | "record">,
+  name?: string,
+): Record<string, string> {
   const inherited = Object.entries(process.env).filter(
     ([key]) => !REX_SESSION_VARS.includes(key) && key !== "KEYLIGHT_STEP_OCCURRENCE" && key !== "KEYLIGHT_STEP_LAUNCH",
   );
@@ -69,4 +72,15 @@ export function missingEvidence(name: string, step: Step, ctx: EvidenceContext, 
 /** Where a step's session and its check run: the task worktree for a step that runs there, else the checkout. */
 export function stepCwd(step: Step, record: TaskRecord): string {
   return step.in === "worktree" ? (record.taskWorktree?.path ?? "<task worktree>") : record.checkout;
+}
+
+/** Why a step that runs in the task worktree cannot start. */
+export function worktreeProblem(record: TaskRecord) {
+  const state = record.taskWorktreeState();
+  if (state === "absent") return { problem: `it runs in the task worktree, and the worktree step has not run` };
+  if (state === "present") return null;
+  return {
+    problem: `it runs in the task worktree, which is no longer at ${record.taskWorktree?.path}`,
+    next: "keylight task worktree",
+  };
 }
