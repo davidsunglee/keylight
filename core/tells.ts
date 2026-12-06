@@ -182,12 +182,12 @@ export function tellReport(stored: TellRecord, attempt: TellAttempt) {
   return { outcome, decisionRef };
 }
 
-export function acknowledgeTellReport(attempt: TellAttempt, outcome: TellOutcome, recipient?: TellRecipient) {
+export function acknowledgeTellReport(attempt: TellAttempt, outcome: TellOutcome, decisionRecipient?: TellRecipient) {
   const reported = Array.isArray(attempt.reported) ? attempt.reported : [];
   if (!reported.includes(outcome)) attempt.reported = [...reported, outcome];
-  if (recipient && (outcome === "uncertain" || outcome === "failed" || outcome === "turn-end-uncertain")) {
-    recipient.tellDecisions ??= {};
-    recipient.tellDecisions[attempt.step] = `${attempt.ref}:${outcome}`;
+  if (decisionRecipient) {
+    decisionRecipient.tellDecisions ??= {};
+    decisionRecipient.tellDecisions[attempt.step] = `${attempt.ref}:${outcome}`;
   }
 }
 
@@ -244,7 +244,7 @@ function awaitingResend(attempt: TellAttempt) {
 export function tellProgress(
   stored: TellHistory,
   occurrence: string,
-): { lastTell?: string; activeAttempt?: string; queuedTell?: true; pendingTells?: true } {
+): { lastTell?: string; activeAttempt?: string; resendLaunch?: string; queuedTell?: true; pendingTells?: true } {
   const last = stored.tells?.findLast((tell) => tell.occurrence === occurrence);
   if (!last) return {};
   // A resend claims the same group before any waiting suffix can be submitted.
@@ -255,6 +255,7 @@ export function tellProgress(
     attempt && !resend && !attempt.endedAt && (attempt.turnEndDecision ?? attempt.decision)?.action !== "dismiss";
   return {
     lastTell: last.id,
+    ...(resend && { resendLaunch: attempt.launch }),
     ...(queued && { queuedTell: true as const }),
     ...(active && { activeAttempt: attempt.ref }),
     ...((queued || active) && { pendingTells: true as const }),

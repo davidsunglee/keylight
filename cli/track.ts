@@ -188,7 +188,9 @@ export function deriveStepState(
   return derived;
 }
 
-function queuedExitProblem(problem?: string): StepState {
+function queuedExitProblem(latest: Launched, progress: StepProgress, problem?: string): StepState | undefined {
+  if (!progress.queuedTell || !latest.exit) return;
+  if (progress.resendLaunch && progress.resendLaunch === latest.launch?.launch) return;
   return { is: "problem", problem: problem ?? "the session exited with a tell waiting to be submitted" };
 }
 
@@ -198,8 +200,8 @@ function stateFromLaunch(latest: Launched, step: Step, progress: StepProgress, n
   const { quitAt, endedAt, problem } = sessionEnd(latest, step);
   const held = step.mode === "headless" && heldAt !== undefined;
   const state = restingState(latest, step, held, endedAt, now);
-  const waitingExit = progress.queuedTell && latest.exit;
-  if (waitingExit) return { state: queuedExitProblem(problem), session };
+  const waitingExit = queuedExitProblem(latest, progress, problem);
+  if (waitingExit) return { state: waitingExit, session };
   const request = latest.permissionPrompt;
   const active: Derived = { state: request ? { is: "permission", request } : state, session };
   if (progress.pendingTells) return active;

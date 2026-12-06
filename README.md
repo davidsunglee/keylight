@@ -408,6 +408,13 @@ After a pull or a skill change, refresh the copy:
 codex plugin remove kl@keylight && codex plugin add kl@keylight
 ```
 
+A runner can keep working through an update. If an updated command times out
+waiting for a pre-update task lock, let the older command finish and retry.
+A process that died before the update can leave an empty `.keylight.lock` in
+the task folder. Stop every pre-update Keylight process for that task before
+removing an abandoned lock. If an updated process dies holding the lock, the
+next updated command that writes to the task recovers it automatically.
+
 `claude plugin disable kl@skills-dir` and `codex plugin remove kl@keylight`
 turn the plugin off without touching the repository.
 

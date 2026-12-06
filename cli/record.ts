@@ -97,11 +97,12 @@ export interface StepRecord {
   checkingAnswer?: number;
 }
 
-interface TellProgress {
-  lastTell?: string;
-  activeAttempt?: string;
-  pendingTells?: true;
-  queuedTell?: true;
+type TellProgress = ReturnType<typeof tellProgress>;
+interface ClaimedTellReport {
+  ref: string;
+  outcome: TellOutcome;
+  freshAnswer: boolean;
+  choice?: { ref: string; words: string[] };
 }
 
 type Opening = StepRecord & TellProgress;
@@ -844,7 +845,7 @@ export class TaskRecord {
   }
 
   claimTellReport(pane: string, ref: string, outcome: TellOutcome, session?: string) {
-    let claimed: { freshAnswer: boolean; choice?: { ref: string; words: string[] } } | undefined;
+    let claimed: ClaimedTellReport | undefined;
     this.change((stored) => {
       const supervisor = stored.supervisor;
       if (!isSupervisor(supervisor, pane, session) || processIsAlive(stored.tellReporter)) return false;
@@ -860,15 +861,14 @@ export class TaskRecord {
       );
       stored.tellReporter = process.pid;
       const choice = report.decisionRef && { ref: report.decisionRef, words: attemptWords(stored, attempt) };
-      claimed = { freshAnswer, ...(choice && { choice }) };
+      claimed = { ref, outcome, freshAnswer, ...(choice && { choice }) };
     });
     return claimed;
   }
 
   finishTellReport(
     pane: string,
-    ref: string,
-    outcome: TellOutcome,
+    { ref, outcome, choice }: ClaimedTellReport,
     delivered: boolean,
     session?: string,
     freshCondition?: string,
@@ -879,9 +879,9 @@ export class TaskRecord {
       stored.tellReporter = undefined;
       if (!delivered) return;
       const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
-      if (attempt)
-        acknowledgeTellReport(attempt, outcome, sameRecipient(supervisor, pane, session) ? supervisor : undefined);
-      if (freshCondition && sameRecipient(supervisor, pane, session)) supervisor.told = freshCondition;
+      const recipient = sameRecipient(supervisor, pane, session) ? supervisor : undefined;
+      if (attempt) acknowledgeTellReport(attempt, outcome, choice ? recipient : undefined);
+      if (freshCondition && recipient) recipient.told = freshCondition;
     });
   }
 
