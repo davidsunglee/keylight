@@ -41,7 +41,7 @@ import {
 } from "./record";
 import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
-import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
+import { nextLine, shellQuote, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { submitWaitingTell } from "./tell";
@@ -439,10 +439,13 @@ function noteRefusal(workflow: ResolvedWorkflow, name: string): string | null {
 }
 
 /** Why step `name`, as recorded, takes no note, or null when a session of it is still to open in the run. */
-function noteBlocked(name: string, recorded: StepRecord | undefined): string | null {
+function noteBlocked(task: string, name: string, note: string, recorded: StepRecord | undefined): string | null {
   if (recorded?.status === "done")
     return `${name} is done, and no session of it opens again in the run.\n${nextLine(`keylight step reopen ${name} --note TEXT`)}`;
-  if (recorded?.status === "open") return `${name}'s session has opened already: say it in its pane.`;
+  if (recorded?.status === "open") {
+    const tell = shellQuote(["keylight", "step", "tell", "--task", task, "--", name, note]);
+    return `${name}'s session has opened already. Give it the instruction in its session for a manual run, or use this command for a supervised run.\n${nextLine(tell)}`;
+  }
   return null;
 }
 
@@ -466,7 +469,7 @@ export function noteStep(
   if (!target) throw new TaskError(`${task} has no session step left to open, so nothing would take a note.`);
   const refusal = noteRefusal(workflow, target);
   if (refusal) throw new TaskError(refusal);
-  record.keepNote(target, note, (recorded) => noteBlocked(target, recorded));
+  record.keepNote(target, note, (recorded) => noteBlocked(task, target, note, recorded));
   const waiting = record.notes(target).length;
   const gets = waiting === 1 ? "it" : `all ${waiting} notes waiting for it, in order,`;
   console.log(`Kept a note for ${target}. Its session gets ${gets} when it opens.`);

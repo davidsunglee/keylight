@@ -71,7 +71,7 @@ name or a description, or nothing to resume the task linked to the checkout.
 That session becomes the task's supervisor: it proposes a name and workflow
 for new work, starts the run, whose runner opens each step in a pane beside
 it, asks you to confirm interactive steps, and passes on what you say for
-later steps, while staying free for side work. It does all of this with the
+the open step or a later one, while staying free for side work. It does all of this with the
 commands in [A supervised run in Rex panes](#a-supervised-run-in-rex-panes).
 
 `keylight task run` takes a task through a workflow, a new session for each
@@ -96,6 +96,7 @@ keylight task run --from tdd                    # go back to a step: resumes its
 keylight task run --from tdd --until tdd        # one step; --dry-run prints the commands instead
 keylight task run --note "start with the CLI"   # a note for the first session the run starts
 keylight step note "keep phases small"          # a note for the next session step, or --step STEP
+keylight step tell implement-outline "Cover the empty migration." --task retry-policy
 keylight task status                            # the steps, how far they are and what the task needs, as YAML
 keylight workflow list [--task TASK]            # each workflow, when it fits and its steps (and what a task has left)
 ```
@@ -158,6 +159,16 @@ is an ordinary session in its pane, which you can watch and type into.
   its turn has ended, and any hold has been released. Its runner opens the next step's pane below its own and
   exits, and its pane closes. If the session quits before delivering, the
   runner leaves the step open and reports the failure to the supervisor.
+- **Ask the supervisor to tell an open step something.** Give it the exact
+  instruction, or approve wording it drafts. `keylight step tell STEP "TEXT"`
+  reports whether the runner accepted it. A busy step receives waiting tells
+  together in order on its next available turn. A permission or question
+  dialog stays yours to answer in the step pane, where you also read replies.
+  An accepted revision sends a pending delivery back to the same conversation,
+  resuming it if you already quit.
+- **A tell keeps the step open through its turn.** Your own hold is independent.
+  If you say `done` or `done-stop` while a tell is outstanding, the supervisor
+  asks for a fresh decision once the runner is ready.
 - **Ask the supervisor to hold the named autonomous step** before following up
   in its pane. The supervisor runs `keylight step hold STEP` and confirms when
   the hold is recorded. Prompts affect turn tracking. The step can work and
@@ -179,12 +190,16 @@ is an ordinary session in its pane, which you can watch and type into.
   until the task needs something the supervisor has not been told (a step
   began, a delivery awaits an answer, a step is held or stalled, a session has
   not started, starts after that, or waits at a permission prompt, the run
-  stopped, the workflow finished),
+  stopped, the workflow finished, or a tell attempt has an outcome),
   prints it and wakes the supervisor's session: Claude Code by exiting, Codex
   by queueing the line to its own session with `codex queue`. The task record
   keeps what was last reported, so each condition is reported once and a new
   supervisor hears where the task stands. `keylight task status` prints the
-  current condition as `needs`.
+  current condition as `needs` and shows each tell's words, time and progress.
+  If submission is uncertain, the supervisor shows you the words and asks
+  whether to resend or dismiss. Use `keylight step tell STEP --resend REF` or
+  `keylight step tell STEP --dismiss REF` with the full reference the report
+  gives for that decision.
 - **A permission alert means the harness confirmed a human prompt.** Claude
   Code sends a `permission_prompt` notification when it is waiting for you.
   The supervisor hears about each confirmation, including a prompt you
