@@ -11,6 +11,7 @@ import {
   acknowledgeTellReport,
   applyObservations,
   attemptWords,
+  checkResumeTurn,
   claimWaitingTells,
   decideAttempt,
   isTellObservation,
@@ -462,6 +463,15 @@ export class TaskRecord {
   ) {
     this.change((stored) => {
       const previous = stored.steps[name];
+      if (
+        continuing &&
+        previous?.session &&
+        (previous.session.harness !== session.harness || previous.session.id !== session.id) &&
+        openingIn(stored, name)?.pendingTells
+      )
+        throw new TaskError(
+          `Resume ${name} with its recorded ${previous.session.harness} conversation to deliver its outstanding tells.`,
+        );
       if (previous?.session?.id !== session.id) forgetReopened(stored, name);
       const kept = continuing && previous?.status === "open" ? previous : undefined;
       const occurrence = kept ? kept.occurrence : crypto.randomUUID();
@@ -491,6 +501,13 @@ export class TaskRecord {
   /** Takes the notes a session of the open step `name` was resumed with; a note kept since they were read waits. */
   takeNotes(name: string, taken: string[]) {
     if (taken.length) this.change((stored) => dropTaken(stored, name, taken));
+  }
+
+  restoreNotes(name: string, notes: string[]) {
+    if (notes.length)
+      this.change((stored) => {
+        stored.notes = { ...stored.notes, [name]: [...notes, ...notesIn(stored, name)] };
+      });
   }
 
   /** The id of the session `openStep` started, once its harness reports it. */
@@ -584,6 +601,15 @@ export class TaskRecord {
       if (!attempt || (onlyIfMissing && attempt.receipt)) return false;
       Object.assign(attempt, result);
     });
+  }
+
+  checkResumeTurn(ref: string, read: (attempt: TellAttempt) => TellObservation[]) {
+    this.change((stored) =>
+      checkResumeTurn(
+        stored.tellAttempts?.find((attempt) => attempt.ref === ref),
+        read,
+      ),
+    );
   }
 
   matchTell(

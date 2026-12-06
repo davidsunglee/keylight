@@ -9,7 +9,7 @@ import { asksPerson, type Step } from "./settings";
 /** How often the runner and `keylight task wait` look again. */
 export const PASS_INTERVAL_MS = 250;
 /** How long after its launch a session that has sent no hook counts as not started. */
-const NOT_STARTED_AFTER_MS = 15_000;
+export const NOT_STARTED_AFTER_MS = 15_000;
 
 /** A wait in milliseconds, scaled by KEYLIGHT_WAIT_SCALE so tests can shorten every wait together. */
 export function scaled(ms: number): number {
@@ -22,7 +22,7 @@ export interface Derived {
   awaitingConfirmation?: true;
   /** The session the latest launch reports as, once a line names it. */
   session?: string;
-  exitedLaunch?: string;
+  cleanExit?: { launch: string; session?: string; withdrawn: boolean };
   /** The live launch whose opening prompt reached its pane. */
   foreground?: { pane: string; launch: string; directory?: string; activityAt?: string };
   /** How the runner concludes the step now, once its evidence is checked. */
@@ -52,7 +52,7 @@ interface Launched {
   /** The background work its last turn end listed. */
   background: number;
   /** How it exited, and whether that was after the person last sent its delivery back. */
-  exit?: { code: number; at: string; standing: boolean };
+  exit?: { code: number; at: string; standing: boolean; launch: string };
   permissionPrompt?: string;
 }
 
@@ -86,7 +86,7 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean) {
     session.foregroundTurn = event.turn;
     if (session.awaitingOwn) {
       session.awaitingOwn = false;
-      session.openingPrompt = Boolean(event.launch && event.session);
+      session.openingPrompt = Boolean(event.session && (!session.launch?.launch || event.launch));
     }
     // A prompt logged without saying who wrote it is counted as the person's.
     else if (event.by !== "harness") {
@@ -128,12 +128,12 @@ function readLaunches(
     if (event.launch && event.launch !== latest.launch?.launch) continue;
     latest.session ??= event.session;
     if (latest.session && event.session && event.session !== latest.session) continue;
-    applyObservation(latest, event, standing(index, event.at));
+    applyObservation(latest, event, standing(index, event.at), index);
   }
   return latest;
 }
 
-function applyObservation(latest: Launched, event: StepEvent, standing: boolean) {
+function applyObservation(latest: Launched, event: StepEvent, standing: boolean, index: number) {
   if (
     event.event === "tell-start" ||
     event.event === "tell-end" ||
@@ -143,7 +143,7 @@ function applyObservation(latest: Launched, event: StepEvent, standing: boolean)
   )
     return;
   if (event.event === "exit") {
-    latest.exit = { code: event.code, at: event.at, standing };
+    latest.exit = { code: event.code, at: event.at, standing, launch: latest.launch?.launch ?? `exit-${index}` };
     if (latest.deliveryTurns && event.code === 0 && standing) latest.finishedAt ??= event.at;
     // A session that has exited asks nothing, even one whose prompt the person dismissed without a hook.
     latest.permissionPrompt = undefined;
@@ -193,9 +193,15 @@ export function deriveStepState(
   const { answer, occurrence } = progress;
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
   const latest = readLaunches(events, occurrence, sentBack, progress.withdrawnDelivery?.eventCount);
-  const derived = stateFromLaunch(latest, step, progress, now);
+  const withdrawn = !!latest.exit && latest.exit.launch === progress.withdrawnDelivery?.exitedLaunch;
+  const derived = stateFromLaunch(latest, step, progress, now, withdrawn);
   const { launch } = latest;
-  if (latest.exit?.code === 0) derived.exitedLaunch = launch?.launch;
+  if (latest.exit?.code === 0 && (occurrence || launch?.launch))
+    derived.cleanExit = {
+      launch: latest.exit.launch,
+      session: latest.openingPrompt ? latest.session : undefined,
+      withdrawn,
+    };
   if (latest.openingPrompt && !latest.exit && launch?.pane && launch.launch)
     derived.foreground = {
       pane: launch.pane,
@@ -206,9 +212,14 @@ export function deriveStepState(
   return derived;
 }
 
-function queuedExitProblem(latest: Launched, progress: StepProgress, problem?: string): StepState | undefined {
+function queuedExitProblem(
+  latest: Launched,
+  progress: StepProgress,
+  withdrawn: boolean,
+  problem?: string,
+): StepState | undefined {
   if (!progress.queuedTell || !latest.exit) return;
-  if (latest.launch?.launch && latest.launch.launch === progress.withdrawnDelivery?.exitedLaunch) return;
+  if (withdrawn) return;
   const resend = progress.resend;
   if (resend) {
     // Earlier records have only a timestamp. A tie cannot establish that the exit preceded the decision.
@@ -219,13 +230,19 @@ function queuedExitProblem(latest: Launched, progress: StepProgress, problem?: s
   return { is: "problem", problem: problem ?? "the session exited with a tell waiting to be submitted" };
 }
 
-function stateFromLaunch(latest: Launched, step: Step, progress: StepProgress, now: number): Derived {
+function stateFromLaunch(
+  latest: Launched,
+  step: Step,
+  progress: StepProgress,
+  now: number,
+  withdrawn: boolean,
+): Derived {
   const { answer, heldAt } = progress;
   const { session } = latest;
   const { quitAt, endedAt, problem } = sessionEnd(latest, step);
   const held = step.mode === "headless" && heldAt !== undefined;
   const state = restingState(latest, step, held, endedAt, now);
-  const waitingExit = queuedExitProblem(latest, progress, problem);
+  const waitingExit = queuedExitProblem(latest, progress, withdrawn, problem);
   if (waitingExit) return { state: waitingExit, session };
   const request = latest.permissionPrompt;
   const active: Derived = { state: request ? { is: "permission", request } : state, session };

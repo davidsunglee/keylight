@@ -14,8 +14,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "./config";
 import { ConfigError, TaskError } from "./errors";
-import { type EvidenceContext, missingEvidence, stepCwd, stepEnv } from "./evidence";
-import { HARNESSES, type PreparedSession, type Problem, type SessionRequest, sessionStartupProblem } from "./harness";
+import { type EvidenceContext, missingEvidence, stepCwd, stepEnv, worktreeProblem } from "./evidence";
+import {
+  HARNESSES,
+  type PreparedSession,
+  type Problem,
+  type SessionRequest,
+  sessionLabel,
+  sessionStartupProblem,
+} from "./harness";
 import { type AnswerOutcome, type StepRecord, TaskRecord } from "./record";
 import { ask, choose, nextLine, shellQuote } from "./say";
 import {
@@ -133,13 +140,12 @@ export interface SessionRun {
   step: Step;
   launch: Launch;
   cwd: string;
-  session: PreparedSession;
-  /** Whether the session resumes the step's recorded one. */
-  resumed: boolean;
+  session(): PreparedSession;
+  resumeId?: string;
   fresh: boolean;
   /** The notes `session` carries, which the step's first launch takes, whether of `session` or a resumption. */
   notes: string[];
-  /** The step's environment, with what the harness reads on top. */
+  /** The step's environment before the prepared harness adds its own. */
   env: Record<string, string>;
   /** The run's next step, if any. */
   next: string | undefined;
@@ -277,14 +283,13 @@ function sessionRequest(
   launch: Launch,
   cwd: string,
   ctx: RunContext,
-  entry: EntryMode,
+  resume: string | undefined,
   mode: RunMode,
   notes: string[],
 ): SessionRequest {
   const { name, step } = resolved;
   const { record } = ctx;
   const target = requestTarget(resolved, launch, ctx);
-  const resume = resumedSession(resolved, launch, ctx, entry, mode);
   const noted = notesMessage(notes);
   if (resume) return mode.request({ ...target, resume: { id: resume, ...(noted && { message: noted }) } }, step);
   const values = {
@@ -320,17 +325,6 @@ function concludeStep(name: string, step: Step, ctx: RunContext, cwd: string, ne
   return answer.outcome === "done-stop" && !next ? "done" : answer.outcome;
 }
 
-/** Why a step that runs in the task worktree cannot start. */
-export function worktreeProblem(record: TaskRecord): Problem | null {
-  const state = record.taskWorktreeState();
-  if (state === "absent") return { problem: `it runs in the task worktree, and the worktree step has not run` };
-  if (state === "present") return null;
-  return {
-    problem: `it runs in the task worktree, which is no longer at ${record.taskWorktree?.path}`,
-    next: "keylight task worktree",
-  };
-}
-
 /** A run typed at a terminal: each session in the foreground, and an interactive step confirmed there. */
 const manualRun: RunMode = {
   begin() {},
@@ -338,14 +332,16 @@ const manualRun: RunMode = {
   resumes: (step) => step.mode === "interactive",
   openingStep: (configured) => configured,
   request: (request) => request,
-  async runSession({ name, step, launch, cwd, session, notes, env, ctx, conclude }) {
+  async runSession({ name, step, launch, cwd, session: prepare, notes, env, ctx, conclude }) {
     // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
     if (step.mode === "interactive" && !(process.stdin.isTTY && process.stdout.isTTY))
       return { problem: "it is interactive, and there is no terminal for its session" };
-    const startupProblem = sessionStartupProblem(session, { cwd, env });
+    const session = prepare();
+    const io = { cwd, env: { ...env, ...session.env } };
+    const startupProblem = sessionStartupProblem(session, io);
     if (startupProblem) return { problem: startupProblem };
     ctx.record.openStep(name, { harness: launch.harness, id: session.id }, { taken: notes });
-    const result = await HARNESSES[launch.harness].run(session, { cwd, env, log: () => logFile(ctx, name) });
+    const result = await HARNESSES[launch.harness].run(session, { ...io, log: () => logFile(ctx, name) });
     if (result.id) ctx.record.recordSession(name, result.id);
     return result.problem ?? conclude();
   },
@@ -367,24 +363,32 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
   if (missing) return missing;
   const cwd = stepCwd(step, ctx.record);
   const notes = ctx.record.notes(name);
-  const request = sessionRequest(resolved, launch, cwd, ctx, run.entry, mode, notes);
-  const session = HARNESSES[launch.harness].prepare(request);
+  const resumeId = resumedSession(resolved, launch, ctx, run.entry, mode);
+  const session = () =>
+    HARNESSES[launch.harness].prepare(sessionRequest(resolved, launch, cwd, ctx, resumeId, mode, notes));
+  const label = sessionLabel({
+    launch,
+    mode: step.mode,
+    supervised: mode === supervisedRun,
+    resume: resumeId ? { id: resumeId } : undefined,
+  });
 
-  console.log(`\n${bold(`▸ ${name}`)}  ${dim(session.label)}`);
+  console.log(`\n${bold(`▸ ${name}`)}  ${dim(label)}`);
   for (const note of notes) console.log(dim(`  note: ${note}`));
   if (run.dryRun) {
-    if (session.launchProblem) return { problem: session.launchProblem };
-    printDryRun(cwd, session);
+    const prepared = session();
+    if (prepared.launchProblem) return { problem: prepared.launchProblem };
+    printDryRun(cwd, prepared);
     return "done";
   }
-  const env = { ...stepEnv(ctx, name), ...session.env };
+  const env = stepEnv(ctx, name);
   return mode.runSession({
     name,
     step,
     launch,
     cwd,
     session,
-    resumed: request.resume !== undefined,
+    resumeId,
     fresh: run.entry === "fresh",
     notes,
     env,

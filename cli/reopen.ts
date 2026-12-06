@@ -5,11 +5,10 @@
 
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { stepCwd, stepVars } from "./evidence";
+import { stepCwd, stepVars, worktreeProblem } from "./evidence";
 import { HARNESSES, isCodexSandbox, type PreparedSession, type SessionRequest, sessionStartupProblem } from "./harness";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce, splitPane } from "./rex";
-import { worktreeProblem } from "./run";
 import { nextLine } from "./say";
 import { type Launch, resolveStep, type Settings, type Step } from "./settings";
 import { paneEnv } from "./supervised";

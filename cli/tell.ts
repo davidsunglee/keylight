@@ -1,12 +1,13 @@
 import type { Config } from "./config";
 import { TaskError } from "./errors";
 import { eventReader, type StepEvent, tellAttemptReader } from "./events";
-import { HARNESSES } from "./harness";
+import { stepCwd, stepEnv, worktreeProblem } from "./evidence";
+import { HARNESSES, sessionStartupProblem } from "./harness";
 import { documentedSteps, openedStep, TaskRecord } from "./record";
 import { isPaneAlive } from "./rex";
 import type { SessionRun } from "./run";
 import { nextLine, shellQuote, stepOpenCommand } from "./say";
-import { type ResolvedStep, resolveWorkflow, type Settings } from "./settings";
+import { type Launch, type ResolvedStep, resolveWorkflow, type Settings, type Step } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { deriveStepState, type Tracked } from "./track";
 
@@ -120,7 +121,7 @@ async function acceptStepTell(
     const command = shellQuote(["keylight", "step", "note", "--task", task, `--step=${name}`, "TEXT"]);
     throw new TaskError(`${name} has not opened.\n${nextLine(command)}`);
   }
-  const { id, exited } = await acceptForOpening(record, resolved, opening, words);
+  const { id, exited } = await acceptForOpening(record, resolved, opening, task, words);
   console.log(`Accepted tell ${id} for ${name}.`);
   if (exited) {
     const runner = record.runner?.pane;
@@ -129,10 +130,28 @@ async function acceptStepTell(
   return 0;
 }
 
+function checkResume(record: TaskRecord, task: string, name: string, step: Step, launch: Launch, id: string) {
+  const missing = step.in === "worktree" && worktreeProblem(record);
+  if (missing) throw new TaskError(missing.problem);
+  const prepared = HARNESSES[launch.harness].prepare({
+    task,
+    folder: record.folder,
+    step: name,
+    mode: step.mode,
+    supervised: true,
+    launch,
+    resume: { id },
+  });
+  const env = stepEnv({ task, folder: record.folder, record }, name);
+  const problem = sessionStartupProblem(prepared, { cwd: stepCwd(step, record), env });
+  if (problem) throw new TaskError(problem);
+}
+
 async function acceptForOpening(
   record: TaskRecord,
   resolved: ResolvedStep,
   opening: NonNullable<ReturnType<TaskRecord["step"]>>,
+  task: string,
   words: string,
 ) {
   const { name } = resolved;
@@ -141,23 +160,27 @@ async function acceptForOpening(
   const observed = events();
   const active = openedStep(resolved.step, opening);
   const derived = deriveStepState(observed, active, opening);
-  const exited = derived.exitedLaunch;
+  const exited = derived.cleanExit;
   let id: string;
-  if (exited && (derived.awaitingConfirmation || opening.withdrawnDelivery?.exitedLaunch === exited)) {
-    const session = opening.session?.id;
+  if (exited && (derived.awaitingConfirmation || exited.withdrawn)) {
+    const session = exited.session;
+    const launch = resolved.launch;
     if (
       !session ||
-      derived.session !== session ||
+      opening.session?.id !== session ||
       !opening.occurrence ||
-      opening.session?.harness !== resolved.launch?.harness
+      !launch ||
+      opening.session.harness !== launch.harness
     )
       throw new TaskError(`${name} has no identifiable recorded conversation to resume with its configured harness.`);
-    const target = { step: name, occurrence: opening.occurrence, session, launch: exited };
+    checkResume(record, task, name, active, launch, session);
+    const target = { step: name, occurrence: opening.occurrence, session, launch: exited.launch };
     id = record.acceptTell(target, words, (current) => {
       if (events() !== observed) return false;
-      if (current.withdrawnDelivery?.exitedLaunch === exited) return true;
-      if (!deriveStepState(observed, active, current).awaitingConfirmation) return false;
-      return { eventCount: observed.length, exitedLaunch: exited };
+      const latest = deriveStepState(observed, active, current);
+      if (latest.cleanExit?.withdrawn) return true;
+      if (!latest.awaitingConfirmation) return false;
+      return { eventCount: observed.length, exitedLaunch: exited.launch };
     });
   } else {
     const sample = await sampleTell(record, name, { ...derived, events: observed, recorded: opening });
