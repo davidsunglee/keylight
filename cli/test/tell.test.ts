@@ -17,9 +17,13 @@ describe.serial("telling the foreground step", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, PAIR);
     const { harness } = fixture;
+    using _server = scopedEnv({ REX_SERVER: "unix:///another-rex.sock" });
     harness.plan({ [step]: [{ session: [{ awaitCue: "start" }, { hook: "prompt" }, { hook: "turn-end" }] }] });
     expect((await keylight("step", "open")).code).toBe(0);
     const launch = await eventually(() => harness.launches()[0], "the foreground Claude launch");
+    expect(fixture.rex.splits()[0]?.command).toContain("REX_SERVER=unix:///another-rex.sock");
+    expect(launch.env.KEYLIGHT_TELL_REX_SERVER).toBe("unix:///another-rex.sock");
+    expect(launch.env.REX_SERVER).toBeUndefined();
     expect((await tell("too early")).stderr).toContain("opening prompt");
     harness.cue("start");
     const events = eventReader(repo.folder("demo"), step);
@@ -36,6 +40,7 @@ describe.serial("telling the foreground step", () => {
       submission: Promise.resolve(),
       drop: "",
       promptId: "plugin-prompt",
+      failOnce: new Set(["tell-drop", "tell-end"]),
     };
     using _wrong = await loadClaudeMod(launch, script, { ...launch.env, KEYLIGHT_STEP_LAUNCH: "different" });
     expect((await tell("wrong launch")).stderr).toContain("mod is unavailable");
@@ -48,8 +53,9 @@ describe.serial("telling the foreground step", () => {
     for (const [reason, label] of [
       ["permission prompt", "permission"],
       ["input needed", "question"],
-    ]) {
+    ] as const) {
       script.state = { status: "waiting", waitingFor: reason! };
+      fixture.rex.programStatus(pane, { app: "claude-code", state: "blocked", kind: label });
       expect((await tell("blocked")).stderr).toContain(`${label} dialog`);
     }
     script.state.status = "other";
@@ -61,6 +67,14 @@ describe.serial("telling the foreground step", () => {
     fixture.rex.programStatus(pane, child, { app: "claude-code", state: "blocked", kind: "question" });
     expect((await tell("picker behind aggregate busy")).stderr).toContain("question dialog");
     fixture.rex.programStatus(pane, child, { app: "claude-code", state: "working" });
+    for (const [kind, payload] of [
+      ["permission", {}],
+      ["turn-end", { session_id: launch.env.KEYLIGHT_TELL_SESSION }],
+      ["prompt", { session_id: "cleared" }],
+    ] as const) {
+      script.beforeSample = () => recordHook(kind, JSON.stringify(payload), launch.env);
+      expect((await tell("changed during sampling")).stderr).toContain("opening changed");
+    }
     script.beforeSample = () => recordHook("tool-end", "{}", launch.env);
 
     const words = ["First\n  exact line.  ", "Then the second."];
@@ -73,6 +87,7 @@ describe.serial("telling the foreground step", () => {
     expect(script.submits).toHaveLength(0);
     script.beforeTake = () => {
       script.state = { status: "waiting", waitingFor: "input needed" };
+      fixture.rex.programStatus(pane, { app: "claude-code", state: "blocked", kind: "question" });
     };
     script.state.status = "idle";
     const ref = await eventually(() => history()[0]?.ref, "the runner's claim");
@@ -115,7 +130,8 @@ ${words.join("\n\n")}`;
     ]);
     expect((await keylight("task", "wait")).stdout).toContain(`${ref} ended`);
     expect(script.submits).toHaveLength(1);
-    script.state.status = "busy";
+    fixture.rex.programStatus(pane, child, { app: "claude-code", state: "idle" });
+    script.state = { status: "waiting", waitingFor: "permission prompt" };
     let refuse!: () => void;
     script.submission = new Promise<void>((resolve) => {
       refuse = resolve;
@@ -128,7 +144,9 @@ ${words.join("\n\n")}`;
     refuse();
     await eventually(() => history()[2]?.state === "failed", "a late known drop");
     expect(history()[2]?.problem).toBe(script.drop);
-  }, 20000);
+    expect(script.failOnce.size).toBe(0);
+    expect(events().some((event) => event.event === "tell-drop" && event.outcome === script.drop)).toBe(true);
+  }, 30000);
 
   test("replacing the Claude runner after take requires a decision before another submission", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
@@ -166,7 +184,7 @@ ${words.join("\n\n")}`;
     );
   }, 12000);
 
-  test("a conversation switch during take records a refusal before sending the words", async () => {
+  test("the runner reconciles a refusal and exposes a missing turn end when the observing mod disappears", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, PAIR);
     using _pane = scopedEnv({ REX_BLOCK: fixture.rex.standIn() });
@@ -191,11 +209,13 @@ ${words.join("\n\n")}`;
       state: { status: "idle" },
       session: launch.env.KEYLIGHT_TELL_SESSION,
       submits: [],
+      failOnce: new Set(["tell-drop"]),
       afterTake() {
         this.session = "other-conversation";
+        mod[Symbol.dispose]();
       },
     };
-    using _mod = await loadClaudeMod(launch, script);
+    using mod = await loadClaudeMod(launch, script);
     expect(
       (await spawnKeylight(["step", "tell", step, "--task", "demo", "Keep this in the original conversation"])).code,
     ).toBe(0);
@@ -204,11 +224,26 @@ ${words.join("\n\n")}`;
       "the changed conversation refusal",
     );
     expect(script.submits).toHaveLength(0);
+    expect(script.failOnce.size).toBe(0);
     const ref = readRecord(repo).tellHistory(step)[0]!.ref!;
-    expect((await spawnKeylight(["step", "tell", step, "--dismiss", ref, "--task", "demo"])).code).toBe(0);
+    const dismiss = (ref: string) => spawnKeylight(["step", "tell", step, "--dismiss", ref, "--task", "demo"]);
+    expect((await dismiss(ref)).code).toBe(0);
+    const submits: { text: string; asUser: boolean }[] = [];
+    using healthy = await loadClaudeMod(launch, { state: { status: "idle" }, submits });
+    expect((await spawnKeylight(["step", "tell", step, "--task", "demo", "Follow the restored session"])).code).toBe(0);
+    const submitted = await eventually(() => submits[0], "the restored mod's submission");
+    await eventually(() => events().some((e) => e.event === "tell-prompt"), "the native prompt origin");
+    await healthy.fire("turn.start", { turnId: "unobserved-end", text: submitted.text });
+    healthy[Symbol.dispose]();
+    const waiting = await eventually(() => {
+      const tell = readRecord(repo).tellHistory(step)[1];
+      return tell?.state === "turn end uncertain" && tell.decisionRef;
+    }, "a decision on the lost observer");
+    expect(waiting.endsWith("/2")).toBe(true);
+    expect((await dismiss(waiting)).code).toBe(0);
     fixture.harness.cue("finish");
     expect((await run).code).toBe(0);
-  });
+  }, 20000);
 
   for (const interrupted of ["waiting", "claimed", "started"] as const) {
     test(`replacement reconciles a ${interrupted} group before submitting or asking the person`, async () => {

@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -42,14 +43,58 @@ export function openClaudeTellDirectory(launch: string, artifactRoot: string, fo
   }
 }
 
-export function closeClaudeTellDirectory(launch: string, directory: string, folder: string) {
+function ownedDirectory(launch: string, directory: string, folder: string) {
   const path = launchDirectory(launch, directory);
-  if (!path) return;
   try {
-    if (readFileSync(join(path, "owner"), "utf8") !== taskFolderIdentity(folder)) return;
+    if (path && readFileSync(join(path, "owner"), "utf8") === taskFolderIdentity(folder)) return path;
   } catch {
-    return;
+    // An exited launch may already have been retired.
   }
+}
+
+export function replayClaudeReports(
+  launch: string,
+  directory: string,
+  folder: string,
+  replay: (kind: string, payload: string) => void,
+) {
+  const path = ownedDirectory(launch, directory, folder);
+  if (path) replayDirectory(path, replay);
+}
+
+function replayDirectory(directory: string, replay: (kind: string, payload: string) => void) {
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  for (const name of names) {
+    if (!/^report-tell-(end|drop)-/.test(name) || name.endsWith(".part")) continue;
+    const file = join(directory, name);
+    let report: string;
+    try {
+      report = readFileSync(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    const { kind, payload } = JSON.parse(report);
+    if (kind === "tell-end" || kind === "tell-drop") replay(kind, JSON.stringify(payload));
+    rmSync(file, { force: true });
+  }
+}
+
+export function closeClaudeTellDirectory(
+  launch: string,
+  directory: string,
+  folder: string,
+  replay?: (kind: string, payload: string) => void,
+) {
+  const path = ownedDirectory(launch, directory, folder);
+  if (!path) return;
+  if (replay) replayDirectory(path, replay);
   rmSync(path, { recursive: true, force: true });
 }
 
@@ -60,14 +105,17 @@ function publish(path: string, data: object) {
 
 const readinessStates = ["idle", "working", "question", "permission", "unknown"] as const;
 
-export async function sampleClaude(target: TellTarget | undefined) {
+export async function sampleClaude(
+  target: Pick<TellTarget, "launch" | "directory" | "occurrence" | "session" | "pane"> | undefined,
+  observingTurn?: string,
+) {
   const path = target && launchDirectory(target.launch, target.directory);
   if (!path || !existsSync(path)) return "unavailable";
   const nonce = crypto.randomUUID();
   const ask = join(path, `ask-${nonce}`);
   const answer = join(path, `answer-${nonce}`);
   try {
-    publish(ask, target!);
+    publish(ask, { ...target, observingTurn });
     const until = Date.now() + 1500;
     while (Date.now() < until) {
       for (const state of readinessStates) if (existsSync(`${answer}-${state}`)) return state;

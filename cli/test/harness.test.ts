@@ -3,10 +3,11 @@
 // here against fake CLIs whose help a test writes.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, renameSync, rmSync } from "node:fs";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeClaudeTellDirectory, openClaudeTellDirectory } from "../claude-tell";
+import { eventReader, replayHook } from "../events";
 import { HARNESSES, namingCommand, type Resumption, type SessionRequest, stepHarness } from "../harness";
 import type { Launch, Step } from "../settings";
 import { fakeHarness, scopedEnv, tempDir } from "./support";
@@ -54,6 +55,33 @@ test("Claude distinguishes a settled offer, a lost take and a withdrawn offer", 
     closeClaudeTellDirectory(target.launch, directory, folder.path);
   }
 }, 12000);
+
+test("the runner replays complete Claude reports before retiring the owned launch", () => {
+  using folder = tempDir();
+  using copy = tempDir();
+  const launch = crypto.randomUUID();
+  const runtime = HARNESSES.claude.tellRuntime!;
+  const directory = runtime.open(launch, "/artifacts", folder.path)!;
+  const replay = replayHook(folder.path, "tdd", "claude", { launch, occurrence: "one" });
+  const report = JSON.stringify({
+    kind: "tell-end",
+    payload: { session_id: "s", turn_id: "main", outcome: "answer" },
+  });
+  const path = join(directory, "report-tell-end-main");
+  writeFileSync(path, report);
+  writeFileSync(`${path}.part`, "{");
+  runtime.replay(launch, directory, copy.path, replay);
+  expect(existsSync(path)).toBe(true);
+  runtime.replay(launch, directory, folder.path, replay);
+  expect(existsSync(path)).toBe(false);
+  expect(existsSync(`${path}.part`)).toBe(true);
+  writeFileSync(path, report);
+  runtime.close(launch, directory, folder.path, replay);
+  expect(existsSync(directory)).toBe(false);
+  const events = eventReader(folder.path, "tdd")();
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({ event: "tell-end", session: "s", turn: "main", launch, occurrence: "one" });
+});
 
 test("a missing temporary directory falls back outside the artifact root", () => {
   using folder = tempDir();

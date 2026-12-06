@@ -14,6 +14,7 @@ import {
   closeClaudeTellDirectory,
   offerClaude,
   openClaudeTellDirectory,
+  replayClaudeReports,
   sampleClaude,
 } from "./claude-tell";
 import { nativeProgramStatus } from "./rex";
@@ -100,6 +101,7 @@ interface StillRunning {
 /** What a hook reports, in keylight's terms: the harness's payload read once, where it arrives. */
 export type HookObservation =
   | { event: "tell-prompt"; session: string; ref: string; promptId: string }
+  | { event: "tell-drop"; session: string; ref: string; outcome: string }
   | { event: "tell-gap"; session: string; turn: string }
   | { event: "tell-start"; session: string; ref: string; turn: string }
   | { event: "tell-end"; session: string; turn: string; outcome: string }
@@ -118,7 +120,12 @@ export interface Harness {
   prepare(request: SessionRequest): PreparedSession;
   tellRuntime?: {
     open(launch: string, artifactRoot: string, folder: string): string | undefined;
-    close(launch: string, directory: string, folder: string): void;
+    close(launch: string, directory: string, folder: string, replay?: (kind: string, payload: string) => void): void;
+    replay(launch: string, directory: string, folder: string, report: (kind: string, payload: string) => void): void;
+    observesTurn(
+      target: Pick<TellTarget, "launch" | "directory" | "occurrence" | "session" | "pane">,
+      turn: string,
+    ): Promise<boolean>;
   };
   /** A manual run: the session from launch to exit. */
   run(session: PreparedSession, io: SessionIo): Promise<SessionResult>;
@@ -454,11 +461,23 @@ async function streamHeadless(argv: string[], io: SessionIo, log: string): Promi
   return finished ? null : "the session ended without a result";
 }
 
+function droppedTell(
+  session: string | undefined,
+  message: string,
+  outcome: unknown,
+  matchTell: Parameters<Harness["readHook"]>[2],
+): HookObservation | undefined {
+  const ref = session && matchTell?.(session, message);
+  if (session && ref && typeof outcome === "string") return { event: "tell-drop", session, ref, outcome };
+}
+
 const claude: Harness = {
   prepare: prepareClaude,
   tellRuntime: {
     open: openClaudeTellDirectory,
     close: closeClaudeTellDirectory,
+    replay: replayClaudeReports,
+    observesTurn: async (target, turn) => (await sampleClaude(target, turn)) === "working",
   },
   readHook(kind, raw, matchTell) {
     const payload = (raw ?? {}) as HookPayload;
@@ -467,6 +486,7 @@ const claude: Harness = {
     const outcome = text(payload.outcome);
     if (kind === "tell-end" && session && turn && outcome) return { event: kind, session, turn, outcome };
     const message = text(payload.prompt) ?? "";
+    if (kind === "tell-drop") return droppedTell(session, message, payload.outcome, matchTell);
     const promptId = text(payload.prompt_id);
     if (kind === "tell-prompt" && session && promptId) {
       const ref = matchTell?.(session, message);

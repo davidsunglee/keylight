@@ -83,6 +83,7 @@ export function isTellObservation(event: TellObservation) {
   return (
     (event.event === "prompt" && event.ref) ||
     (event.event === "turn-end" && event.turn) ||
+    event.event === "tell-drop" ||
     event.event === "tell-gap" ||
     event.event === "tell-start" ||
     event.event === "tell-end" ||
@@ -99,17 +100,24 @@ function lostObservation(event: TellObservation, turn?: string) {
   return event.event === "exit" || (event.event === "tell-gap" && event.turn === turn);
 }
 
+function observedDrop(attempt: TellAttempt, event: TellObservation) {
+  if (event.event === "tell-drop" && event.ref === attempt.ref && attempt.receipt !== "failed") return event.outcome;
+}
+
 function observedAttempt(attempt: TellAttempt, events: TellObservation[]) {
   let turn = attempt.turn;
   let lostLaunch = attempt.lostLaunch;
+  let drop: string | undefined;
   for (const event of events) {
     if (!fromAttemptLaunch(attempt, event)) continue;
+    drop ??= observedDrop(attempt, event);
     if (lostObservation(event, turn)) lostLaunch = true;
     if (event.ref === attempt.ref && event.turn) turn ??= event.turn;
     if (turn && (event.event === "turn-end" || event.event === "tell-end") && event.turn === turn)
       return { turn, endedAt: event.at, outcome: event.outcome };
   }
-  if (turn !== attempt.turn || lostLaunch !== attempt.lostLaunch) return { turn, lostLaunch };
+  if (turn !== attempt.turn || lostLaunch !== attempt.lostLaunch || drop !== undefined)
+    return { turn, lostLaunch, drop };
 }
 
 export function observedAttempts(attempts: TellAttempt[] | undefined, name: string, events: TellObservation[]) {
@@ -130,6 +138,10 @@ function applyObservation(attempt: TellAttempt, update: ReturnType<typeof observ
   if (update.endedAt) attempt.endedAt = update.endedAt;
   if (update.outcome) attempt.outcome = update.outcome;
   if (update.lostLaunch) attempt.lostLaunch = true;
+  if (update.drop !== undefined) {
+    attempt.receipt = "failed";
+    attempt.problem = update.drop;
+  }
   return true;
 }
 
@@ -283,7 +295,14 @@ function awaitingResend(attempt: TellAttempt) {
 export function tellProgress(
   stored: TellHistory,
   occurrence: string,
-): { lastTell?: string; activeAttempt?: string; resend?: RecordedDecision; queuedTell?: true; pendingTells?: true } {
+): {
+  lastTell?: string;
+  activeAttempt?: string;
+  observedTurn?: { turn: string; launch: string };
+  resend?: RecordedDecision;
+  queuedTell?: true;
+  pendingTells?: true;
+} {
   const last = stored.tells?.findLast((tell) => tell.occurrence === occurrence);
   if (!last) return {};
   // A resend claims the same group before any waiting suffix can be submitted.
@@ -297,6 +316,9 @@ export function tellProgress(
     ...(resend && { resend }),
     ...(queued && { queuedTell: true as const }),
     ...(active && { activeAttempt: attempt.ref }),
+    ...(active &&
+      attempt.turn &&
+      !attempt.lostLaunch && { observedTurn: { turn: attempt.turn, launch: attempt.launch } }),
     ...((queued || active) && { pendingTells: true as const }),
   };
 }
