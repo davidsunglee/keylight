@@ -78,6 +78,19 @@ export const step: Entity = {
     release: holdCommand("release", "release the named held autonomous step", [
       "The step concludes once it has delivered and its turn has ended. You can release it while its runner is down.",
     ]),
+    tell: {
+      summary: "send an instruction to a running step",
+      args: '<step> "<text>"',
+      options: TASK,
+      run: async ({ config, task, positionals }) => {
+        if (positionals.length !== 2)
+          throw new TaskError(
+            `keylight step tell takes a step and one quoted instruction.\n${nextLine("keylight step tell --help")}`,
+          );
+        const [{ loadSettings }, { tellStep }] = await Promise.all([import("../settings"), import("../supervised")]);
+        return tellStep(config, loadSettings(config.configDir), task, positionals[0]!, positionals[1]!);
+      },
+    },
     note: {
       summary: "leave a note for a later step's session",
       args: '"<text>"',

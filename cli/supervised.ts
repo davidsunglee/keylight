@@ -22,6 +22,7 @@ import { missingEvidence, stepCwd } from "./evidence";
 import {
   currentSession,
   HARNESS_HOME_VARS,
+  HARNESSES,
   type PreparedSession,
   type StartedSession,
   sessionStartupProblem,
@@ -35,6 +36,7 @@ import {
   type Runner,
   type StepRecord,
   type StepState,
+  sameAnswer,
   TaskRecord,
 } from "./record";
 import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane } from "./rex";
@@ -42,7 +44,7 @@ import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
 import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
-import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, trackStep } from "./track";
+import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, tellLaunch, trackStep } from "./track";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
 
@@ -287,7 +289,12 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
   const step = openedStep(configured, opening?.occurrence === occurrence ? opening : undefined);
   const problem = missingEvidence(name, step, { task, folder, settings, record }, stepCwd(step, record));
   if (problem) throw new TaskError(`${name} is not finished: ${problem}. Put that right, then deliver it again.`);
-  appendEvent(folder, name, { event: "delivery", session: harness.sessionId(env), occurrence });
+  appendEvent(folder, name, {
+    event: "delivery",
+    session: harness.sessionId(env),
+    occurrence,
+    launch: env.KEYLIGHT_STEP_LAUNCH,
+  });
   const then = asksPerson(step)
     ? "Once this turn ends, it waits for the person to confirm it in the supervisor."
     : step.mode === "interactive"
@@ -347,18 +354,71 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   }
   const open = findOpenStep(config, settings, named);
   const { task, folder, record, step } = open;
-  const occurrence = record.step(step.name)?.occurrence;
-  if (word !== "open") {
-    const problem = missingEvidence(
-      step.name,
-      step.step,
-      { task, folder, settings, record },
-      stepCwd(step.step, record),
-    );
-    if (problem) throw new TaskError(`${step.name} is not finished: ${problem}.`);
+  const observed = record.step(step.name);
+  const events = eventReader(folder, step.name);
+  const snapshot = events();
+  let problem: string | null = null;
+  if (word !== "open" && !observed?.pendingTells) {
+    problem = missingEvidence(step.name, step.step, { task, folder, settings, record }, stepCwd(step.step, record));
   }
-  record.recordAnswer(step.name, word, occurrence);
+  const deferred = record.recordAnswer(step.name, word, observed, problem, () => events() === snapshot);
+  if (deferred) {
+    console.log(`Kept ${step.name} open. A tell requires a fresh completion answer after its turn.`);
+    return 0;
+  }
   acknowledge(open, `Answered ${word} for ${step.name}`, "acts on it");
+  return 0;
+}
+
+function sampleTell(
+  record: TaskRecord,
+  name: string,
+  step: ResolvedStep["step"],
+  events: ReturnType<typeof eventReader>,
+) {
+  const runner = record.runner;
+  const opening = record.step(name);
+  const pane = runner?.pane;
+  if (!pane || runner.step !== name || !opening?.session || !isPaneAlive(pane))
+    return { problem: `${name} has no live supervised runner.` };
+  const harness = HARNESSES[opening.session.harness];
+  const observed = events();
+  const readiness = harness.readTellReadiness(pane);
+  if (readiness === "permission" || readiness === "question")
+    return { problem: `${name} has a ${readiness} dialog open in pane ${pane}.` };
+  const occurrence = opening.occurrence;
+  const session = opening.session.id;
+  const launch = session && occurrence && tellLaunch(observed, occurrence, pane, session);
+  if (!occurrence || !session || !launch)
+    return { problem: `${name}'s opening prompt has not reached a known live session.` };
+  if (readiness !== "idle") return { problem: `${name}'s foreground session is ${readiness} in pane ${pane}.` };
+  const state = deriveStepState(observed, openedStep(step, opening), opening).state;
+  return {
+    awaitingConfirmation: state.is === "delivered",
+    target: { step: name, occurrence, pane, since: runner.since, launch, session },
+    harness,
+    stillReady: () => events() === observed,
+  };
+}
+
+export function tellStep(config: Config, settings: Settings, named: string | undefined, name: string, words: string) {
+  if (!words.trim()) throw new TaskError("a tell needs some text.");
+  const repo = currentRepo();
+  const task = currentTask(repo, named);
+  const folder = taskFolder(repo, config, task);
+  const record = TaskRecord.open(folder);
+  const workflow = record?.resolved(settings) ?? resolveWorkflow(settings, settings.default, settings.profile);
+  const resolved = workflow.steps.find((candidate) => candidate.name === name);
+  if (!resolved) throw new TaskError(`"${name}" is not a step of the ${workflow.workflow} workflow.`);
+  if (!resolved.step.skill) throw new TaskError(`${name} is a code step and opens no session.`);
+  if (record?.isDone(name)) throw new TaskError(`${name} is done.\n${nextLine(`keylight step reopen ${name}`)}`);
+  if (record?.step(name)?.status !== "open")
+    throw new TaskError(`${name} has not opened.\n${nextLine(`keylight step note --step ${name} "TEXT"`)}`);
+  const sample = sampleTell(record, name, resolved.step, eventReader(folder, name));
+  if (!sample.target) throw new TaskError(sample.problem);
+  if (sample.awaitingConfirmation) throw new TaskError(`${name} has a delivery awaiting confirmation.`);
+  const id = record.acceptTell(sample.target, words, sample.stillReady);
+  console.log(`Accepted tell ${id} for ${name}.`);
   return 0;
 }
 
@@ -499,21 +559,21 @@ async function keepSession({ ctx, name }: SessionRun, live: LiveSession) {
  * it. A delivery that needs no session can stand without resuming the same
  * harness or session. A step that stopped at a problem relaunches.
  */
-function replay(
+function recoverOpenStep(
   { step, session, resumed }: SessionRun,
-  previous: StepRecord | undefined,
+  previous: ReturnType<TaskRecord["step"]>,
   events: ReturnType<typeof eventReader>,
 ): Derived | undefined {
-  if (previous?.status !== "open") return undefined;
-  const answer = previous.answer?.outcome;
-  if (answer === "done" || answer === "done-stop") return { state: { is: "working" }, conclude: answer };
-  if (previous.state?.is === "problem") return undefined;
+  if (previous?.status !== "open" || previous.queuedTell) return undefined;
   const replayed = deriveStepState(events(), step, previous);
+  if (replayed.conclude && previous.answer?.outcome !== "open" && previous.answer) return replayed;
+  if (previous.state?.is === "problem") return undefined;
   if (needsNoSession(replayed)) return replayed;
   return resumed && replayed.session === session.id ? replayed : undefined;
 }
 
 interface LiveSession {
+  launch: string;
   child: StartedSession;
   running: boolean;
 }
@@ -521,8 +581,10 @@ interface LiveSession {
 function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSession, resumed: boolean): LiveSession {
   const { record, folder } = ctx;
   const occurrence = record.step(name)?.occurrence;
+  const launch = crypto.randomUUID();
   appendEvent(folder, name, {
     event: "launch",
+    launch,
     session: session.id,
     pane: currentPane(),
     prompted: true,
@@ -530,11 +592,15 @@ function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSes
     ...(resumed && { resumed: true }),
   });
   record.recordState(name, { is: "working" });
-  const sessionEnv = occurrence ? { ...env, KEYLIGHT_STEP_OCCURRENCE: occurrence } : env;
-  const live: LiveSession = { child: startSession(session, { cwd, env: sessionEnv }), running: true };
+  const sessionEnv = {
+    ...env,
+    KEYLIGHT_STEP_LAUNCH: launch,
+    ...(occurrence && { KEYLIGHT_STEP_OCCURRENCE: occurrence }),
+  };
+  const live: LiveSession = { launch, child: startSession(session, { cwd, env: sessionEnv }), running: true };
   void live.child.exited.then((code) => {
     // Logged before the session counts as gone, so the exit is read before its absence.
-    appendEvent(folder, name, { event: "exit", session: session.id, code, occurrence });
+    appendEvent(folder, name, { event: "exit", session: session.id, code, occurrence, launch });
     live.running = false;
   });
   return live;
@@ -621,9 +687,10 @@ function statusReporter(run: SessionRun): (state: StepState) => void {
 async function runSession(run: SessionRun): Promise<Outcome> {
   const { name, launch, session, ctx, step } = run;
   const { record } = ctx;
-  const previous = run.fresh ? undefined : record.step(name);
   const events = eventReader(ctx.folder, name);
-  const replayed = replay(run, previous, events);
+  record.reconcileTellEvents(name, events());
+  const previous = run.fresh ? undefined : record.step(name);
+  const replayed = recoverOpenStep(run, previous, events);
   const first = firstLaunch(run, previous, replayed);
   const startupProblem = first && sessionStartupProblem(first, run);
   if (startupProblem) return { problem: startupProblem };
@@ -650,13 +717,17 @@ async function runSession(run: SessionRun): Promise<Outcome> {
 function commitConclusion(run: SessionRun, events: ReturnType<typeof eventReader>, tracked: Tracked) {
   const problem = run.checkEvidence();
   const answer = tracked.recorded?.answer;
-  const manual = answer?.outcome === "done" || answer?.outcome === "done-stop";
   let ready = false;
   run.ctx.record.finishStep(run.name, (current) => {
     if (current?.status !== "open" || current.occurrence !== tracked.recorded?.occurrence) return false;
-    if (current.answer?.outcome !== answer?.outcome || current.answer?.at !== answer?.at) return false;
+    if (!sameAnswer(current.answer, answer)) return false;
     // A follow-up turn can start and finish during the evidence check.
-    ready = manual || (current.heldAt === tracked.recorded?.heldAt && events() === tracked.events);
+    ready =
+      !current.pendingTells &&
+      !current.freshAnswer &&
+      current.lastTell === tracked.recorded?.lastTell &&
+      current.heldAt === tracked.recorded?.heldAt &&
+      events() === tracked.events;
     return ready && !problem;
   });
   if (!ready) return undefined;
@@ -684,6 +755,23 @@ function launchAfterExit(run: SessionRun): LiveSession | { problem: string } {
   return live;
 }
 
+async function submitWaitingTell(
+  run: SessionRun,
+  live: LiveSession | undefined,
+  events: ReturnType<typeof eventReader>,
+) {
+  const record = run.ctx.record;
+  const sample = sampleTell(record, run.name, run.step, events);
+  if (sample.target && sample.target.launch === live?.launch) {
+    const attempt = record.claimTellAttempt(sample.target, sample.stillReady);
+    if (attempt) {
+      record.tellReceipt(attempt.ref, sample.harness.submitTell(sample.target.session, attempt.message));
+      return;
+    }
+  }
+  await Bun.sleep(scaled(PASS_INTERVAL_MS));
+}
+
 async function trackSession(
   run: SessionRun,
   live: LiveSession | undefined,
@@ -698,6 +786,10 @@ async function trackSession(
   for (;;) {
     const sessionRunning = () => live?.running ?? false;
     const tracked = await trackStep({ events, name, step, record, sessionRunning, report });
+    if (tracked.submitTell) {
+      await submitWaitingTell(run, live, events);
+      continue;
+    }
     if (tracked.state.is === "problem") {
       if (live?.running) await live.child.end();
       return { problem: tracked.state.problem };

@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FileSink } from "bun";
+import { nativeProgramStatus } from "./rex";
 import type { Launch, Step } from "./settings";
 
 /** A new session's opening message: the skill to run, then the rest of the message in parts. */
@@ -80,9 +81,9 @@ interface StillRunning {
 /** What a hook reports, in keylight's terms: the harness's payload read once, where it arrives. */
 export type HookObservation =
   /** A prompt reached the session: one the person typed, or one the harness wrote, such as a sub-agent's return. */
-  | { event: "prompt"; session?: string; by: "person" | "harness" }
+  | { event: "prompt"; session?: string; by: "person" | "harness"; turn?: string; ref?: string }
   /** The session's turn ended, with this much background work still running, `agents` naming its sub-agents. */
-  | ({ event: "turn-end"; session?: string } & StillRunning)
+  | ({ event: "turn-end"; session?: string; turn?: string } & StillRunning)
   /** A permission request appeared, or a tool call finished: `request` names the call, `agent` its sub-agent. */
   | { event: "permission" | "tool-end"; session?: string; agent?: string; request: string }
   /** The harness confirmed a human permission prompt. The id distinguishes repeated prompts. */
@@ -92,7 +93,13 @@ export interface Harness {
   prepare(request: SessionRequest): PreparedSession;
   /** A manual run: the session from launch to exit. */
   run(session: PreparedSession, io: SessionIo): Promise<SessionResult>;
-  readHook(kind: HookKind, payload: unknown): HookObservation | undefined;
+  readHook(
+    kind: HookKind,
+    payload: unknown,
+    matchTell?: (session: string, message: string) => string | undefined,
+  ): HookObservation | undefined;
+  readTellReadiness(pane: string): "idle" | "working" | "permission" | "question" | "unknown";
+  submitTell(session: string, message: string): { receipt: "queued" | "failed" | "uncertain"; problem?: string };
   /** The session a command runs inside, from the environment the harness gives its tool calls. */
   sessionId(env: Record<string, string | undefined>): string | undefined;
   /**
@@ -159,6 +166,7 @@ export const isHookKind = (kind: string): kind is HookKind =>
 interface HookPayload {
   session_id?: unknown;
   prompt?: unknown;
+  turn_id?: unknown;
   background_tasks?: unknown;
   agent_id?: unknown;
   tool_name?: unknown;
@@ -396,6 +404,8 @@ async function streamHeadless(argv: string[], io: SessionIo, log: string): Promi
 const claude: Harness = {
   prepare: prepareClaude,
   readHook: readClaudeHook,
+  readTellReadiness: () => "unknown",
+  submitTell: () => ({ receipt: "failed", problem: "this Claude session cannot receive a tell" }),
   sessionId: (env) => env.CLAUDE_CODE_SESSION_ID || undefined,
   // A background command's exit starts a turn by itself.
   wake: () => null,
@@ -574,7 +584,7 @@ export function queueCommand(thread: string, message: string): string[] {
 }
 
 /** Codex starts no turn when a background command exits, so the message is queued to the session itself. */
-function wakeCodex(thread: string, message: string): string | null {
+function queueCodex(thread: string, message: string): ReturnType<Harness["submitTell"]> {
   try {
     const result = Bun.spawnSync(queueCommand(thread, message), {
       env: process.env,
@@ -582,7 +592,7 @@ function wakeCodex(thread: string, message: string): string | null {
       stdout: "ignore",
       stderr: "pipe",
     });
-    if (result.exitCode === 0) return null;
+    if (result.exitCode === 0) return { receipt: "queued" };
     const why = result.stderr
       .toString()
       .trim()
@@ -590,17 +600,38 @@ function wakeCodex(thread: string, message: string): string | null {
       .at(-1)
       ?.replace(/^Error: /, "")
       .replace(/\.$/, "");
-    return why || `codex queue exited with status ${result.exitCode}`;
+    const failed = result.exitCode === 2 || /(?:unknown|not found|no such) thread|thread .*not found/i.test(why ?? "");
+    return {
+      receipt: failed ? "failed" : "uncertain",
+      problem: why || `codex queue exited with status ${result.exitCode}`,
+    };
   } catch (err) {
-    return `codex could not be run: ${(err as Error).message}`;
+    return { receipt: "failed", problem: `codex could not be run: ${(err as Error).message}` };
   }
 }
 
 const codex: Harness = {
   prepare: prepareCodex,
-  readHook: readCodexHook,
+  readHook(kind, raw, matchTell) {
+    const observed = readCodexHook(kind, raw);
+    const payload = (raw ?? {}) as HookPayload;
+    const turn = text(payload.turn_id);
+    if (turn && observed?.event === "turn-end") return { ...observed, turn };
+    if (turn && observed?.event === "prompt") {
+      const ref = observed.session && matchTell?.(observed.session, text(payload.prompt) ?? "");
+      return { ...observed, turn, ...(ref && { ref, by: "harness" }) };
+    }
+    return observed;
+  },
+  readTellReadiness(pane) {
+    const status = nativeProgramStatus(pane, "codex");
+    if (status?.state === "blocked" && (status.kind === "question" || status.kind === "permission")) return status.kind;
+    if (status?.state === "done") return "idle";
+    return status?.state === "idle" || status?.state === "working" ? status.state : "unknown";
+  },
+  submitTell: queueCodex,
   sessionId: (env) => env.CODEX_THREAD_ID || undefined,
-  wake: wakeCodex,
+  wake: (thread, message) => queueCodex(thread, message).problem ?? null,
   async run(session, io) {
     const launched = new Date();
     const code = await startSession(session, io).exited;

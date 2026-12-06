@@ -173,7 +173,10 @@ if (command !== "__host" && (process.env.REX_BLOCK || process.env.REX_SESSION)) 
 }
 if (command === "split") split(args);
 else if (command === "__host") await host(args[0] as string, args.slice(1));
-else if (command === "block" && args[0] === "call" && args.at(-1) === "process") {
+else if (command === "block" && args[0] === "call" && args.at(-1) === "program_status") {
+  const file = join(panes, `${option(args, "-b").replace("block:fake-", "")}.status`);
+  console.log(existsSync(file) ? readFileSync(file, "utf8") : JSON.stringify({ records: [] }));
+} else if (command === "block" && args[0] === "call" && args.at(-1) === "process") {
   const pane = option(args, "-b");
   const act = takeAct("query");
   if (act.run) Bun.spawnSync(["sh", "-c", act.run]);
