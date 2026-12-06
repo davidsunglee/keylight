@@ -264,6 +264,7 @@ export interface FakeRex extends Disposable {
   screen(pane: string): string;
   /** The program status reports written to the pane's terminal, oldest first, with their text decoded. */
   statuses(pane: string): Record<string, string>[];
+  programStatus(pane: string, ...records: Record<string, string>[]): void;
   /** Ends the pane and everything running in it, as closing it in Rex would. */
   close(pane: string): void;
   /** A live pane running nothing keylight started, such as a supervisor's; `close` ends it. */
@@ -305,6 +306,7 @@ export function fakeRex(home: string): FakeRex {
       existsSync(paneFile(pane, "log"))
         ? Bun.stripANSI(readFileSync(paneFile(pane, "log"), "utf8")).replaceAll("\r\n", "\n")
         : "",
+    programStatus: (pane, ...records) => writeFileSync(paneFile(pane, "status"), JSON.stringify({ records })),
     statuses: (pane) =>
       existsSync(paneFile(pane, "log"))
         ? [...readFileSync(paneFile(pane, "log"), "utf8").matchAll(STATUS_REPORT)].map(([, body]) =>

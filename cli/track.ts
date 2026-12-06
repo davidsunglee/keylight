@@ -20,7 +20,7 @@ export interface Derived {
   state: StepState;
   /** The session the latest launch reports as, once a line names it. */
   session?: string;
-  /** How the runner concludes the step now: on its finished session, or on the person's word. */
+  /** How the runner concludes the step now, once its evidence is checked. */
   conclude?: "done" | "done-stop";
   /** A delivery ready to conclude once its hold is released, even without a live session. */
   awaitingRelease?: true;
@@ -29,7 +29,8 @@ export interface Derived {
 /** What the latest launch's session has done. */
 interface Launched {
   /** When the runner launched it, and whether with a message, which its first prompt is. */
-  launch?: { at: string; prompted: boolean };
+  launch?: Extract<StepEvent, { event: "launch" }>;
+  openingPrompt?: boolean;
   session?: string;
   /** Whether any hook has reported from it. */
   heard: boolean;
@@ -47,7 +48,7 @@ interface Launched {
   permissionPrompt?: string;
 }
 
-function launched(launch?: { at: string; prompted: boolean }): Launched {
+function launched(launch?: Launched["launch"]): Launched {
   const prompted = launch?.prompted ?? false;
   return {
     launch,
@@ -69,7 +70,10 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean) {
   session.heard = true;
   session.idle = event.event === "turn-end";
   if (event.event === "prompt") {
-    if (session.awaitingOwn) session.awaitingOwn = false;
+    if (session.awaitingOwn) {
+      session.awaitingOwn = false;
+      session.openingPrompt = Boolean(event.launch && event.session);
+    }
     // A prompt logged without saying who wrote it is counted as the person's.
     else if (event.by !== "harness") {
       // Interrupting a permission prompt fires no hook, so the person's next prompt is the first sign it was answered.
@@ -95,25 +99,35 @@ function nextLaunch(event: Extract<StepEvent, { event: "launch" }>, previous: La
 
 function readLaunches(events: StepEvent[], occurrence: string | undefined, sentBack: string | undefined) {
   let latest = launched();
-  let opened = occurrence === undefined;
+
   for (const event of events) {
     if (event.occurrence !== occurrence) continue;
     if (event.event === "launch") {
-      opened = true;
       latest = nextLaunch(event, latest);
       continue;
     }
-    if (!opened) continue;
+    if (occurrence && !latest.launch) continue;
+    if (event.launch && event.launch !== latest.launch?.launch) continue;
     latest.session ??= event.session;
     if (latest.session && event.session && event.session !== latest.session) continue;
-    const standing = sentBack === undefined || event.at > sentBack;
-    if (event.event === "exit") {
-      latest.exit = { code: event.code, at: event.at, standing };
-      // A session that has exited asks nothing, even one whose prompt the person dismissed without a hook.
-      latest.permissionPrompt = undefined;
-    } else applyHook(latest, event, standing);
+    applyObservation(latest, event, sentBack === undefined || event.at > sentBack);
   }
   return latest;
+}
+
+function applyObservation(latest: Launched, event: StepEvent, standing: boolean) {
+  if (event.event === "exit") {
+    latest.exit = { code: event.code, at: event.at, standing };
+    // A session that has exited asks nothing, even one whose prompt the person dismissed without a hook.
+    latest.permissionPrompt = undefined;
+  } else applyHook(latest, event, standing);
+}
+
+/** The current live launch only after its opening prompt reached its recorded thread. */
+export function tellLaunch(events: StepEvent[], occurrence: string, pane: string, session: string) {
+  const latest = readLaunches(events, occurrence, undefined);
+  if (latest.openingPrompt && !latest.exit && latest.launch?.pane === pane && latest.session === session)
+    return latest.launch.launch;
 }
 
 /** The state of a session that has neither concluded nor failed, before a permission request overlays it. */
@@ -146,7 +160,7 @@ function sessionEnd({ exit, finishedAt, delivered, idle }: Launched, step: Step)
 
 /**
  * The step's state at `now` from its log and what the person said in the
- * record. An affirmative answer concludes the step whatever its session did.
+ * record. An outstanding tell or fresh decision keeps the opening active.
  * A clean exit hands back an interactive step. An autonomous step requires
  * delivery, an idle or exited session, and no hold.
  */
@@ -163,6 +177,10 @@ export function deriveStepState(
   const { quitAt, endedAt, problem } = sessionEnd(latest, step);
   const held = step.mode === "headless" && heldAt !== undefined;
   const state = restingState(latest, step, held, endedAt, now);
+  if (progress.pendingTells || progress.freshAnswer) {
+    const request = latest.permissionPrompt;
+    return { state: request ? { is: "permission", request } : state, session };
+  }
   if (answer && answer.outcome !== "open") return { state, session, conclude: answer.outcome };
   if (problem) return { state: { is: "problem", problem }, session };
   const ready = endedAt !== undefined && !asksPerson(step) && (latest.idle || quitAt !== undefined);
@@ -186,6 +204,7 @@ export interface Tracking {
 export interface Tracked extends Derived {
   events: StepEvent[];
   recorded?: StepProgress;
+  submitTell?: true;
 }
 
 /**
@@ -198,13 +217,20 @@ export interface Tracked extends Derived {
 export async function trackStep({ events, name, step, record, sessionRunning, report }: Tracking): Promise<Tracked> {
   for (;;) {
     record.reload();
-    const recorded = record.step(name);
     const observed = events();
+    record.reconcileTellEvents(name, observed);
+    const recorded = record.step(name);
     const derived = deriveStepState(observed, step, recorded);
     if (derived.session && !recorded?.session?.id) record.recordSession(name, derived.session);
     if (!sameState(recorded?.state, derived.state)) record.recordState(name, derived.state, recorded);
     report(derived.state);
-    const unattended = derived.state.is !== "delivered" && !derived.awaitingRelease && !sessionRunning();
+    if (recorded?.queuedTell && sessionRunning()) return { ...derived, events: observed, recorded, submitTell: true };
+    const unattended =
+      derived.state.is !== "delivered" &&
+      !derived.awaitingRelease &&
+      !recorded?.pendingTells &&
+      !recorded?.freshAnswer &&
+      !sessionRunning();
     if (derived.conclude || derived.state.is === "problem" || unattended)
       return { ...derived, events: observed, recorded };
     await Bun.sleep(scaled(PASS_INTERVAL_MS));

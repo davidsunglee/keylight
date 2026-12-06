@@ -124,7 +124,11 @@ describe("hook payloads recorded from live sessions", () => {
     expect(HARNESSES.claude.readHook("prompt", { prompt: '<agent-message from="a1">done' })).toMatchObject({
       by: "harness",
     });
-    expect(read("codex", "prompt")).toEqual({ event: "prompt", by: "person" });
+    expect(read("codex", "prompt")).toEqual({
+      event: "prompt",
+      by: "person",
+      turn: "01a23528-c335-7102-a009-b2138442f5f3",
+    });
   });
 
   test("a Claude Code turn end counts the sub-agents and background commands still running, naming the sub-agents", () => {
@@ -134,7 +138,11 @@ describe("hook payloads recorded from live sessions", () => {
       background: 3,
       agents: ["a3197060741b0cc6a", "a22d929151d9cf19f"],
     });
-    expect(read("codex", "turn-end")).toEqual({ event: "turn-end", background: 0 });
+    expect(read("codex", "turn-end")).toEqual({
+      event: "turn-end",
+      background: 0,
+      turn: "01a23528-c335-7102-a009-b2138442f5f3",
+    });
   });
 
   test("a permission request and its finished tool call name the same request, in either harness", () => {

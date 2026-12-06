@@ -5,9 +5,9 @@
 // status the runner wrote to its pane's terminal.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eventReader } from "../events";
+import { eventReader, recordHook } from "../events";
 import { splitPane } from "../rex";
 import type { Move } from "./fakes/harness";
 import { readRecord, statusFacts, stepRecords, writeRecord, writeWorkflows } from "./run-support";
@@ -576,3 +576,60 @@ describe.serial("interruptions", () => {
     30_000,
   );
 });
+
+test("a tell wins the autonomous conclusion lock while the runner is checking evidence", async () => {
+  using repo = tempRepo({ tasks: ["demo"] });
+  const check = [
+    'cd "$KEYLIGHT_TASK_FOLDER"',
+    "mkdir delivered 2>/dev/null && exit 0",
+    "if mkdir checking 2>/dev/null; then",
+    "  for i in $(seq 1 300); do test -f checked && exit 0; sleep 0.05; done",
+    "  exit 1",
+    "fi",
+  ].join("\n");
+  using fixture = supervised(
+    repo,
+    `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\nsteps:\n  ${STEP}:\n    check: |\n      ${check.replaceAll("\n", "\n      ")}\n`,
+  );
+  const { harness, rex } = fixture;
+  const folder = repo.folder("demo");
+  harness.plan({
+    [STEP]: [
+      {
+        session: [
+          { hook: "prompt" },
+          { write: DOCUMENT },
+          { run: "keylight step deliver" },
+          { hook: "turn-end" },
+          STAYS,
+        ],
+      },
+    ],
+  });
+  await keylight("step", "open");
+  await eventually(() => existsSync(join(folder, "checking")), "the automatic evidence check");
+  rex.programStatus(PANE, { app: "codex", state: "done" });
+  expect((await keylight("step", "tell", STEP, "More work")).code).toBe(0);
+  const doc = join(folder, Object.keys(DOCUMENT)[0]!);
+  unlinkSync(doc);
+  for (const answer of ["done", "done-stop"]) {
+    expect((await keylight("step", "answer", answer)).stdout).toContain("fresh completion answer");
+  }
+  rex.programStatus(PANE, { app: "codex", state: "blocked", kind: "permission" });
+  rex.plan([], [{ run: `touch "${folder}/resampled"` }]);
+  writeFileSync(join(folder, "checked"), "");
+  await eventually(() => existsSync(join(folder, "resampled")), "the runner to recheck the pane");
+  expect(readRecord(repo).tellHistory(STEP)[0]?.state).toBe("waiting");
+  expect((await keylight("step", "tell", STEP, "second")).stderr).toContain("permission dialog");
+  rex.programStatus(PANE, { app: "codex", state: "done" });
+  const sent = await eventually(() => harness.launches().find((l) => l.argv[0] === "queue"), "tell submission");
+  expect(stepRecords(repo)[STEP]).toMatchObject({ status: "open", freshAnswer: true, pendingTells: true });
+  const payload = JSON.stringify({ session_id: "codex-thread", turn_id: "follow-up", prompt: sent.argv.at(-1) });
+  recordHook("prompt", payload, harness.launches()[0]!.env);
+  recordHook("turn-end", payload, harness.launches()[0]!.env);
+  await eventually(() => readRecord(repo).tellHistory(STEP)[0]?.state === "turn ended", "the tell turn");
+  expect((await keylight("step", "answer", "done-stop")).stderr).toContain("not finished");
+  writeFileSync(doc, "# Complete again\n");
+  expect((await keylight("step", "answer", "done-stop")).code).toBe(0);
+  await eventually(() => readRecord(repo).isDone(STEP), "the fresh decision");
+}, 30_000);

@@ -6,9 +6,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type HookObservation, isHookKind, stepHarness } from "./harness";
-import { withRecordLock } from "./record";
+import { TaskRecord, withRecordLock } from "./record";
 
-export type Observation = { occurrence?: string } & (
+export type Observation = { occurrence?: string; launch?: string } & (
   | {
       event: "launch";
       session?: string;
@@ -126,7 +126,13 @@ export function recordHook(kind: string, payload: string, env: Record<string, st
   } catch {
     // Hooks that need no payload to identify the event still report it.
   }
-  const observation = harness.readHook(kind, parsed);
-  if (observation) appendEvent(folder, step, { ...observation, occurrence: env.KEYLIGHT_STEP_OCCURRENCE });
+  const occurrence = env.KEYLIGHT_STEP_OCCURRENCE;
+  const launch = env.KEYLIGHT_STEP_LAUNCH;
+  const matchTell = (session: string, message: string) =>
+    occurrence && launch && message.startsWith("A note from the user for this step [tell ")
+      ? TaskRecord.open(folder)?.matchTell(step, occurrence, launch, session, message)
+      : undefined;
+  const observation = harness.readHook(kind, parsed, matchTell);
+  if (observation) appendEvent(folder, step, { ...observation, occurrence, launch });
   return null;
 }

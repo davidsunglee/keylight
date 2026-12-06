@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eventReader } from "../events";
+import { eventReader, recordHook } from "../events";
 import type { Move } from "./fakes/harness";
 import { done, readRecord, statusFacts, stepRecords, valueAfter, writeRecord } from "./run-support";
 import { delivers, stillPending, supervised } from "./supervised-support";
@@ -436,4 +436,67 @@ describe.serial("supervisors", () => {
     expect(await wait()).toEqual({ code: 0, stdout: "demo: the pair workflow is finished.\n", stderr: "" });
     expect(rex.alive("block:fake-2")).toBe(true);
   }, 30_000);
+});
+
+describe.serial("a tell racing completion", () => {
+  test.each(["done", "done-stop"] as const)(
+    "a full tell turn during the %s evidence check requires a fresh answer",
+    async (outcome) => {
+      using repo = tempRepo({ tasks: ["demo"] });
+      const check = [
+        'cd "$KEYLIGHT_TASK_FOLDER"',
+        "if mkdir checking 2>/dev/null; then",
+        "  for i in $(seq 1 300); do test -f checked && exit 0; sleep 0.05; done",
+        "  exit 1",
+        "fi",
+      ].join("\n");
+      using fixture = supervised(
+        repo,
+        `${TWO}profiles:\n  default:\n    "*": { harness: codex }\nsteps:\n  tdd:\n    confirm: false\n    check: |\n      ${check.replaceAll("\n", "\n      ")}\n`,
+      );
+      const { harness, rex } = fixture;
+      const folder = repo.folder("demo");
+      harness.plan({
+        tdd: [{ session: [{ hook: "prompt" }, { hook: "turn-end" }] }, { session: [{ hook: "prompt" }, STAYS] }],
+      });
+      expect((await keylight("step", "open")).code).toBe(0);
+      await eventually(() => stepRecords(repo).tdd?.state?.is === "waiting", "the idle step");
+      rex.programStatus("block:fake-1", { app: "codex", state: "done" });
+      writeFileSync(join(folder, "03-tdd-demo.md"), "# TDD\n");
+      const answer = spawnKeylight(["step", "answer", outcome]);
+      await eventually(() => existsSync(join(folder, "checking")), "the affirmative evidence check");
+      expect((await keylight("step", "tell", "tdd", "revise this")).code).toBe(0);
+      const sent = await eventually(
+        () => harness.launches().find((l) => l.argv[0] === "queue"),
+        "a native send during the check",
+      );
+      const env = harness.launches()[0]!.env;
+      const payload = { session_id: "codex-thread", turn_id: "revision", prompt: sent.argv.at(-1) };
+      recordHook("prompt", JSON.stringify(payload), env);
+      recordHook("turn-end", JSON.stringify(payload), env);
+      await eventually(
+        () => readRecord(repo).tellHistory("tdd")[0]?.state === "turn ended",
+        "a complete revision turn",
+      );
+      writeFileSync(join(folder, "checked"), "");
+      expect((await answer).stdout).toContain("fresh completion answer");
+      expect(stepRecords(repo).tdd).toMatchObject({ status: "open", freshAnswer: true });
+      rex.close("block:fake-1");
+      await eventually(() => !rex.alive("block:fake-1"), "the runner to exit");
+      expect((await keylight("step", "open")).code).toBe(0);
+      await eventually(() => {
+        const resumed = harness.launches().find((l) => l.argv[0] === "resume");
+        return (
+          resumed &&
+          eventReader(folder, "tdd")().some(
+            (e) => e.launch === resumed.env.KEYLIGHT_STEP_LAUNCH && e.event === "prompt",
+          )
+        );
+      }, "the replacement runner's opening prompt");
+      expect(stepRecords(repo).tdd?.freshAnswer).toBe(true);
+      expect((await keylight("step", "answer", outcome)).code).toBe(0);
+      await eventually(() => readRecord(repo).isDone("tdd"), "a fresh affirmative answer");
+    },
+    30_000,
+  );
 });

@@ -87,7 +87,7 @@ Copying an earlier task's documents, up to a named document kind from before the
 _Avoid_: import, fork
 
 **Task record**:
-What keylight keeps about a task's progress that its documents cannot show: its workflow, profile, checkouts, base commit, step progress, the person's answers, notes, the pane whose runner drives it, the pane of its retained session, the panes of reopened sessions, and its supervisor's pane with what that supervisor was last told.
+What keylight keeps about a task's progress that its documents cannot show: its workflow, profile, checkouts, base commit, step progress, the person's answers, notes, tells and their submission attempts, the pane whose runner drives it, the pane of its retained session, the panes of reopened sessions, and its supervisor's pane with what that supervisor was last told.
 _Avoid_: state
 
 **Run**:
@@ -146,6 +146,12 @@ The first message a new session receives: the skill to run, the step's prompt, a
 
 **Note**:
 A line a person leaves for the next session of a later step, delivered in a new session's opening message or as a resumed session's first message. A step's notes accumulate and arrive together, in the order given.
+
+**Tell**:
+An instruction the person sends through the supervisor to an open step. The task record keeps its exact words, acceptance time and step occurrence.
+
+**Submission attempt**:
+One attempt by the runner to give a tell or group of tells to a step's session. Its reference links the submitted words to the observed foreground turn.
 
 **Reopen**:
 To resume a step's recorded session in a further pane, outside the run, with `keylight step reopen`; the task's progress does not change.

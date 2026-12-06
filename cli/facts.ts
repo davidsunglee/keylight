@@ -34,6 +34,8 @@ interface StepFacts {
   launch?: string;
   /** The notes kept for the step that no session has taken, oldest first, a done step's included. */
   notes?: string[];
+  tells?: ReturnType<TaskRecord["tellHistory"]>;
+  freshAnswer?: true;
 }
 
 interface TaskFacts {
@@ -100,6 +102,9 @@ function stepFacts(
   else facts.launch = launchLabel(resolved, record.folder, problems);
   const notes = record.notes(name);
   if (notes.length) facts.notes = notes;
+  const tells = record.tellHistory(name);
+  if (tells.length) facts.tells = tells;
+  if (recorded?.freshAnswer) facts.freshAnswer = true;
   return facts;
 }
 
