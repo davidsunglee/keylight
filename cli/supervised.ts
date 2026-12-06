@@ -402,12 +402,34 @@ function sampleTell(record: TaskRecord, name: string, events: ReturnType<typeof 
   };
 }
 
-export function tellStep(config: Config, settings: Settings, named: string | undefined, name: string, words: string) {
-  if (!words.trim()) throw new TaskError("a tell needs some text.");
+export function tellStep(
+  config: Config,
+  settings: Settings,
+  named: string | undefined,
+  name: string,
+  instruction: string | { action: "resend" | "dismiss"; ref: string },
+) {
   const repo = currentRepo();
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
   const record = TaskRecord.open(folder);
+  if (typeof instruction !== "string") {
+    if (!record) throw new TaskError(`No tell attempt ${instruction.ref} was recorded for ${name}.`);
+    console.log(record.resolveTellAttempt(name, instruction.ref, instruction.action, eventReader(folder, name)));
+    return 0;
+  }
+  return acceptLiveTell(record, settings, folder, task, name, instruction);
+}
+
+function acceptLiveTell(
+  record: TaskRecord | null,
+  settings: Settings,
+  folder: string,
+  task: string,
+  name: string,
+  words: string,
+) {
+  if (!words.trim()) throw new TaskError("a tell needs some text.");
   const workflow = record?.resolved(settings) ?? resolveWorkflow(settings, settings.default, settings.profile);
   const resolved = workflow.steps.find((candidate) => candidate.name === name);
   if (!resolved) throw new TaskError(`"${name}" is not a step of the ${workflow.workflow} workflow.`);
@@ -709,7 +731,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const { name, launch, session, ctx, step } = run;
   const { record } = ctx;
   const events = eventReader(ctx.folder, name);
-  record.reconcileTellEvents(name, events());
+  record.recoverTellAttempts(name, events);
   const previous = run.fresh ? undefined : record.step(name);
   const replayed = recoverOpenStep(run, previous, events);
   const first = firstLaunch(run, previous, replayed);
@@ -786,7 +808,7 @@ async function submitWaitingTell(
   const record = run.ctx.record;
   const sample = sampleTell(record, run.name, events, tracked);
   if (sample.canSubmit && sample.target.launch === live?.launch) {
-    const attempt = record.claimTellAttempt(sample.target, sample.stillReady);
+    const attempt = record.claimTellAttempt(sample.target, () => (sample.stillReady() ? tracked.events : undefined));
     if (attempt) {
       record.tellReceipt(attempt.ref, sample.harness.submitTell(sample.target.session, attempt.message));
       return;

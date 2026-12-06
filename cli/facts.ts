@@ -9,6 +9,7 @@ import { splitFrontmatter } from "../core/frontmatter";
 import type { Config } from "./config";
 import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
+import { stepEventReader } from "./events";
 import { HARNESSES } from "./harness";
 import { documentedSteps, TaskRecord } from "./record";
 import { paneLivenessOnce } from "./rex";
@@ -175,7 +176,10 @@ export function printStatus(config: Config, settings: Settings, named: string | 
   const task = currentTask(repo, named);
   const record = TaskRecord.open(taskFolder(repo, config, task));
   if (!record) printFacts({ task, started: false, next: ["keylight task run [--workflow NAME]"] });
-  else printFacts(taskFacts(task, record, settings));
+  else {
+    record.reconcileOutstandingTells(stepEventReader(record.folder));
+    printFacts(taskFacts(task, record, settings));
+  }
   return 0;
 }
 

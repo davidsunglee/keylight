@@ -272,6 +272,90 @@ describe("TaskRecord", () => {
 });
 
 describe("tell claims belong to one supervised opening", () => {
+  test.each(["resend", "dismiss"] as const)("a late observation wins the race with %s", (action) => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    const name = "tdd";
+    const pane = "block:runner";
+    const runner = record.takeRunner(pane, () => null);
+    record.openStep(name, { harness: "codex", id: "thread" }, { pane });
+    const target = {
+      step: name,
+      occurrence: record.step(name)!.occurrence!,
+      session: "thread",
+      pane,
+      since: runner.since,
+      launch: "a",
+    };
+    record.acceptTell(target, "Use the sample.", () => true);
+    const { ref } = record.claimTellAttempt(target, () => [])!;
+    const prompt = { ...target, event: "prompt", at: "1", ref, turn: "the-turn" };
+    const stop = { ...prompt, event: "turn-end", at: "2" };
+    record.tellReceipt(ref, { receipt: "uncertain" });
+    expect(() => record.resolveTellAttempt(name, ref, action, () => [prompt])).toThrow("has since started turn");
+    expect(record.tellHistory(name)[0]).toMatchObject({ turn: prompt.turn, state: "turn started" });
+    expect(record.tellHistory(name)[0]?.decision).toBeUndefined();
+    expect(() => record.resolveTellAttempt(name, ref, action, () => [prompt, stop])).toThrow("turn ended");
+    expect(record.step(name)?.pendingTells).toBeUndefined();
+  });
+
+  test("an uncertainty wake in flight cannot acknowledge a later turn end", () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    const step = "tdd";
+    const pane = "block:runner";
+    const since = record.takeRunner(pane, () => null).since;
+    record.recordSupervisor("supervisor", () => null);
+    record.openStep(step, { harness: "codex", id: "thread" }, { pane });
+    const target = { step, occurrence: record.step(step)!.occurrence!, session: "thread", pane, since, launch: "a" };
+    record.acceptTell(target, "Keep these words.", () => true);
+    const { ref } = record.claimTellAttempt(target, () => [])!;
+    const prompt = { ...target, event: "prompt", at: "1", ref, turn: "the-turn" };
+    const exit = { occurrence: target.occurrence, launch: "a", event: "exit", at: "2" };
+    record.reconcileTellEvents(step, [prompt, exit]);
+    expect(record.tellHistory(step)[0]).toMatchObject({ state: "turn end uncertain", turn: prompt.turn });
+    expect(record.nextTellReport).toMatchObject({ ref, outcome: "uncertain" });
+    expect(record.claimTellReport("supervisor", ref, "uncertain")).toBeDefined();
+    const stop = { ...prompt, at: "3", event: "turn-end" };
+    record.reconcileTellEvents(step, [prompt, exit, stop]);
+    record.finishTellReport("supervisor", ref, "uncertain", true);
+    expect(record.nextTellReport).toMatchObject({ ref, outcome: "turn-ended" });
+    expect(record.claimTellReport("supervisor", ref, "uncertain")).toBeUndefined();
+  });
+
+  test("the resend claim follows an original start observed after authorization", () => {
+    using folder = tempDir();
+    const record = TaskRecord.create(folder.path, TARGET, settings)!;
+    const pane = "block:runner";
+    const runner = record.takeRunner(pane, () => null);
+    const step = "research";
+    record.openStep(step, { harness: "codex", id: "thread" }, { pane });
+    const target = {
+      step,
+      pane,
+      occurrence: record.step(step)!.occurrence!,
+      launch: "a",
+      since: runner.since,
+      session: "thread",
+    };
+    record.acceptTell(target, "First.", () => true);
+    const { ref } = record.claimTellAttempt(target, () => [])!;
+    record.tellReceipt(ref, { receipt: "uncertain", problem: "lost queue response" });
+    const authorized = record.resolveTellAttempt(step, ref, "resend", () => []);
+    record.acceptTell(target, "Second.", () => true);
+    const prompt = { ...target, event: "prompt", at: "1", ref, turn: "original" };
+    const matched = () => [prompt];
+    expect(record.claimTellAttempt(target, matched)).toBeUndefined();
+    expect(record.nextTellReport).toMatchObject({ outcome: "following", ref });
+    expect(record.resolveTellAttempt(step, ref, "resend", matched)).toBe(authorized);
+    expect(record.tellHistory(step)[0]?.decision).toMatchObject({ action: "resend", following: true });
+    expect(record.step(step)?.activeAttempt).toBe(ref);
+    const next = record.claimTellAttempt(target, () => [prompt, { ...prompt, event: "turn-end", at: "2" }]);
+    expect(next?.message).toEndWith("\nSecond.");
+    expect(record.tellHistory(step)[0]).toMatchObject({ ref, turn: "original", state: "turn ended" });
+    expect(record.nextTellReport).toMatchObject({ outcome: "turn-ended", ref });
+  });
+
   test("queue uncertainty survives recovery and neither a different launch nor an unrelated stop releases it", () => {
     using folder = tempDir();
     const name = "tdd";
@@ -284,10 +368,10 @@ describe("tell claims belong to one supervised opening", () => {
     const words = "Ask about the fixture.";
     expect(() => record.acceptTell(target, words, () => false)).toThrow("opening changed");
     const id = record.acceptTell(target, words, () => true);
-    expect(record.claimTellAttempt(target, () => false)).toBeUndefined();
-    const attempt = record.claimTellAttempt(target, () => true)!;
+    expect(record.claimTellAttempt(target, () => undefined)).toBeUndefined();
+    const attempt = record.claimTellAttempt(target, () => [])!;
     expect(record.tellHistory(name)[0]).toMatchObject({ id, state: "uncertain" });
-    expect(record.claimTellAttempt(target, () => true)).toBeUndefined();
+    expect(record.claimTellAttempt(target, () => [])).toBeUndefined();
     for (const receipt of ["uncertain", "failed"] as const) {
       record.tellReceipt(attempt.ref, { receipt, problem: "queue stopped" });
       expect(record.tellHistory(name)[0]).toMatchObject({ ref: attempt.ref, state: receipt, problem: "queue stopped" });
@@ -321,7 +405,7 @@ describe("tell claims belong to one supervised opening", () => {
     replacement.finishStep(name);
     replacement.openStep(name, { harness: "codex", id: "thread" }, { pane });
     expect(() => record.acceptTell(target, words, () => true)).toThrow("opening changed");
-    expect(record.claimTellAttempt(target, () => true)).toBeUndefined();
+    expect(record.claimTellAttempt(target, () => [])).toBeUndefined();
     expect(replacement.tellHistory(name)).toHaveLength(1);
     expect(replacement.step(name)?.pendingTells).toBeUndefined();
   });

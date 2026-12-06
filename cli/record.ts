@@ -4,14 +4,20 @@
 // A caller passes the settings it has to resolve the workflow. An open
 // supervised step keeps the session mode it opened with.
 
-import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { withRecordLock } from "../core/record-lock";
 import {
   applyObservations,
   claimWaitingTells,
+  decideAttempt,
+  nextTellOutcome,
   observedAttempts,
+  pendingDecisionRef,
+  type TellDecision,
   type TellHistory,
   type TellObservation,
+  type TellOutcome,
   type TellTarget,
   tellMessage,
   tellProgress,
@@ -29,12 +35,6 @@ import {
 } from "./settings";
 
 const RECORD_FILE = ".keylight.json";
-const LOCK_FILE = ".keylight.lock";
-/**
- * A lock is held for one read and write, with at most one step's event log read
- * between them. One this old belongs to a process that died holding it.
- */
-const LOCK_ABANDONED_MS = 1000;
 
 export interface StepSession {
   harness: Launch["harness"];
@@ -272,35 +272,6 @@ function forgetReopened(stored: Stored, step: string) {
   stored.reopened = Object.keys(others).length ? others : undefined;
 }
 
-/** Runs `action` holding the folder's lock, which every change to the record takes for its read and write. */
-export function withRecordLock<T>(folder: string, action: () => T): T {
-  const lock = join(folder, LOCK_FILE);
-  for (;;) {
-    try {
-      closeSync(openSync(lock, "wx"));
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      if (lockAge(lock) > LOCK_ABANDONED_MS) rmSync(lock, { force: true });
-      else Bun.sleepSync(2);
-    }
-  }
-  try {
-    return action();
-  } finally {
-    rmSync(lock, { force: true });
-  }
-}
-
-/** How long ago the lock was taken; 0 when it has just been released. */
-function lockAge(lock: string): number {
-  try {
-    return Date.now() - statSync(lock).mtimeMs;
-  } catch {
-    return 0;
-  }
-}
-
 /** Throws a ConfigError naming the workflow or profile the settings do not define. */
 export function checkTarget(settings: Settings, { workflow, profile }: Target): ResolvedWorkflow {
   const resolved = resolveWorkflow(settings, workflow, profile);
@@ -475,7 +446,10 @@ export class TaskRecord {
 
   /** Reads the record again, for what another process has changed since. */
   reload() {
-    if (!this.dryRun) this.stored = readStored(this.folder) ?? this.stored;
+    if (this.dryRun) return true;
+    const stored = readStored(this.folder);
+    if (stored) this.stored = stored;
+    return !!stored;
   }
 
   /** The task's workflow under its profile, by the settings given. */
@@ -599,14 +573,36 @@ export class TaskRecord {
     return id;
   }
 
-  claimTellAttempt(target: TellTarget, stillReady: () => boolean) {
+  claimTellAttempt(target: TellTarget, readyEvents: () => TellObservation[] | undefined) {
     let claimed: { ref: string; message: string } | undefined;
     this.change((stored) => {
-      if (!matchesTarget(stored, target) || !stillReady()) return false;
+      const events = readyEvents();
+      if (!matchesTarget(stored, target) || !events) return false;
+      const observations = observedAttempts(stored.tellAttempts, target.step, events);
+      applyObservations(stored.tellAttempts, observations);
       claimed = claimWaitingTells(stored, target);
-      return !!claimed;
+      return !!claimed || observations.size > 0;
     });
     return claimed;
+  }
+
+  resolveTellAttempt(name: string, ref: string, action: TellDecision, readEvents: () => TellObservation[]) {
+    let result!: ReturnType<typeof decideAttempt>;
+    this.change((stored) => {
+      const attemptRef = ref.replace(/\/2$/, "");
+      const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === attemptRef && attempt.step === name);
+      if (!attempt) throw new TaskError(`No tell attempt ${ref} was recorded for ${name}.`);
+      const opening = stored.steps[name];
+      if (opening?.status !== "open" || opening.occurrence !== attempt.occurrence)
+        throw new TaskError(`Tell attempt ${ref} belongs to a previous opening of ${name}.`);
+      const before = attempt.turn;
+      applyObservations(stored.tellAttempts, observedAttempts([attempt], name, readEvents()));
+      if (!before && attempt.turn && !attempt.endedAt && !attempt.decision)
+        result = { problem: `Tell attempt ${ref} has since started turn ${attempt.turn}. Check its status.` };
+      else result = decideAttempt(attempt, ref, action, now());
+    });
+    if (result.problem) throw new TaskError(result.problem);
+    return result.message!;
   }
 
   tellReceipt(ref: string, result: { receipt: "queued" | "failed" | "uncertain"; problem?: string }) {
@@ -633,19 +629,35 @@ export class TaskRecord {
     if (message === tellMessage(ref, words)) return ref;
   }
 
-  private reconciled?: { name: string; events: TellObservation[]; count: number };
+  private reconciled = new Map<string, { events: TellObservation[]; count: number }>();
+
+  reconcileOutstandingTells(read: (name: string) => TellObservation[]) {
+    const steps = new Set<string>();
+    for (const attempt of this.stored.tellAttempts ?? []) if (!attempt.endedAt) steps.add(attempt.step);
+    for (const name of steps) this.reconcileTellEvents(name, read(name));
+  }
+
+  recoverTellAttempts(name: string, read: () => TellObservation[]) {
+    if (!this.stored.tellAttempts?.some((attempt) => attempt.step === name && !attempt.endedAt)) return;
+    this.change((stored) => {
+      applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, read()));
+      for (const attempt of stored.tellAttempts ?? []) {
+        if (attempt.step === name && !attempt.endedAt) attempt.lostLaunch = true;
+      }
+    });
+  }
 
   reconcileTellEvents(name: string, events: TellObservation[]) {
     const count = this.stored.tellAttempts?.length ?? 0;
     if (!count) return;
-    const last = this.reconciled;
-    const sameAttempts = last?.name === name && last.count === count;
+    const last = this.reconciled.get(name);
+    const sameAttempts = last?.count === count;
     if (sameAttempts && last.events === events) return;
     const from = sameAttempts && last.events.length < events.length ? last.events.length : 0;
-    this.reconciled = { name, events, count };
+    this.reconciled.set(name, { events, count });
     const evidence = events
       .slice(from)
-      .filter((e) => (e.event === "prompt" && e.ref) || (e.event === "turn-end" && e.turn));
+      .filter((e) => (e.event === "prompt" && e.ref) || (e.event === "turn-end" && e.turn) || e.event === "exit");
     if (!evidence.length) return;
     const updates = observedAttempts(this.stored.tellAttempts, name, evidence);
     if (updates.size) this.change((stored) => applyObservations(stored.tellAttempts, updates));
@@ -826,16 +838,20 @@ export class TaskRecord {
   }
 
   get nextTellReport() {
-    return this.stored.tellAttempts?.find((attempt) => attempt.endedAt && attempt.reported !== "turn-ended");
+    for (const attempt of this.stored.tellAttempts ?? []) {
+      const outcome = nextTellOutcome(attempt);
+      if (outcome) return { ...attempt, outcome, decisionRef: pendingDecisionRef(attempt) };
+    }
+    return undefined;
   }
 
-  claimTellReport(pane: string, ref: string, session?: string) {
+  claimTellReport(pane: string, ref: string, outcome: TellOutcome, session?: string) {
     let claimed: { freshAnswer: boolean } | undefined;
     this.change((stored) => {
       const supervisor = stored.supervisor;
       if (!isSupervisor(supervisor, pane, session) || processIsAlive(stored.tellReporter)) return false;
       const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
-      if (!attempt?.endedAt || attempt.reported === "turn-ended") return false;
+      if (!attempt || nextTellOutcome(attempt) !== outcome) return false;
       const opening = openingIn(stored, attempt.step);
       const freshAnswer = Boolean(
         opening?.freshAnswer &&
@@ -849,14 +865,24 @@ export class TaskRecord {
     return claimed;
   }
 
-  finishTellReport(pane: string, ref: string, delivered: boolean, session?: string, freshCondition?: string) {
+  finishTellReport(
+    pane: string,
+    ref: string,
+    outcome: TellOutcome,
+    delivered: boolean,
+    session?: string,
+    freshCondition?: string,
+  ) {
     this.change((stored) => {
       const supervisor = stored.supervisor;
       if (stored.tellReporter !== process.pid) return false;
       stored.tellReporter = undefined;
       if (!delivered) return;
       const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
-      if (attempt) attempt.reported = "turn-ended";
+      if (attempt) {
+        const reported = Array.isArray(attempt.reported) ? attempt.reported : [];
+        attempt.reported = [...reported, outcome];
+      }
       if (freshCondition && sameRecipient(supervisor, pane, session)) supervisor.told = freshCondition;
     });
   }

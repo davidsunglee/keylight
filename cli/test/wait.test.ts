@@ -4,11 +4,11 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent } from "../events";
+import { appendEvent, eventReader } from "../events";
 import type { StepState, TaskRecord } from "../record";
 import { loadSettings } from "../settings";
 import { taskCondition } from "../wait";
-import { done, readRecord, writeRecord, writeWorkflows } from "./run-support";
+import { done, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
 import { stillPending } from "./supervised-support";
 import {
   eventually,
@@ -387,6 +387,87 @@ describe.serial("keylight task wait", () => {
     }
   }, 15_000);
 
+  test.each(["resend", "dismiss", "stop before decision", "stop before resend claim"] as const)(
+    "the qualified missing-end decision survives old retries and late evidence: %s",
+    async (scenario) => {
+      using repo = tempRepo({ tasks: ["demo"] });
+      using rex = fakeRex(repo.home);
+      using _pane = inSupervisor();
+      const record = supervisedTask(repo, rex);
+      const step = "research";
+      const session = "step-thread";
+      const { pane, since } = record.runner!;
+      const occurrence = record.step(step)!.occurrence!;
+      const target = { step, pane: pane!, since, occurrence, launch: "first", session };
+      record.recordSession(step, session);
+      const words = ["Check the fixture.", "Also cover the empty case."];
+      const ids = words.map((text) => record.acceptTell(target, text, () => true));
+      const read = eventReader(record.folder, step);
+      const { ref } = record.claimTellAttempt(target, read)!;
+      const qualified = `${ref}/2`;
+      const decide = (ref: string, action: string) =>
+        keylight("step", "tell", step, `--${action}`, ref, "--task", "demo");
+      record.tellReceipt(ref, { receipt: "uncertain" });
+      expect((await decide(qualified, "resend")).stderr).toContain("no outstanding decision");
+      expect((await keylight("task", "wait")).stdout).toContain(`dismiss tell attempt ${ref}.`);
+      const first = await decide(ref, "resend");
+      expect(first.code).toBe(0);
+      const turn = { launch: target.launch, occurrence, session, turn: "native-turn" };
+      appendEvent(record.folder, step, { event: "prompt", ...turn, ref, by: "harness" });
+      expect(record.claimTellAttempt(target, read)).toBeUndefined();
+      expect((await keylight("task", "wait")).stdout).toContain("Following that turn");
+      expect((await decide(qualified, "dismiss")).stderr).toContain("no outstanding decision");
+      appendEvent(record.folder, step, { event: "exit", ...turn, code: 1 });
+      const report = (await keylight("task", "wait")).stdout;
+      for (const value of [qualified, turn.turn, ...words, ...ids]) expect(report).toContain(value);
+      expect((await statusFacts()).steps[0].tells[0]).toMatchObject({
+        ref,
+        decisionRef: qualified,
+        state: "turn end uncertain",
+      });
+      expect(await decide(ref, "resend")).toEqual(first);
+      expect((await decide(ref, "dismiss")).stderr).toContain("already has a resend decision");
+      expect(record.claimTellAttempt(target, read)).toBeUndefined();
+      const stop = () => appendEvent(record.folder, step, { event: "turn-end", ...turn, background: 0 });
+      if (scenario === "stop before decision") {
+        stop();
+        expect((await decide(qualified, "dismiss")).stderr).toContain("turn ended");
+        expect((await keylight("task", "wait")).stdout).toContain(`${ref} ended`);
+        expect(readRecord(repo).step(step)?.pendingTells).toBeUndefined();
+        return;
+      }
+      const action = scenario === "dismiss" ? "dismiss" : "resend";
+      const second = await decide(qualified, action);
+      expect(second.code).toBe(0);
+      expect(second.stdout).toContain(qualified);
+      expect(await decide(qualified, action)).toEqual(second);
+      expect((await decide(qualified, action === "resend" ? "dismiss" : "resend")).stderr).toContain(
+        `already has a ${action} decision`,
+      );
+      if (scenario === "stop before resend claim") stop();
+      const retry = record.claimTellAttempt({ ...target, launch: "replacement" }, read);
+      if (scenario === "resend") {
+        expect(retry?.ref).not.toBe(ref);
+        expect(retry?.message).toBe(`A note from the user for this step [tell ${retry?.ref}]:\n${words.join("\n\n")}`);
+      } else {
+        expect(retry).toBeUndefined();
+        expect(record.step(step)?.pendingTells).toBeUndefined();
+      }
+      if (scenario !== "stop before resend claim") stop();
+      expect((await keylight("task", "wait")).stdout).toContain(`${ref} ended`);
+      expect(await decide(ref, "resend")).toEqual(first);
+      expect(await decide(qualified, action)).toEqual(second);
+      const tell = (await statusFacts()).steps[0].tells[0];
+      expect(tell.attempts?.[0] ?? tell).toMatchObject({
+        ref,
+        state: "turn ended",
+        decision: { action: "resend", following: true },
+        turnEndDecision: { ref: qualified, action, ...(retry && { resendRef: retry.ref }) },
+      });
+      expect(readRecord(repo).step(step)?.activeAttempt).toBe(retry?.ref);
+    },
+  );
+
   test("a grouped report survives hand-off, a failed wake and a waiter dying before acknowledgment", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using rex = fakeRex(repo.home);
@@ -405,7 +486,7 @@ describe.serial("keylight task wait", () => {
       session: "step-thread",
     };
     const ids = ["First.", "Second."].map((word) => record.acceptTell(target, word, () => true));
-    const { ref } = record.claimTellAttempt(target, () => true)!;
+    const { ref } = record.claimTellAttempt(target, () => [])!;
     const turn = { ...target, turn: "tell-turn", at: new Date().toISOString() };
     record.reconcileTellEvents("research", [
       { ...turn, event: "prompt", ref },
@@ -441,7 +522,7 @@ describe.serial("keylight task wait", () => {
       await eventually(() => harness.launches().length === 3, "the replacement waiter to retry the wake");
       record.recordSupervisor("block:replacement", () => null, "codex:replacement");
       using _takeover = scopedEnv({ REX_BLOCK: "block:replacement", CODEX_THREAD_ID: "replacement" });
-      expect(record.claimTellReport("block:replacement", ref, "codex:replacement")).toBeUndefined();
+      expect(record.claimTellReport("block:replacement", ref, "turn-ended", "codex:replacement")).toBeUndefined();
       harness.cue("acknowledge");
       const results = await Promise.all([first, retry]);
       expect(results.filter((out) => out.code === 0).map((out) => out.stdout)).toEqual([failed.stdout]);
@@ -480,7 +561,7 @@ describe.serial("keylight task wait", () => {
       session,
     };
     const id = record.acceptTell(target, "Check the fixture.", () => true);
-    const attempt = record.claimTellAttempt(target, () => true)!;
+    const attempt = record.claimTellAttempt(target, () => [])!;
     const turn = { ...target, ref: attempt.ref, turn: "turn", at: new Date().toISOString() };
     const queued = [{ ...turn, event: "prompt" }];
     const ended = [...queued, { ...turn, event: "turn-end" }];
@@ -504,8 +585,8 @@ describe.serial("keylight task wait", () => {
           expect(conditionOf(repo, () => true)).toBeNull();
           record.recordState(name, { is: "delivered", at: turn.at });
           expect(conditionOf(repo, () => true)).toBeNull();
-          expect(record.claimTellReport(SUPERVISOR, attempt.ref)).toEqual({ freshAnswer: false });
-          record.finishTellReport(SUPERVISOR, attempt.ref, false);
+          expect(record.claimTellReport(SUPERVISOR, attempt.ref, "turn-ended")).toEqual({ freshAnswer: false });
+          record.finishTellReport(SUPERVISOR, attempt.ref, "turn-ended", false);
           return "missing evidence";
         },
       ),
@@ -513,9 +594,9 @@ describe.serial("keylight task wait", () => {
     record.recordState(name, { is: "stalled" });
     const previous = "codex:previous";
     record.recordSupervisor(SUPERVISOR, () => null, previous);
-    expect(record.claimTellReport(SUPERVISOR, attempt.ref, previous)).toEqual({ freshAnswer: true });
+    expect(record.claimTellReport(SUPERVISOR, attempt.ref, "turn-ended", previous)).toEqual({ freshAnswer: true });
     record.recordSupervisor(SUPERVISOR, () => null);
-    record.finishTellReport(SUPERVISOR, attempt.ref, true, previous, `research:fresh-answer:${id}`);
+    record.finishTellReport(SUPERVISOR, attempt.ref, "turn-ended", true, previous, `research:fresh-answer:${id}`);
     expect(record.nextTellReport).toBeUndefined();
     expect(record.supervisor?.told).toBeUndefined();
     expect((await keylight("task", "wait")).stdout).toContain(

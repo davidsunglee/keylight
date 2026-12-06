@@ -12,10 +12,136 @@ const profile = 'profiles:\n  default:\n    "*": { harness: codex }\n';
 const tell = (text: string) => keylight("step", "tell", step, "--task", "demo", "--", text);
 
 describe.serial("telling the foreground step", () => {
+  for (const interrupted of ["waiting", "claimed", "started"] as const) {
+    test(`replacement reconciles a ${interrupted} group before submitting or asking the person`, async () => {
+      using repo = tempRepo({ tasks: ["demo"] });
+      using fixture = supervised(repo, PAIR + profile);
+      const { harness, rex } = fixture;
+      const opening = { session: [{ hook: "prompt" as const }, { hook: "turn-end" as const }] };
+      harness.plan({
+        [step]: [opening, opening, opening],
+        queue: interrupted === "claimed" ? [{ session: [{ awaitCue: "lost-receipt" }] }] : [],
+      });
+      const history = () => readRecord(repo).tellHistory(step);
+      const sends = () => harness.launches().filter((launch) => launch.argv[0] === "queue");
+      const launches = () => harness.launches().filter((launch) => launch.argv[0] !== "queue");
+      const events = eventReader(repo.folder("demo"), step);
+      const replace = async (index: number) => {
+        const old = `block:fake-${index}`;
+        rex.close(old);
+        await eventually(() => !rex.alive(old), "the pane to close");
+        expect((await keylight("step", "open")).code).toBe(0);
+        await eventually(() => {
+          const launch = launches()[index]?.env.KEYLIGHT_STEP_LAUNCH;
+          return launch && events().some((event) => event.launch === launch && event.event === "turn-end");
+        }, "the replacement opening");
+      };
+      const status = (index: number, state: string) =>
+        rex.programStatus(`block:fake-${index}`, { app: "codex", state });
+      const hook = (kind: string, index: number, turn: string, prompt?: string) =>
+        recordHook(kind, JSON.stringify({ session_id: "codex-thread", turn_id: turn, prompt }), launches()[index]!.env);
+      const decide = (action: string, ref: string) => keylight("step", "tell", "--task", "demo", step, action, ref);
+      expect((await keylight("step", "open")).code).toBe(0);
+      await eventually(
+        () => stepRecords(repo)[step]?.session?.id && events().some((e) => e.event === "turn-end"),
+        "the opening",
+      );
+      status(1, "working");
+      const words = ["First\nline.", "Then the second."];
+      for (const word of words) expect((await tell(word)).code).toBe(0);
+      if (interrupted !== "waiting") {
+        status(1, "idle");
+        const send = await eventually(() => sends()[0], "the claimed group");
+        if (interrupted === "started") {
+          hook("prompt", 0, "original", send.argv.at(-1));
+          await eventually(() => history()[0]?.turn === "original", "the matched start");
+          expect((await keylight("step", "hold", step)).code).toBe(0);
+          expect((await keylight("step", "answer", "done-stop")).stdout).toContain("fresh completion");
+        }
+      }
+      await replace(1);
+      status(2, "idle");
+      if (interrupted === "waiting") {
+        const send = await eventually(() => sends()[0], "the replacement to claim the waiting tells");
+        const ref = history()[0]!.ref!;
+        hook("prompt", 1, "recovered", send.argv.at(-1));
+        hook("turn-end", 1, "recovered");
+        await eventually(() => history()[0]?.endedAt, "the matched end before any wait");
+        await replace(2);
+        expect((await keylight("task", "wait")).stdout).toContain(`${ref} ended`);
+        expect(sends()).toHaveLength(1);
+        return;
+      }
+      const [one, two] = history();
+      const ref = one!.ref!;
+      expect(two!.ref).toBe(ref);
+      const uncertain = (await keylight("task", "wait")).stdout;
+      for (const word of [ref, one!.id, two!.id, ...words, "uncertain"]) expect(uncertain).toContain(word);
+      expect(sends()).toHaveLength(1);
+      if (interrupted === "started") {
+        expect(history()[0]).toMatchObject({ turn: "original", state: "turn end uncertain" });
+        const dismissed = await decide("--dismiss", ref);
+        expect(dismissed.stdout).toContain(`Dismissed tell attempt ${ref}`);
+        expect((await decide("--dismiss", ref)).stdout).toBe(dismissed.stdout);
+        expect((await decide("--resend", ref)).stderr).toContain("already has a dismiss decision");
+        expect(stepRecords(repo)[step]?.heldAt).toBeTruthy();
+        expect(stepRecords(repo)[step]?.pendingTells).toBeUndefined();
+        const fresh = (await keylight("task", "wait")).stdout;
+        expect(fresh).toContain("fresh completion decision");
+        expect(fresh).not.toContain(`${ref} ended`);
+        writeFileSync(join(repo.folder("demo"), "01-research-questions-demo.md"), "# Done\n");
+        expect((await keylight("step", "answer", "done-stop")).code).toBe(0);
+        await eventually(() => readRecord(repo).isDone(step), "the dismissed opening to finish");
+        expect((await decide("--resend", ref)).stderr).toContain("previous opening");
+        hook("turn-end", 0, "original");
+        expect((await keylight("task", "wait")).stdout).toContain(`${ref} ended`);
+        expect((await statusFacts()).steps[0].tells[0]).toMatchObject({
+          state: "turn ended",
+          decision: { action: "dismiss" },
+        });
+        expect(sends()).toHaveLength(1);
+        return;
+      }
+      status(2, "working");
+      expect((await tell("Keep me for the next group.")).code).toBe(0);
+      const authorized = await decide("--resend", ref);
+      expect(authorized.stdout).toContain(`Authorized resending tell attempt ${ref}`);
+      expect((await decide("--resend", ref)).stdout).toBe(authorized.stdout);
+      expect((await decide("--dismiss", ref)).stderr).toContain("already has a resend decision");
+      status(2, "idle");
+      const retry = await eventually(() => sends()[1], "the authorized resend");
+      const resent = history()[0]!.ref!;
+      expect(resent).not.toBe(ref);
+      expect(retry.argv.at(-1)).toBe(`A note from the user for this step [tell ${resent}]:\n${words.join("\n\n")}`);
+      expect(history()[2]!.state).toBe("waiting");
+      hook("prompt", 0, "original", sends()[0]!.argv.at(-1));
+      hook("turn-end", 0, "original");
+      expect((await keylight("task", "wait")).stdout).toContain(`${ref} ended`);
+      expect(history()[0]!.attempts).toMatchObject([
+        { ref, turn: "original", decision: { action: "resend", resendRef: resent } },
+        { ref: resent },
+      ]);
+      expect(stepRecords(repo)[step]?.activeAttempt).toBe(resent);
+      hook("prompt", 1, "retry", retry.argv.at(-1));
+      hook("turn-end", 1, "retry");
+      expect((await keylight("task", "wait")).stdout).toContain(`${resent} ended`);
+      expect((await decide("--resend", ref)).stdout).toBe(authorized.stdout);
+      await eventually(() => sends()[2], "the tell accepted later to be claimed separately");
+      expect(sends()).toHaveLength(3);
+    }, 30_000);
+  }
+
   test("only the targeted open session can receive a tell", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using _fixture = supervised(repo);
     expect((await keylight("step", "tell", step)).stderr).toContain("one quoted instruction");
+    for (const options of [
+      ["--resend", "aa", "--dismiss", "bb"],
+      ["--resend", "aa", "new text"],
+    ]) {
+      expect((await keylight("step", "tell", step, ...options)).stderr).toContain("one quoted instruction");
+    }
+    expect((await keylight("step", "tell", step, "--dismiss", "aa")).stderr).toContain("No tell attempt aa");
     expect((await tell(" \n ")).stderr).toContain("needs some text");
     expect((await tell("future")).stderr).toContain(`keylight step note --task demo --step=${step} TEXT`);
     const folder = repo.folder("demo");

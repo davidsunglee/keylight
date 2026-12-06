@@ -6,7 +6,7 @@
 import type { Config } from "./config";
 import { findDocument } from "./documents";
 import { TaskError } from "./errors";
-import { permissionPromptReader } from "./events";
+import { permissionPromptReader, stepEventReader } from "./events";
 import { currentSession } from "./harness";
 import { canAskForAnswer, openedStep, type StepState, TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
@@ -213,20 +213,35 @@ function freshAnswerKey(step: string, tell?: string) {
 }
 
 function reportTell(record: TaskRecord, waiter: Waiter, attempt: NonNullable<TaskRecord["nextTellReport"]>) {
-  const { ref, step, tells } = attempt;
-  const claim = record.claimTellReport(waiter.pane, ref, waiter.session);
+  const { ref, step, tells, outcome } = attempt;
+  const claim = record.claimTellReport(waiter.pane, ref, outcome, waiter.session);
   if (!claim) return null;
   const fresh = claim.freshAnswer ? freshAnswerKey(step, tells.at(-1)) : undefined;
   let delivered = false;
   try {
-    const line = `${step}'s turn for tell attempt ${ref} ended. Tells: ${tells.join(", ")}.`;
+    const lines = {
+      "turn-ended": `${step}'s turn for tell attempt ${ref} ended.`,
+      "turn-end-uncertain": `${step}'s original tell attempt ${ref} reached turn ${attempt.turn}, whose end is uncertain.`,
+      following: `${step}'s original tell attempt ${ref} reached turn ${attempt.turn}. Following that turn.`,
+      uncertain: `The outcome of ${step}'s tell attempt ${ref} is uncertain.`,
+      failed: `Submission of ${step}'s tell attempt ${ref} failed.`,
+    };
+    const decision = attempt.decisionRef;
+    const words = decision
+      ? record
+          .tellHistory(step)
+          .filter((tell) => tells.includes(tell.id))
+          .map((tell) => tell.text)
+      : [];
+    const line = [`${lines[outcome]} Tells: ${tells.join(", ")}.`, ...words].join("\n");
+    const choose = decision ? `Ask the person whether to resend or dismiss tell attempt ${decision}.` : undefined;
     delivered = sendReport({
       line: fresh ? `${line} Ask the person for a fresh completion decision.` : line,
-      next: fresh ? stepAnswerCommand(waiter.task) : undefined,
+      next: fresh ? stepAnswerCommand(waiter.task) : choose,
     });
     return delivered ? 0 : 1;
   } finally {
-    record.finishTellReport(waiter.pane, ref, delivered, waiter.session, fresh);
+    record.finishTellReport(waiter.pane, ref, outcome, delivered, waiter.session, fresh);
   }
 }
 
@@ -272,17 +287,19 @@ export async function waitForTask(config: Config, settings: Settings, named: str
   const repo = currentRepo();
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
-  const nextPrompt = permissionPromptReader(folder);
+  const read = stepEventReader(folder);
+  const nextPrompt = permissionPromptReader(read);
   try {
     let record = TaskRecord.open(folder);
     // A pane-only registration accepts a wait from any session in that pane.
     const session = record?.supervisor?.session === undefined ? undefined : currentSession(process.env)?.key;
     const waiter = { task, pane, session };
     for (;;) {
+      record?.reconcileOutstandingTells(read);
       const reported = reportNextCondition(record, waiter, settings, nextPrompt);
       if (reported !== null) return reported;
       await Bun.sleep(scaled(PASS_INTERVAL_MS));
-      record = TaskRecord.open(folder);
+      if (!record?.reload()) record = null;
     }
   } catch (error) {
     wake((error as Error).message);

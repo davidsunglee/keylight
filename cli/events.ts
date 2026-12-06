@@ -5,9 +5,10 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { withRecordLock } from "../core/record-lock";
 import { tellReference } from "../core/tells";
 import { type HookObservation, isHookKind, stepHarness } from "./harness";
-import { TaskRecord, withRecordLock } from "./record";
+import { TaskRecord } from "./record";
 
 export type Observation = { occurrence?: string; launch?: string } & (
   | {
@@ -91,18 +92,24 @@ function nextPermissionPrompt(events: StepEvent[], step: string, reported: strin
   }
 }
 
+export function stepEventReader(folder: string) {
+  const readers = new Map<string, ReturnType<typeof eventReader>>();
+  return (step: string) => {
+    let read = readers.get(step);
+    if (!read) {
+      read = eventReader(folder, step);
+      readers.set(step, read);
+    }
+    return read();
+  };
+}
+
 /** The next confirmed prompt in the task, even if its step has since moved on. */
-export function permissionPromptReader(folder: string) {
-  const readers = new Map<string, () => StepEvent[]>();
+export function permissionPromptReader(read: ReturnType<typeof stepEventReader>) {
   return (steps: string[], reported: Readonly<Record<string, string>>): PermissionPrompt | undefined => {
     let earliest: PermissionPrompt | undefined;
     for (const step of steps) {
-      let read = readers.get(step);
-      if (!read) {
-        read = eventReader(folder, step);
-        readers.set(step, read);
-      }
-      const next = nextPermissionPrompt(read(), step, reported[step]);
+      const next = nextPermissionPrompt(read(step), step, reported[step]);
       if (next && (!earliest || next.at < earliest.at)) earliest = next;
     }
     return earliest;
