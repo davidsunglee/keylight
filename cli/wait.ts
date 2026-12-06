@@ -8,7 +8,7 @@ import { findDocument } from "./documents";
 import { TaskError } from "./errors";
 import { permissionPromptReader } from "./events";
 import { currentSession } from "./harness";
-import { openedStep, type StepState, TaskRecord } from "./record";
+import { canAskForAnswer, openedStep, type StepState, TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
 import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "./settings";
@@ -41,8 +41,9 @@ function openStepCondition(
       line: `${name} stopped at a problem: ${state.problem}.`,
       next: stepOpenCommand(task),
     };
-  if (state.is === "delivered" && !opening?.pendingTells)
-    return deliveryCondition(task, name, step, state.at, record.folder, settings);
+  const canAsk = canAskForAnswer(opening);
+  if (!canAsk && (state.is === "delivered" || state.is === "stalled")) return null;
+  if (state.is === "delivered") return deliveryCondition(task, name, step, state.at, record.folder, settings);
   if (state.is === "permission") {
     return {
       key: `${key}:${state.request}`,
@@ -50,7 +51,7 @@ function openStepCondition(
       permissionPrompt: { step: name, id: state.request, pane },
     };
   }
-  if (opening?.freshAnswer && !opening.pendingTells)
+  if (opening?.freshAnswer && canAsk)
     return {
       key: freshAnswerKey(name, opening.lastTell),
       line: `${name} awaits the person's fresh completion decision.`,
@@ -225,7 +226,7 @@ function reportTell(record: TaskRecord, waiter: Waiter, attempt: NonNullable<Tas
     });
     return delivered ? 0 : 1;
   } finally {
-    record.finishTellReport(ref, delivered, fresh);
+    record.finishTellReport(waiter.pane, ref, delivered, waiter.session, fresh);
   }
 }
 

@@ -94,7 +94,7 @@ describe.serial("holding an autonomous step", () => {
             { awaitCue: "finish" },
             { write: DOCUMENT },
             { run: "keylight step deliver" },
-            { hook: "turn-end" },
+            { hook: "turn-end", payload: "turn-end" },
             STAYS,
           ],
         },

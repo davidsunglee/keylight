@@ -45,7 +45,7 @@ import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
 import { nextLine, shellQuote, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { currentRepo, currentTask, taskFolder } from "./task";
-import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, tellSession, trackStep } from "./track";
+import { type Derived, deriveStepState, PASS_INTERVAL_MS, scaled, type Tracked, trackStep } from "./track";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
 
@@ -369,25 +369,20 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   return 0;
 }
 
-function sampleTell(
-  record: TaskRecord,
-  name: string,
-  step: ResolvedStep["step"],
-  events: ReturnType<typeof eventReader>,
-) {
+function sampleTell(record: TaskRecord, name: string, events: ReturnType<typeof eventReader>, tracked: Tracked) {
   const runner = record.runner;
-  const opening = record.step(name);
+  const opening = tracked.recorded;
   const pane = runner?.pane;
   if (!pane || runner.step !== name || !opening?.session) return { problem: `${name} has no live supervised runner.` };
   const harness = HARNESSES[opening.session.harness];
-  const observed = events();
   const occurrence = opening.occurrence;
   const session = opening.session.id;
-  const sampled = tellSession(observed, openedStep(step, opening), opening, pane, session);
+  const foreground = tracked.foreground;
+  const sampled = foreground?.pane === pane && tracked.session === session ? foreground : undefined;
   let readiness: ReturnType<typeof harness.readTellReadiness>;
   try {
     if (!isPaneAlive(pane)) return { problem: `${name} has no live supervised runner.` };
-    readiness = harness.readTellReadiness(pane, sampled?.foregroundActivityAt);
+    readiness = harness.readTellReadiness(pane, sampled?.activityAt);
   } catch (error) {
     if (error instanceof TaskError) return { problem: error.message };
     throw error;
@@ -399,11 +394,11 @@ function sampleTell(
     return { problem: `${name}'s opening prompt has not reached a known live session.` };
   if (readiness === "unknown") return { problem: `${name}'s foreground session is ${readiness} in pane ${pane}.` };
   return {
-    awaitingConfirmation: sampled.awaitingConfirmation,
+    awaitingConfirmation: tracked.state.is === "delivered",
     canSubmit: readiness === "idle",
     target: { step: name, occurrence, pane, since: runner.since, launch, session },
     harness,
-    stillReady: () => events() === observed,
+    stillReady: () => events() === tracked.events,
   };
 }
 
@@ -430,11 +425,18 @@ export function tellStep(config: Config, settings: Settings, named: string | und
     ]);
     throw new TaskError(`${name} is done.\n${nextLine(command)}`);
   }
-  if (record?.step(name)?.status !== "open") {
+  const opening = record?.step(name);
+  if (!record || opening?.status !== "open") {
     const command = shellQuote(["keylight", "step", "note", "--task", task, `--step=${name}`, "TEXT"]);
     throw new TaskError(`${name} has not opened.\n${nextLine(command)}`);
   }
-  const sample = sampleTell(record, name, resolved.step, eventReader(folder, name));
+  const events = eventReader(folder, name);
+  const observed = events();
+  const sample = sampleTell(record, name, events, {
+    ...deriveStepState(observed, openedStep(resolved.step, opening), opening),
+    events: observed,
+    recorded: opening,
+  });
   if (!sample.target) throw new TaskError(sample.problem);
   if (sample.awaitingConfirmation) throw new TaskError(`${name} has a delivery awaiting confirmation.`);
   const id = record.acceptTell(sample.target, words, sample.stillReady);
@@ -779,9 +781,10 @@ async function submitWaitingTell(
   run: SessionRun,
   live: LiveSession | undefined,
   events: ReturnType<typeof eventReader>,
+  tracked: Tracked,
 ) {
   const record = run.ctx.record;
-  const sample = sampleTell(record, run.name, run.step, events);
+  const sample = sampleTell(record, run.name, events, tracked);
   if (sample.canSubmit && sample.target.launch === live?.launch) {
     const attempt = record.claimTellAttempt(sample.target, sample.stillReady);
     if (attempt) {
@@ -807,7 +810,7 @@ async function trackSession(
     const sessionRunning = () => live?.running ?? false;
     const tracked = await trackStep({ events, name, step, record, sessionRunning, report });
     if (tracked.submitTell) {
-      await submitWaitingTell(run, live, events);
+      await submitWaitingTell(run, live, events, tracked);
       continue;
     }
     if (tracked.state.is === "problem") {
