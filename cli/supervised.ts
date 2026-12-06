@@ -879,10 +879,8 @@ async function submitWaitingTell(
       void Promise.resolve(sample.harness.submitTell(sample.target, attempt)).then((receipt) =>
         record.tellReceipt(attempt.ref, receipt, true),
       );
-      return;
     }
   }
-  await Bun.sleep(scaled(PASS_INTERVAL_MS));
 }
 
 async function trackSession(
@@ -898,11 +896,8 @@ async function trackSession(
   const report = statusReporter(run);
   for (;;) {
     const sessionRunning = () => live?.running ?? false;
-    const tracked = await trackStep({ events, name, step, record, sessionRunning, report });
-    if (tracked.submitTell) {
-      await submitWaitingTell(run, live, events, tracked);
-      continue;
-    }
+    const submitTell = (tracked: Tracked) => submitWaitingTell(run, live, events, tracked);
+    const tracked = await trackStep({ events, name, step, record, sessionRunning, submitTell, report });
     if (tracked.state.is === "problem") {
       if (live?.running) await live.child.end();
       return { problem: tracked.state.problem };

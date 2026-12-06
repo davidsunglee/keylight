@@ -224,7 +224,7 @@ export function tellObservationMonitor(record: TaskRecord, step: string) {
     opening: ReturnType<TaskRecord["step"]>,
     foreground?: { launch: string; pane: string; directory?: string },
   ) => {
-    if (!opening?.activeAttempt || !foreground?.directory || Date.now() < nextCheck) return;
+    if (!opening?.lastTell || !foreground?.directory || Date.now() < nextCheck) return;
     nextCheck = Date.now() + 5000;
     const runtime = opening.session && HARNESSES[opening.session.harness].tellRuntime;
     if (!runtime || !opening.session?.id || !opening.occurrence) return;
