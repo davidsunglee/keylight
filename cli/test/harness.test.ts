@@ -3,13 +3,13 @@
 // here against fake CLIs whose help a test writes.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, renameSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, renameSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeClaudeTellDirectory, openClaudeTellDirectory } from "../claude-tell";
 import { HARNESSES, namingCommand, type Resumption, type SessionRequest, stepHarness } from "../harness";
 import type { Launch, Step } from "../settings";
-import { fakeHarness, tempDir } from "./support";
+import { fakeHarness, scopedEnv, tempDir } from "./support";
 
 const CHECK = join(import.meta.dir, "check-harness.ts");
 
@@ -18,7 +18,8 @@ function request(launch: Launch, mode: Step["mode"], resume?: Resumption): Sessi
   return resume ? { ...target, resume } : { ...target, start: { skill: "kl:create-tdd", parts: ["Go."] } };
 }
 
-test("Claude distinguishes an observed start, a known drop, a lost take and a withdrawn offer", async () => {
+test("Claude distinguishes a settled offer, a lost take and a withdrawn offer", async () => {
+  using folder = tempDir();
   const { submitTell } = HARNESSES.claude;
   const launch = crypto.randomUUID();
   const target = {
@@ -32,26 +33,36 @@ test("Claude distinguishes an observed start, a known drop, a lost take and a wi
   };
   const send = (ref: string) => submitTell(target, { ref, message: "words" });
   expect(await send("ae")).toMatchObject({ receipt: "failed", problem: expect.stringContaining("publish") });
-  expect(openClaudeTellDirectory(target.launch, "/")).toBeUndefined();
-  const directory = openClaudeTellDirectory(target.launch, "/artifacts")!;
+  expect(openClaudeTellDirectory(target.launch, "/", folder.path)).toBeUndefined();
+  const directory = openClaudeTellDirectory(target.launch, "/artifacts", folder.path)!;
   target.directory = directory;
   try {
     const lost = send("aa");
     const stale = send("ab");
     const started = send("ac");
-    const dropped = send("ad");
-    for (const ref of ["aa", "ac", "ad"]) renameSync(join(directory, `offer-${ref}`), join(directory, `taken-${ref}`));
-    writeFileSync(join(directory, "started-ac"), "turn");
-    writeFileSync(join(directory, "drop-ad"), "plugin declined");
+
+    for (const ref of ["aa", "ac"]) renameSync(join(directory, `offer-${ref}`), join(directory, `taken-${ref}`));
+    rmSync(join(directory, "taken-ac"));
     expect(await started).toEqual({ receipt: "queued" });
-    expect(await dropped).toEqual({ receipt: "failed", problem: "plugin declined" });
     expect(await lost).toMatchObject({ receipt: "uncertain" });
     expect(await stale).toMatchObject({ receipt: "failed", problem: expect.stringContaining("before taking") });
     expect(existsSync(join(directory, "offer-ab"))).toBe(false);
   } finally {
-    closeClaudeTellDirectory(target.launch, directory);
+    using copy = tempDir();
+    closeClaudeTellDirectory(target.launch, directory, copy.path);
+    expect(existsSync(directory)).toBe(true);
+    closeClaudeTellDirectory(target.launch, directory, folder.path);
   }
 }, 12000);
+
+test("a missing temporary directory falls back outside the artifact root", () => {
+  using folder = tempDir();
+  using _env = scopedEnv({ TMPDIR: join(folder.path, "missing") });
+  const launch = crypto.randomUUID();
+  const directory = openClaudeTellDirectory(launch, folder.path, folder.path)!;
+  expect(directory).toBe(join(homedir(), `keylight-claude-${launch}`));
+  closeClaudeTellDirectory(launch, directory, folder.path);
+});
 
 describe("preparing a session", () => {
   test("Claude Code: a named session with an id, streamed when headless, resumed by id", () => {

@@ -613,10 +613,10 @@ export class TaskRecord {
     return result.message!;
   }
 
-  tellReceipt(ref: string, result: TellReceipt) {
+  tellReceipt(ref: string, result: TellReceipt, onlyIfMissing = false) {
     this.change((stored) => {
       const attempt = stored.tellAttempts?.find((a) => a.ref === ref);
-      if (!attempt) return false;
+      if (!attempt || (onlyIfMissing && attempt.receipt)) return false;
       Object.assign(attempt, result);
     });
   }

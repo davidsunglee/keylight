@@ -84,11 +84,11 @@ export function isPaneAlive(pane: string): boolean {
 export function nativeProgramStatus(pane: string, app: string) {
   const result = rex(["block", "call", "-b", pane, "program_status"]);
   if (result.exitCode !== 0) return undefined;
-  const records = reply<{ records: { app?: string; state?: string; kind?: string; updated_at?: string }[] }>(
-    result.stdout,
-  )?.records;
+  const records = reply<{
+    records: { id?: string; app?: string; state?: string; kind?: string; updated_at?: string }[];
+  }>(result.stdout)?.records;
   if (!Array.isArray(records)) return undefined;
-  const matches = records.filter((record) => record?.app === app);
+  const matches = records.filter((record) => record?.app === app && (app !== "claude-code" || !record.id));
   return matches.length === 1 ? matches[0] : undefined;
 }
 

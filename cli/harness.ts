@@ -84,6 +84,10 @@ export type HookKind =
   | "permission"
   | "permission-prompt"
   | "tool-end"
+  | "tell-prompt"
+  | "tell-gap"
+  | "tell-drop"
+  | "tell-readiness"
   | "tell-start"
   | "tell-end";
 
@@ -95,10 +99,12 @@ interface StillRunning {
 
 /** What a hook reports, in keylight's terms: the harness's payload read once, where it arrives. */
 export type HookObservation =
+  | { event: "tell-prompt"; session: string; ref: string; promptId: string }
+  | { event: "tell-gap"; session: string; turn: string }
   | { event: "tell-start"; session: string; ref: string; turn: string }
   | { event: "tell-end"; session: string; turn: string; outcome: string }
   /** A prompt reached the session: one the person typed, or one the harness wrote, such as a sub-agent's return. */
-  | { event: "prompt"; session?: string; by: "person" | "harness"; turn?: string; ref?: string }
+  | { event: "prompt"; session?: string; by: "person" | "harness"; promptId?: string; turn?: string; ref?: string }
   /** The session's turn ended, with this much background work still running, `agents` naming its sub-agents. */
   | ({ event: "turn-end"; session?: string; turn?: string } & StillRunning)
   /** A permission request appeared, or a tool call finished: `request` names the call, `agent` its sub-agent. */
@@ -111,15 +117,15 @@ type TellReadiness = "idle" | "working" | "permission" | "question" | "unknown" 
 export interface Harness {
   prepare(request: SessionRequest): PreparedSession;
   tellRuntime?: {
-    open(launch: string, artifactRoot: string): string | undefined;
-    close(launch: string, directory: string): void;
+    open(launch: string, artifactRoot: string, folder: string): string | undefined;
+    close(launch: string, directory: string, folder: string): void;
   };
   /** A manual run: the session from launch to exit. */
   run(session: PreparedSession, io: SessionIo): Promise<SessionResult>;
   readHook(
     kind: HookKind,
     payload: unknown,
-    matchTell?: (session: string, message: string) => string | undefined,
+    matchTell?: (session: string, message: string, promptId?: string) => string | undefined,
   ): HookObservation | undefined;
   readTellReadiness(
     pane: string,
@@ -173,7 +179,7 @@ const HOOK_EVENTS = {
   "turn-end": "Stop",
   permission: "PermissionRequest",
   "tool-end": "PostToolUse",
-} satisfies Record<Exclude<HookKind, "permission-prompt" | "tell-start" | "tell-end">, string>;
+} satisfies Record<Exclude<HookKind, "permission-prompt" | `tell-${string}`>, string>;
 const PERMISSION_NOTIFICATION = "permission_prompt";
 const hookCommand = (kind: HookKind) => `keylight step event ${kind}`;
 const HOOK_TIMEOUT_S = 30;
@@ -186,13 +192,24 @@ const HARNESS_VAR = "KEYLIGHT_HARNESS";
 
 const HOOK_KINDS = Object.keys(HOOK_EVENTS) as (keyof typeof HOOK_EVENTS)[];
 
-export const isHookKind = (kind: string): kind is HookKind =>
-  kind === "tell-start" || kind === "tell-end" || kind === "permission-prompt" || Object.hasOwn(HOOK_EVENTS, kind);
+export const hookKinds: HookKind[] = [
+  ...HOOK_KINDS,
+  "permission-prompt",
+  "tell-prompt",
+  "tell-start",
+  "tell-end",
+  "tell-gap",
+  "tell-drop",
+  "tell-readiness",
+];
+
+export const isHookKind = (kind: string): kind is HookKind => hookKinds.includes(kind as HookKind);
 
 /** The parts of a hook payload either harness sends that keylight reads. */
 interface HookPayload {
   session_id?: unknown;
   prompt?: unknown;
+  prompt_id?: unknown;
   turn_id?: unknown;
   outcome?: unknown;
   background_tasks?: unknown;
@@ -231,7 +248,14 @@ function hookReader(
 ): Harness["readHook"] {
   return (kind, raw) => {
     const payload = (raw ?? {}) as HookPayload;
-    if (kind === "tell-start" || kind === "tell-end") return;
+    if (
+      kind !== "prompt" &&
+      kind !== "turn-end" &&
+      kind !== "permission-prompt" &&
+      kind !== "permission" &&
+      kind !== "tool-end"
+    )
+      return;
     const session = sessionOf(payload);
     if (kind === "prompt") return { event: kind, ...session, by: writtenBy(text(payload.prompt) ?? "") };
     if (kind === "turn-end") return { event: kind, ...session, ...stillRunning(payload) };
@@ -442,10 +466,16 @@ const claude: Harness = {
     const turn = text(payload.turn_id);
     const outcome = text(payload.outcome);
     if (kind === "tell-end" && session && turn && outcome) return { event: kind, session, turn, outcome };
-    const ref =
-      (kind === "prompt" || kind === "tell-start") && session && matchTell?.(session, text(payload.prompt) ?? "");
+    const message = text(payload.prompt) ?? "";
+    const promptId = text(payload.prompt_id);
+    if (kind === "tell-prompt" && session && promptId) {
+      const ref = matchTell?.(session, message);
+      if (ref) return { event: kind, session, ref, promptId };
+    }
+    if (kind === "prompt" && session && promptId && matchTell?.(session, message))
+      return { event: kind, session, promptId, by: "person" };
+    const ref = kind === "tell-start" && session && promptId && matchTell?.(session, message, promptId);
     if (kind === "tell-start" && session && turn && ref) return { event: kind, session, turn, ref };
-    if (kind === "prompt" && ref) return { event: kind, session, by: "harness" };
     return readClaudeHook(kind, raw);
   },
   readTellReadiness: (_pane, _activity, target) => sampleClaude(target),

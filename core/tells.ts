@@ -83,6 +83,7 @@ export function isTellObservation(event: TellObservation) {
   return (
     (event.event === "prompt" && event.ref) ||
     (event.event === "turn-end" && event.turn) ||
+    event.event === "tell-gap" ||
     event.event === "tell-start" ||
     event.event === "tell-end" ||
     event.event === "exit"
@@ -94,13 +95,17 @@ function fromAttemptLaunch(attempt: TellAttempt, event: TellObservation) {
   return event.occurrence === attempt.occurrence && event.launch === attempt.launch && sessionMatches;
 }
 
+function lostObservation(event: TellObservation, turn?: string) {
+  return event.event === "exit" || (event.event === "tell-gap" && event.turn === turn);
+}
+
 function observedAttempt(attempt: TellAttempt, events: TellObservation[]) {
   let turn = attempt.turn;
   let lostLaunch = attempt.lostLaunch;
   for (const event of events) {
     if (!fromAttemptLaunch(attempt, event)) continue;
-    if (event.event === "exit") lostLaunch = true;
-    if ((event.event === "prompt" || event.event === "tell-start") && event.ref === attempt.ref) turn ??= event.turn;
+    if (lostObservation(event, turn)) lostLaunch = true;
+    if (event.ref === attempt.ref && event.turn) turn ??= event.turn;
     if (turn && (event.event === "turn-end" || event.event === "tell-end") && event.turn === turn)
       return { turn, endedAt: event.at, outcome: event.outcome };
   }

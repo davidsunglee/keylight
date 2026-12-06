@@ -17,7 +17,7 @@
 import { join } from "node:path";
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { appendEvent, eventReader } from "./events";
+import { appendEvent, eventReader, type StepEvent } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import {
   currentSession,
@@ -369,6 +369,14 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   return 0;
 }
 
+function changedTellTarget(event: StepEvent, target: { occurrence: string; launch: string }, claiming: boolean) {
+  if (event.occurrence !== target.occurrence) return false;
+  if (event.event === "launch") return true;
+  if (event.launch !== target.launch) return false;
+  if (event.event === "exit" || event.event === "delivery" || event.event === "permission-prompt") return true;
+  return claiming && event.event === "prompt";
+}
+
 async function sampleTell(record: TaskRecord, name: string, events: ReturnType<typeof eventReader>, tracked: Tracked) {
   const runner = record.runner;
   const opening = tracked.recorded;
@@ -403,7 +411,13 @@ async function sampleTell(record: TaskRecord, name: string, events: ReturnType<t
     canSubmit: readiness === "idle",
     target,
     harness,
-    stillReady: () => events() === tracked.events,
+    readyEvents: (forClaim = false) => {
+      const latest = events();
+      if (latest === tracked.events) return latest;
+      if (latest.length <= tracked.events.length) return;
+      if (latest.slice(tracked.events.length).some((e) => changedTellTarget(e, target, forClaim))) return;
+      return latest;
+    },
   };
 }
 
@@ -466,7 +480,7 @@ async function acceptLiveTell(
   });
   if (!sample.target) throw new TaskError(sample.problem);
   if (sample.awaitingConfirmation) throw new TaskError(`${name} has a delivery awaiting confirmation.`);
-  const id = record.acceptTell(sample.target, words, sample.stillReady);
+  const id = record.acceptTell(sample.target, words, () => !!sample.readyEvents());
   console.log(`Accepted tell ${id} for ${name}.`);
   return 0;
 }
@@ -631,7 +645,7 @@ function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSes
   const occurrence = record.step(name)?.occurrence;
   const launch = crypto.randomUUID();
   const runtime = stepHarness(session.env)?.tellRuntime;
-  const directory = runtime?.open(launch, ctx.config.root);
+  const directory = runtime?.open(launch, ctx.config.root, folder);
   appendEvent(folder, name, {
     event: "launch",
     launch,
@@ -646,7 +660,7 @@ function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSes
   const sessionEnv = {
     ...env,
     ...session.env,
-    ...(runtime && { KEYLIGHT_TELL_DIRECTORY: directory ?? "" }),
+    ...(runtime && { KEYLIGHT_TELL_DIRECTORY: directory ?? "", KEYLIGHT_TELL_SESSION: session.id ?? "" }),
     KEYLIGHT_STEP_LAUNCH: launch,
     ...(occurrence && { KEYLIGHT_STEP_OCCURRENCE: occurrence }),
   };
@@ -654,7 +668,7 @@ function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSes
   try {
     child = startSession(session, { cwd, env: sessionEnv });
   } catch (error) {
-    if (directory) runtime?.close(launch, directory);
+    if (directory) runtime?.close(launch, directory, folder);
     throw error;
   }
   const live: LiveSession = { launch, child, running: true };
@@ -663,7 +677,7 @@ function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSes
     appendEvent(folder, name, { event: "exit", session: session.id, code, occurrence, launch });
     if (runtime && directory) {
       record.reconcileTellEvents(name, eventReader(folder, name)());
-      runtime.close(launch, directory);
+      runtime.close(launch, directory, folder);
     }
     live.running = false;
   });
@@ -756,7 +770,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const previousLaunch = events().findLast((event) => event.event === "launch");
   const previousSession = record.step(name)?.session;
   if (previousLaunch?.launch && previousLaunch.directory && previousSession)
-    HARNESSES[previousSession.harness].tellRuntime?.close(previousLaunch.launch, previousLaunch.directory);
+    HARNESSES[previousSession.harness].tellRuntime?.close(previousLaunch.launch, previousLaunch.directory, ctx.folder);
   const previous = run.fresh ? undefined : record.step(name);
   const replayed = recoverOpenStep(run, previous, events);
   const first = firstLaunch(run, previous, replayed);
@@ -833,10 +847,10 @@ async function submitWaitingTell(
   const record = run.ctx.record;
   const sample = await sampleTell(record, run.name, events, tracked);
   if (sample.canSubmit && sample.target.launch === live?.launch) {
-    const attempt = record.claimTellAttempt(sample.target, () => (sample.stillReady() ? tracked.events : undefined));
+    const attempt = record.claimTellAttempt(sample.target, () => sample.readyEvents(true));
     if (attempt) {
       void Promise.resolve(sample.harness.submitTell(sample.target, attempt)).then((receipt) =>
-        record.tellReceipt(attempt.ref, receipt),
+        record.tellReceipt(attempt.ref, receipt, true),
       );
       return;
     }

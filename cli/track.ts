@@ -126,7 +126,13 @@ function readLaunches(events: StepEvent[], occurrence: string | undefined, sentB
 }
 
 function applyObservation(latest: Launched, event: StepEvent, standing: boolean) {
-  if (event.event === "tell-start" || event.event === "tell-end") return;
+  if (
+    event.event === "tell-start" ||
+    event.event === "tell-end" ||
+    event.event === "tell-prompt" ||
+    event.event === "tell-gap"
+  )
+    return;
   if (event.event === "exit") {
     latest.exit = { code: event.code, at: event.at, standing };
     if (latest.deliveryTurns && event.code === 0 && standing) latest.finishedAt ??= event.at;

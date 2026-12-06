@@ -1,93 +1,139 @@
-function readiness(state) {
-  if (state?.status === "waiting")
-    return ["permission prompt", "sandbox request"].includes(state.waitingFor) ? "permission" : "question";
-  if (state?.status === "busy") return "working";
-  return state?.status === "idle" ? "idle" : "unknown";
-}
-
-async function read($, path) {
-  return JSON.parse(await $.fs.read(path));
-}
-
 async function observe($, kind, payload) {
   const result = await $.process.run(["keylight", "step", "event", kind], { stdin: JSON.stringify(payload) });
   if (result.exitCode !== 0) throw new Error(result.stderr);
+  return result.stdout.trim();
 }
 
-async function check($, { directory, launch, occurrence }, name) {
+async function readiness($, runtime, pane) {
+  const { state } = await $.session.info();
+  if (state?.status === "waiting")
+    return ["permission prompt", "sandbox request"].includes(state.waitingFor) ? "permission" : "question";
+  if (state?.status === "busy")
+    return observe($, "tell-readiness", { pane, session_id: runtime.session, foreground_turn: runtime.turn });
+  return state?.status === "idle" ? "idle" : "unknown";
+}
+
+async function check($, runtime, name) {
+  const { directory, launch, occurrence } = runtime;
   const path = `${directory}/${name}`;
-  const offer = await read($, path);
-  const session = await $.session.id();
-  if (offer.occurrence !== occurrence || offer.launch !== launch || offer.session !== session) return;
-  const state = readiness((await $.session.info()).state);
+  const offer = JSON.parse(await $.fs.read(path));
+  if (offer.launch !== launch || offer.occurrence !== occurrence || offer.session !== (await $.session.id())) return;
+  const state = await readiness($, runtime, offer.pane);
   if (name.startsWith("ask-")) {
-    const answer = `${directory}/answer-${name.slice(4)}`;
-    await $.fs.write(answer, state);
+    if (offer.session === (await $.session.id()))
+      await $.fs.rename(path, `${directory}/answer-${name.slice(4)}-${state}`);
     return;
   }
   if (state !== "idle") return;
   const taken = `${directory}/taken-${offer.ref}`;
   await $.fs.rename(path, taken);
-  const result = await $.prompt.submit({ text: offer.message, asUser: true });
+  const result =
+    offer.session === (await $.session.id())
+      ? await $.prompt.submit({ text: offer.message, asUser: true })
+      : { drop: "the foreground Claude conversation changed before submission" };
   if (result.drop !== undefined) {
-    const drop = `${directory}/drop-${offer.ref}`;
-    await $.fs.write(`${drop}.part`, result.drop);
-    await $.fs.rename(`${drop}.part`, drop);
+    await observe($, "tell-drop", { session_id: offer.session, prompt: offer.message, outcome: result.drop });
+    if (await $.fs.exists(taken)) await $.fs.remove(taken);
+  }
+}
+
+async function service($, runtime, name) {
+  runtime.pending.add(name);
+  try {
+    await check($, runtime, name);
+  } catch {
+    // Another instance or the caller can retire a file during the exchange.
+  } finally {
+    runtime.pending.delete(name);
   }
 }
 
 async function tick($, runtime) {
-  const { directory } = runtime;
-  if (runtime.ticking || !directory) return;
+  if (runtime.ticking) return;
   runtime.ticking = true;
   try {
-    for (const entry of await $.fs.list(directory)) {
-      if (/^(ask|offer)-[a-f0-9-]+$/.test(entry.name)) await check($, runtime, entry.name);
+    for (const entry of await $.fs.list(runtime.directory)) {
+      if (/^(?:ask|answer)-[a-z0-9-]+$/.test(entry.name) && Date.now() - entry.mtimeMs > 5000) {
+        await $.fs.remove(`${runtime.directory}/${entry.name}`);
+        continue;
+      }
+      if (!/^(ask|offer)-[a-f0-9-]+$/.test(entry.name) || runtime.pending.has(entry.name)) continue;
+      void service($, runtime, entry.name);
     }
+  } catch {
+    // The runner can remove its directory before the mod's last tick.
   } finally {
     runtime.ticking = false;
   }
 }
 
 export function register(on) {
-  const runtime = {};
+  const runtime = { pending: new Set() };
   on("session.start", async ($, event, next) => {
-    const directory = await $.env.get("KEYLIGHT_TELL_DIRECTORY");
-    if (directory) {
-      runtime.directory = directory;
+    runtime.directory = await $.env.get("KEYLIGHT_TELL_DIRECTORY");
+    if (runtime.directory) {
       runtime.launch = await $.env.get("KEYLIGHT_STEP_LAUNCH");
       runtime.occurrence = await $.env.get("KEYLIGHT_STEP_OCCURRENCE");
-      $.clock.every(250, () => tick($, runtime).catch(() => {}));
+      runtime.session = await $.env.get("KEYLIGHT_TELL_SESSION");
+      runtime.turns = new Set(JSON.parse(await observe($, "tell-gap", { session_id: runtime.session })));
+      $.clock.every(250, () => tick($, runtime));
       await tick($, runtime);
     }
     return next(event);
   });
 
+  on("session.append", { door: "prompt" }, async ($, event, next) => {
+    if (
+      runtime.directory &&
+      event.agentId === undefined &&
+      event.origin.kind === "plugin" &&
+      event.origin.name === "keylight-tell"
+    ) {
+      const { promptId } = await $.session.info();
+      const prompt = event.message.content
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join("");
+      await observe($, "tell-prompt", { session_id: await $.session.id(), prompt_id: promptId, prompt });
+    }
+    return next(event);
+  });
+
   on("turn.start", async ($, event, next) => {
-    const { directory } = runtime;
-    const ref = /^A note from the user for this step \[tell ([a-f0-9]+)\]:\n/.exec(event.text)?.[1];
-    if (!directory || event.agentId !== undefined || !ref) return next(event);
-    const path = `${directory}/taken-${ref}`;
-    if (!(await $.fs.exists(path))) return next(event);
-    const taken = await read($, path);
-    const session = await $.session.id();
-    if (taken.session === session && taken.message === event.text) {
-      await $.fs.write(`${directory}/turn-${event.turnId}`, ref);
-      await observe($, "tell-start", { session_id: session, prompt: event.text, turn_id: event.turnId });
-      await $.fs.write(`${directory}/started-${ref}`, event.turnId);
+    if (runtime.directory && event.agentId === undefined) {
+      if (runtime.session !== (await $.session.id())) return next(event);
+      runtime.turn = event.turnId;
+      const ref = await observe($, "tell-start", {
+        session_id: await $.session.id(),
+        prompt_id: (await $.session.info()).promptId,
+        prompt: event.text,
+        turn_id: event.turnId,
+      });
+      if (ref) {
+        runtime.turns.add(event.turnId);
+        const taken = `${runtime.directory}/taken-${ref}`;
+        if (await $.fs.exists(taken)) await $.fs.remove(taken);
+      }
     }
     return next(event);
   });
 
   on("turn.complete", async ($, event, next) => {
-    const { directory } = runtime;
-    const path = `${directory}/turn-${event.turnId}`;
-    if (directory && event.agentId === undefined && (await $.fs.exists(path))) {
-      await observe($, "tell-end", { session_id: await $.session.id(), turn_id: event.turnId, outcome: event.reason });
-      const ref = await $.fs.read(path);
-      await $.fs.remove(`${directory}/taken-${ref}`);
-      await $.fs.remove(path);
+    if (runtime.directory && event.agentId === undefined) {
+      if (runtime.session !== (await $.session.id())) return next(event);
+      if (runtime.turn === undefined || runtime.turn === event.turnId) runtime.turn = null;
+      if (runtime.turns.delete(event.turnId))
+        await observe($, "tell-end", {
+          session_id: await $.session.id(),
+          turn_id: event.turnId,
+          outcome: event.reason,
+        });
     }
+    return next(event);
+  });
+
+  on("session.end", async ($, event, next) => {
+    if (runtime.directory && event.reason === "unload") await observe($, "tell-gap", { session_id: runtime.session });
     return next(event);
   });
 }

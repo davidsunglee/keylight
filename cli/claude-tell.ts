@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { TellReceipt, TellTarget } from "../core/tells";
@@ -10,28 +19,46 @@ function launchDirectory(launch: string, path?: string) {
     return path;
 }
 
-function outside(path: string, root: string) {
-  const fromRoot = relative(root, realpathSync(path));
-  return fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot);
+function taskFolderIdentity(folder: string) {
+  const { dev, ino } = statSync(folder);
+  return `${dev}:${ino}`;
 }
 
-export function openClaudeTellDirectory(launch: string, artifactRoot: string) {
-  const parent = [tmpdir(), homedir()].find((candidate) => outside(candidate, artifactRoot));
-  if (!parent) return;
-  const path = join(realpathSync(parent), `keylight-claude-${launch}`);
-  mkdirSync(path, { mode: 0o700 });
-  return path;
+export function openClaudeTellDirectory(launch: string, artifactRoot: string, folder: string) {
+  for (const candidate of [tmpdir(), homedir()]) {
+    let allocated: string | undefined;
+    try {
+      const parent = realpathSync(candidate);
+      const fromRoot = relative(artifactRoot, parent);
+      if (fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot)) continue;
+      const path = join(parent, `keylight-claude-${launch}`);
+      mkdirSync(path, { mode: 0o700 });
+      allocated = path;
+      writeFileSync(join(path, "owner"), taskFolderIdentity(folder), { mode: 0o600 });
+      return path;
+    } catch {
+      if (allocated) rmSync(allocated, { recursive: true, force: true });
+    }
+  }
 }
 
-export function closeClaudeTellDirectory(launch: string, directory: string) {
+export function closeClaudeTellDirectory(launch: string, directory: string, folder: string) {
   const path = launchDirectory(launch, directory);
-  if (path) rmSync(path, { recursive: true, force: true });
+  if (!path) return;
+  try {
+    if (readFileSync(join(path, "owner"), "utf8") !== taskFolderIdentity(folder)) return;
+  } catch {
+    return;
+  }
+  rmSync(path, { recursive: true, force: true });
 }
 
 function publish(path: string, data: object) {
   writeFileSync(`${path}.part`, JSON.stringify(data), { mode: 0o600 });
   renameSync(`${path}.part`, path);
 }
+
+const readinessStates = ["idle", "working", "question", "permission", "unknown"] as const;
 
 export async function sampleClaude(target: TellTarget | undefined) {
   const path = target && launchDirectory(target.launch, target.directory);
@@ -43,18 +70,14 @@ export async function sampleClaude(target: TellTarget | undefined) {
     publish(ask, target!);
     const until = Date.now() + 1500;
     while (Date.now() < until) {
-      if (existsSync(answer)) {
-        const state = readFileSync(answer, "utf8");
-        if (state === "idle" || state === "working" || state === "question" || state === "permission") return state;
-        if (state === "unknown") return state;
-      }
+      for (const state of readinessStates) if (existsSync(`${answer}-${state}`)) return state;
       await Bun.sleep(20);
     }
   } catch {
     // The foreground process can exit during the exchange.
   } finally {
     rmSync(ask, { force: true });
-    rmSync(answer, { force: true });
+    for (const state of readinessStates) rmSync(`${answer}-${state}`, { force: true });
   }
   return "unavailable";
 }
@@ -64,25 +87,15 @@ export async function offerClaude(target: TellTarget, attempt: { ref: string; me
   if (!path) return { receipt: "failed", problem: "the Claude tell mod has no launch directory" };
   const offer = join(path, `offer-${attempt.ref}`);
   const taken = join(path, `taken-${attempt.ref}`);
-  const drop = join(path, `drop-${attempt.ref}`);
+
   try {
     publish(offer, { ...target, ...attempt });
   } catch (error) {
     return { receipt: "failed", problem: `could not publish the Claude tell: ${error}` };
   }
-  const started = join(path, `started-${attempt.ref}`);
   let until = Date.now() + 5000;
   while (existsSync(path)) {
-    if (existsSync(started)) {
-      rmSync(started, { force: true });
-      return { receipt: "queued" };
-    }
-    if (existsSync(drop)) {
-      const problem = readFileSync(drop, "utf8");
-      rmSync(drop, { force: true });
-      rmSync(taken, { force: true });
-      return { receipt: "failed", problem };
-    }
+    if (!existsSync(offer) && !existsSync(taken)) return { receipt: "queued" };
     if (Date.now() >= until) {
       if (!existsSync(taken) && (await sampleClaude(target)) !== "unavailable") {
         until = Date.now() + 5000;

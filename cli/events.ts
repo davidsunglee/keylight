@@ -7,8 +7,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "n
 import { join } from "node:path";
 import { withRecordLock } from "../core/record-lock";
 import { tellReference } from "../core/tells";
-import { type HookObservation, isHookKind, stepHarness } from "./harness";
+import { type HookObservation, hookKinds, isHookKind, stepHarness } from "./harness";
 import { TaskRecord } from "./record";
+import { nativeProgramStatus } from "./rex";
 
 export type Observation = { occurrence?: string; launch?: string } & (
   | {
@@ -54,10 +55,20 @@ function parseLine(line: string): StepEvent | null {
 function readEvents(folder: string, step: string): StepEvent[] {
   const file = logFile(folder, step);
   if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8")
+  const events = readFileSync(file, "utf8")
     .split("\n")
     .map(parseLine)
     .filter((event) => event !== null);
+  // Claude's classic prompt precedes the transcript row that identifies its author.
+  const prompts = new Map<string, Extract<StepEvent, { event: "prompt" }>>();
+  for (const e of events) {
+    if (e.event === "prompt" && e.promptId) prompts.set(e.promptId, e);
+    if (e.event !== "tell-prompt") continue;
+    const prompt = prompts.get(e.promptId);
+    if (prompt && prompt.occurrence === e.occurrence && prompt.launch === e.launch && prompt.session === e.session)
+      prompt.by = "harness";
+  }
+  return events;
 }
 
 /**
@@ -117,14 +128,70 @@ export function permissionPromptReader(read: ReturnType<typeof stepEventReader>)
   };
 }
 
+function foregroundReadiness(pane: string | undefined, activeTurn: () => boolean | undefined) {
+  const native = pane && nativeProgramStatus(pane, "claude-code");
+  if (!native) return "unknown";
+  if (native.state === "blocked") return native.kind === "permission" ? "permission" : "question";
+  const active = activeTurn();
+  if (active) return "working";
+  if (native.state === "idle" || native.state === "done" || (native.state === "working" && active === false))
+    return "idle";
+  return native.state === "working" ? "working" : "unknown";
+}
+
+function interruptedTurns(
+  folder: string,
+  step: string,
+  occurrence: string | undefined,
+  launch: string | undefined,
+  session: string | undefined,
+) {
+  const turns = new Set<string>();
+  for (const e of eventReader(folder, step)()) {
+    if (e.occurrence !== occurrence || e.launch !== launch || e.session !== session) continue;
+    if (e.event === "tell-start") turns.add(e.turn);
+    if (e.event === "tell-end") turns.delete(e.turn);
+  }
+  for (const turn of turns)
+    if (session) appendEvent(folder, step, { event: "tell-gap", session, turn, launch, occurrence });
+  return [...turns];
+}
+
+function tellMatcher(folder: string, step: string, occurrence: string | undefined, launch: string | undefined) {
+  const history = eventReader(folder, step);
+  return (session: string, message: string, promptId?: string) => {
+    const ref = tellReference(message);
+    if (
+      ref &&
+      promptId &&
+      !history().some(
+        (e) =>
+          e.event === "tell-prompt" &&
+          e.occurrence === occurrence &&
+          e.launch === launch &&
+          e.session === session &&
+          e.ref === ref &&
+          e.promptId === promptId,
+      )
+    )
+      return;
+    return occurrence && launch && ref
+      ? TaskRecord.open(folder)?.matchTell(step, occurrence, launch, session, ref, message)
+      : undefined;
+  };
+}
+
 /**
  * `keylight step event <kind>`, run by a supervised session's hook with the
  * harness's payload on standard input. The runner names the harness, task
  * folder and step in the session's environment.
  */
-export function recordHook(kind: string, payload: string, env: Record<string, string | undefined>): string | null {
-  if (!isHookKind(kind))
-    return `unknown event "${kind}": expected prompt, turn-end, permission, permission-prompt or tool-end`;
+export function recordHook(
+  kind: string,
+  payload: string,
+  env: Record<string, string | undefined>,
+): string | { output: string } | null {
+  if (!isHookKind(kind)) return `unknown event "${kind}": expected ${hookKinds.join(", ")}`;
   const harness = stepHarness(env);
   const folder = env.KEYLIGHT_TASK_FOLDER;
   const step = env.KEYLIGHT_STEP;
@@ -137,13 +204,39 @@ export function recordHook(kind: string, payload: string, env: Record<string, st
   }
   const occurrence = env.KEYLIGHT_STEP_OCCURRENCE;
   const launch = env.KEYLIGHT_STEP_LAUNCH;
-  const matchTell = (session: string, message: string) => {
-    const ref = tellReference(message);
-    return occurrence && launch && ref
-      ? TaskRecord.open(folder)?.matchTell(step, occurrence, launch, session, ref, message)
-      : undefined;
+  const data = (parsed ?? {}) as {
+    session_id?: string;
+    prompt?: string;
+    outcome?: string;
+    pane?: string;
+    foreground_turn?: string | null;
   };
+  const matchTell = tellMatcher(folder, step, occurrence, launch);
+  if (kind === "tell-readiness") {
+    const activeTurn = () => {
+      if (data.foreground_turn !== undefined) return data.foreground_turn !== null;
+      const last = eventReader(folder, step)().findLast(
+        (e) =>
+          e.launch === launch &&
+          e.occurrence === occurrence &&
+          e.session === data.session_id &&
+          (e.event === "prompt" || e.event === "turn-end"),
+      );
+      return last && last.event === "prompt";
+    };
+    return { output: foregroundReadiness(data.pane, activeTurn) };
+  }
+  if (kind === "tell-drop") {
+    const ref = data.session_id && matchTell(data.session_id, data.prompt ?? "");
+    if (ref) TaskRecord.open(folder)?.tellReceipt(ref, { receipt: "failed", problem: data.outcome });
+    return null;
+  }
+  if (kind === "tell-gap")
+    return { output: JSON.stringify(interruptedTurns(folder, step, occurrence, launch, data.session_id)) };
   const observation = harness.readHook(kind, parsed, matchTell);
-  if (observation) appendEvent(folder, step, { ...observation, occurrence, launch });
+  if (observation) {
+    appendEvent(folder, step, { ...observation, occurrence, launch });
+    if (observation.event === "tell-start") return { output: observation.ref };
+  }
   return null;
 }
