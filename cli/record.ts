@@ -601,10 +601,11 @@ export class TaskRecord {
       if (openOccurrence(stored, name) !== attempt.occurrence)
         throw new TaskError(`Tell attempt ${ref} belongs to a previous opening of ${name}.`);
       const before = attempt.turn;
-      observeAttempt(attempt, readEvents());
+      const events = readEvents();
+      observeAttempt(attempt, events);
       if (!before && attempt.turn && !attempt.endedAt && !attempt.decision)
         result = { problem: `Tell attempt ${ref} has since started turn ${attempt.turn}. Check its status.` };
-      else result = decideAttempt(attempt, ref, action, now());
+      else result = decideAttempt(attempt, ref, action, now(), events);
     });
     if (result.problem) throw new TaskError(result.problem);
     return result.message!;
