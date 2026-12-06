@@ -13,6 +13,7 @@ import {
   attemptWords,
   claimWaitingTells,
   decideAttempt,
+  isTellObservation,
   nextTellReport,
   observeAttempt,
   observedAttempts,
@@ -21,6 +22,7 @@ import {
   type TellHistory,
   type TellObservation,
   type TellOutcome,
+  type TellReceipt,
   type TellTarget,
   tellMessage,
   tellProgress,
@@ -611,7 +613,7 @@ export class TaskRecord {
     return result.message!;
   }
 
-  tellReceipt(ref: string, result: { receipt: "queued" | "failed" | "uncertain"; problem?: string }) {
+  tellReceipt(ref: string, result: TellReceipt) {
     this.change((stored) => {
       const attempt = stored.tellAttempts?.find((a) => a.ref === ref);
       if (!attempt) return false;
@@ -659,9 +661,7 @@ export class TaskRecord {
     if (sameAttempts && last.events === events) return;
     const from = sameAttempts && last.events.length < events.length ? last.events.length : 0;
     this.reconciled.set(name, { events, count });
-    const evidence = events
-      .slice(from)
-      .filter((e) => (e.event === "prompt" && e.ref) || (e.event === "turn-end" && e.turn) || e.event === "exit");
+    const evidence = events.slice(from).filter(isTellObservation);
     if (!evidence.length) return;
     const updates = observedAttempts(this.stored.tellAttempts, name, evidence);
     if (updates.size) this.change((stored) => applyObservations(stored.tellAttempts, updates));

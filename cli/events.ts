@@ -15,6 +15,7 @@ export type Observation = { occurrence?: string; launch?: string } & (
       event: "launch";
       session?: string;
       pane?: string;
+      directory?: string;
       /** The runner starts the session with a message. */
       prompted: boolean;
       resumed?: true;

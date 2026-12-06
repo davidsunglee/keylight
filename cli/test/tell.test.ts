@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendEvent, eventReader, recordHook } from "../events";
+import { loadClaudeMod } from "./claude-mod-support";
 import { readRecord, statusFacts, stepRecords, writeRecord } from "./run-support";
 import { PAIR, supervised } from "./supervised-support";
 import { eventually, keylight, scopedEnv, tempRepo } from "./support";
@@ -12,6 +13,116 @@ const profile = 'profiles:\n  default:\n    "*": { harness: codex }\n';
 const tell = (text: string) => keylight("step", "tell", step, "--task", "demo", "--", text);
 
 describe.serial("telling the foreground step", () => {
+  test("Claude admission and native turns stay with the claimed opening across a mod reload", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, PAIR);
+    const { harness } = fixture;
+    harness.plan({ [step]: [{ session: [{ awaitCue: "start" }, { hook: "prompt" }, { hook: "turn-end" }] }] });
+    expect((await keylight("step", "open")).code).toBe(0);
+    const launch = await eventually(() => harness.launches()[0], "the foreground Claude launch");
+    expect((await tell("too early")).stderr).toContain("opening prompt");
+    harness.cue("start");
+    const events = eventReader(repo.folder("demo"), step);
+    await eventually(() => events().some((e) => e.event === "turn-end"), "the opening turn");
+    const history = () => readRecord(repo).tellHistory(step);
+    const directory = launch.env.KEYLIGHT_TELL_DIRECTORY!;
+    expect(statSync(directory).mode & 0o777).toBe(0o700);
+    expect(directory.startsWith(repo.folder("demo"))).toBe(false);
+    const script = {
+      state: { status: "busy", waitingFor: "" },
+      submits: [] as { text: string; asUser: boolean }[],
+      beforeTake: () => {},
+      drop: "",
+    };
+    using _wrong = await loadClaudeMod(launch, script, { ...launch.env, KEYLIGHT_STEP_LAUNCH: "different" });
+    expect((await tell("wrong launch")).stderr).toContain("mod is unavailable");
+    using _first = await loadClaudeMod(launch, script);
+    using _temp = scopedEnv({ TMPDIR: repo.folder("demo") });
+    for (const [reason, label] of [
+      ["permission prompt", "permission"],
+      ["input needed", "question"],
+    ]) {
+      script.state = { status: "waiting", waitingFor: reason! };
+      expect((await tell("blocked")).stderr).toContain(`${label} dialog`);
+    }
+    script.state.status = "other";
+    expect((await tell("unknown")).stderr).toContain("unknown");
+    expect(history()).toHaveLength(0);
+    script.state.status = "busy";
+    const words = ["First\n  exact line.  ", "Then the second."];
+    for (const word of words) expect((await tell(word)).code).toBe(0);
+    expect(history().map((t) => t.text)).toEqual(words);
+    expect(script.submits).toHaveLength(0);
+    script.beforeTake = () => {
+      script.state = { status: "waiting", waitingFor: "input needed" };
+    };
+    script.state.status = "idle";
+    const ref = await eventually(() => history()[0]?.ref, "the runner's claim");
+    await eventually(() => script.state.status === "waiting", "the picker after the sample");
+    expect(readdirSync(directory)).toContain(`offer-${ref}`);
+    using second = await loadClaudeMod(launch, script);
+    expect(script.submits).toHaveLength(0);
+    script.beforeTake = () => {};
+    script.state.status = "idle";
+    const submitted = await eventually(() => script.submits[0], "one mod to take the offer");
+    const message = `A note from the user for this step [tell ${ref}]:
+${words.join("\n\n")}`;
+    expect(submitted).toEqual({ text: message, asUser: true });
+    const native = (text: string, turnId: string, agentId?: string) =>
+      second.fire("turn.start", { text, turnId, agentId });
+    const end = (turnId: string, reason: string, agentId?: string) =>
+      second.fire("turn.complete", { turnId, reason, agentId });
+    await native(message, "child", "subagent");
+    await native(`${message} more`, "person");
+    await native("ordinary input", "other");
+    await native(message, "main");
+    await end("person", "answer");
+    await end("main", "answer", "subagent");
+    await eventually(() => history()[0]?.state === "turn started", "the main turn binding");
+    expect(history()[0]?.endedAt).toBeUndefined();
+    await end("main", "aborted");
+    await eventually(() => history()[0]?.state === "turn ended", "the observed interruption");
+    expect(history()).toMatchObject([
+      { turn: "main", outcome: "aborted" },
+      { ref, turn: "main" },
+    ]);
+    expect((await keylight("task", "wait")).stdout).toContain(`${ref} ended`);
+    expect(script.submits).toHaveLength(1);
+    script.drop = "refused by Claude";
+    expect((await tell("Dropped words")).code).toBe(0);
+    await eventually(() => history()[2]?.state === "failed", "a known drop");
+    expect(history()[2]?.problem).toBe(script.drop);
+  }, 20000);
+
+  test("replacing the Claude runner after take requires a decision before another submission", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, PAIR);
+    const { harness, rex } = fixture;
+    const opening = { session: [{ hook: "prompt" as const }, { hook: "turn-end" as const }] };
+    harness.plan({ [step]: [opening, opening] });
+    expect((await keylight("step", "open")).code).toBe(0);
+    const launch = await eventually(() => harness.launches()[0], "first launch");
+    using mod = await loadClaudeMod(launch, { state: { status: "idle" }, submits: [] });
+    const events = eventReader(repo.folder("demo"), step);
+    await eventually(() => events().some((e) => e.event === "turn-end"), "opening turn");
+    expect((await tell("Crash after taking these words")).code).toBe(0);
+    const directory = launch.env.KEYLIGHT_TELL_DIRECTORY!;
+    await eventually(() => readdirSync(directory).some((file) => file.startsWith("taken-")), "atomic take");
+    mod[Symbol.dispose]();
+    rex.close(pane);
+    await eventually(() => !rex.alive(pane), "runner exit");
+    expect((await keylight("step", "open")).code).toBe(0);
+    const resumed = await eventually(() => harness.launches()[1], "replacement");
+    const submits: { text: string; asUser: boolean }[] = [];
+    using _replacement = await loadClaudeMod(resumed, { state: { status: "idle" }, submits });
+    expect(resumed.argv).toContain("--resume");
+    expect(resumed.env.KEYLIGHT_TELL_DIRECTORY).not.toBe(directory);
+    expect(existsSync(directory)).toBe(false);
+    const attempt = readRecord(repo).tellHistory(step)[0]!;
+    expect((await keylight("task", "wait")).stdout).toContain(`dismiss tell attempt ${attempt.ref}`);
+    expect(submits).toHaveLength(0);
+  }, 12000);
+
   for (const interrupted of ["waiting", "claimed", "started"] as const) {
     test(`replacement reconciles a ${interrupted} group before submitting or asking the person`, async () => {
       using repo = tempRepo({ tasks: ["demo"] });

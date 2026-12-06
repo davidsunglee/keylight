@@ -5,6 +5,12 @@ export interface TellTarget {
   since: string;
   launch: string;
   session: string;
+  directory?: string;
+}
+
+export interface TellReceipt {
+  receipt: "queued" | "failed" | "uncertain";
+  problem?: string;
 }
 
 export interface Tell {
@@ -27,17 +33,16 @@ interface RecordedDecision {
   following?: true;
 }
 
-export interface TellAttempt {
+export interface TellAttempt extends Partial<TellReceipt> {
   ref: string;
   step: string;
   occurrence: string;
   launch: string;
   session: string;
   tells: string[];
-  receipt?: "queued" | "failed" | "uncertain";
-  problem?: string;
   turn?: string;
   endedAt?: string;
+  outcome?: string;
   lostLaunch?: true;
   decision?: RecordedDecision;
   turnEndDecision?: RecordedDecision;
@@ -65,12 +70,23 @@ export function openOccurrence(stored: TellRecord, name: string) {
 
 export interface TellObservation {
   event: string;
+  outcome?: string;
   at: string;
   occurrence?: string;
   launch?: string;
   session?: string;
   ref?: string;
   turn?: string;
+}
+
+export function isTellObservation(event: TellObservation) {
+  return (
+    (event.event === "prompt" && event.ref) ||
+    (event.event === "turn-end" && event.turn) ||
+    event.event === "tell-start" ||
+    event.event === "tell-end" ||
+    event.event === "exit"
+  );
 }
 
 function fromAttemptLaunch(attempt: TellAttempt, event: TellObservation) {
@@ -84,8 +100,9 @@ function observedAttempt(attempt: TellAttempt, events: TellObservation[]) {
   for (const event of events) {
     if (!fromAttemptLaunch(attempt, event)) continue;
     if (event.event === "exit") lostLaunch = true;
-    if (event.event === "prompt" && event.ref === attempt.ref) turn ??= event.turn;
-    if (turn && event.event === "turn-end" && event.turn === turn) return { turn, endedAt: event.at };
+    if ((event.event === "prompt" || event.event === "tell-start") && event.ref === attempt.ref) turn ??= event.turn;
+    if (turn && (event.event === "turn-end" || event.event === "tell-end") && event.turn === turn)
+      return { turn, endedAt: event.at, outcome: event.outcome };
   }
   if (turn !== attempt.turn || lostLaunch !== attempt.lostLaunch) return { turn, lostLaunch };
 }
@@ -106,6 +123,7 @@ function applyObservation(attempt: TellAttempt, update: ReturnType<typeof observ
   if (resend && (update.endedAt || (update.turn && !attempt.turn))) resend.following = true;
   attempt.turn ??= update.turn;
   if (update.endedAt) attempt.endedAt = update.endedAt;
+  if (update.outcome) attempt.outcome = update.outcome;
   if (update.lostLaunch) attempt.lostLaunch = true;
   return true;
 }
@@ -223,6 +241,7 @@ function attemptFacts(attempt: TellAttempt, occurrence: string | undefined) {
     session,
     turn,
     endedAt,
+    outcome: attempt.outcome,
     problem,
     decision,
     receipt,

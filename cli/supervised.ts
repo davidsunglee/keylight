@@ -369,7 +369,7 @@ export function answerStep(config: Config, settings: Settings, named: string | u
   return 0;
 }
 
-function sampleTell(record: TaskRecord, name: string, events: ReturnType<typeof eventReader>, tracked: Tracked) {
+async function sampleTell(record: TaskRecord, name: string, events: ReturnType<typeof eventReader>, tracked: Tracked) {
   const runner = record.runner;
   const opening = tracked.recorded;
   const pane = runner?.pane;
@@ -379,30 +379,35 @@ function sampleTell(record: TaskRecord, name: string, events: ReturnType<typeof 
   const session = opening.session.id;
   const foreground = tracked.foreground;
   const sampled = foreground?.pane === pane && tracked.session === session ? foreground : undefined;
-  let readiness: ReturnType<typeof harness.readTellReadiness>;
+  const launch = sampled?.launch;
+  const target =
+    occurrence && session && launch
+      ? { step: name, occurrence, pane, since: runner.since, launch, session, directory: sampled?.directory }
+      : undefined;
+  let readiness: Awaited<ReturnType<typeof harness.readTellReadiness>>;
   try {
     if (!isPaneAlive(pane)) return { problem: `${name} has no live supervised runner.` };
-    readiness = harness.readTellReadiness(pane, sampled?.activityAt);
+    readiness = await harness.readTellReadiness(pane, sampled?.activityAt, target);
   } catch (error) {
     if (error instanceof TaskError) return { problem: error.message };
     throw error;
   }
   if (readiness === "permission" || readiness === "question")
     return { problem: `${name} has a ${readiness} dialog open in pane ${pane}.` };
-  const launch = sampled?.launch;
-  if (!occurrence || !session || !launch)
-    return { problem: `${name}'s opening prompt has not reached a known live session.` };
+  if (!target) return { problem: `${name}'s opening prompt has not reached a known live session.` };
+  if (readiness === "unavailable")
+    return { problem: `${name}’s Claude tell mod is unavailable or has stopped responding in pane ${pane}.` };
   if (readiness === "unknown") return { problem: `${name}'s foreground session is ${readiness} in pane ${pane}.` };
   return {
     awaitingConfirmation: tracked.state.is === "delivered",
     canSubmit: readiness === "idle",
-    target: { step: name, occurrence, pane, since: runner.since, launch, session },
+    target,
     harness,
     stillReady: () => events() === tracked.events,
   };
 }
 
-export function tellStep(
+export async function tellStep(
   config: Config,
   settings: Settings,
   named: string | undefined,
@@ -421,7 +426,7 @@ export function tellStep(
   return acceptLiveTell(record, settings, folder, task, name, instruction);
 }
 
-function acceptLiveTell(
+async function acceptLiveTell(
   record: TaskRecord | null,
   settings: Settings,
   folder: string,
@@ -454,7 +459,7 @@ function acceptLiveTell(
   }
   const events = eventReader(folder, name);
   const observed = events();
-  const sample = sampleTell(record, name, events, {
+  const sample = await sampleTell(record, name, events, {
     ...deriveStepState(observed, openedStep(resolved.step, opening), opening),
     events: observed,
     recorded: opening,
@@ -625,9 +630,12 @@ function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSes
   const { record, folder } = ctx;
   const occurrence = record.step(name)?.occurrence;
   const launch = crypto.randomUUID();
+  const runtime = stepHarness(session.env)?.tellRuntime;
+  const directory = runtime?.open(launch, ctx.config.root);
   appendEvent(folder, name, {
     event: "launch",
     launch,
+    ...(directory && { directory }),
     session: session.id,
     pane: currentPane(),
     prompted: true,
@@ -637,13 +645,26 @@ function launchSession({ name, cwd, env, ctx }: SessionRun, session: PreparedSes
   record.recordState(name, { is: "working" });
   const sessionEnv = {
     ...env,
+    ...session.env,
+    ...(runtime && { KEYLIGHT_TELL_DIRECTORY: directory ?? "" }),
     KEYLIGHT_STEP_LAUNCH: launch,
     ...(occurrence && { KEYLIGHT_STEP_OCCURRENCE: occurrence }),
   };
-  const live: LiveSession = { launch, child: startSession(session, { cwd, env: sessionEnv }), running: true };
+  let child: StartedSession;
+  try {
+    child = startSession(session, { cwd, env: sessionEnv });
+  } catch (error) {
+    if (directory) runtime?.close(launch, directory);
+    throw error;
+  }
+  const live: LiveSession = { launch, child, running: true };
   void live.child.exited.then((code) => {
     // Logged before the session counts as gone, so the exit is read before its absence.
     appendEvent(folder, name, { event: "exit", session: session.id, code, occurrence, launch });
+    if (runtime && directory) {
+      record.reconcileTellEvents(name, eventReader(folder, name)());
+      runtime.close(launch, directory);
+    }
     live.running = false;
   });
   return live;
@@ -732,6 +753,10 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const { record } = ctx;
   const events = eventReader(ctx.folder, name);
   record.recoverTellAttempts(name, events);
+  const previousLaunch = events().findLast((event) => event.event === "launch");
+  const previousSession = record.step(name)?.session;
+  if (previousLaunch?.launch && previousLaunch.directory && previousSession)
+    HARNESSES[previousSession.harness].tellRuntime?.close(previousLaunch.launch, previousLaunch.directory);
   const previous = run.fresh ? undefined : record.step(name);
   const replayed = recoverOpenStep(run, previous, events);
   const first = firstLaunch(run, previous, replayed);
@@ -806,11 +831,13 @@ async function submitWaitingTell(
   tracked: Tracked,
 ) {
   const record = run.ctx.record;
-  const sample = sampleTell(record, run.name, events, tracked);
+  const sample = await sampleTell(record, run.name, events, tracked);
   if (sample.canSubmit && sample.target.launch === live?.launch) {
     const attempt = record.claimTellAttempt(sample.target, () => (sample.stillReady() ? tracked.events : undefined));
     if (attempt) {
-      record.tellReceipt(attempt.ref, sample.harness.submitTell(sample.target.session, attempt.message));
+      void Promise.resolve(sample.harness.submitTell(sample.target, attempt)).then((receipt) =>
+        record.tellReceipt(attempt.ref, receipt),
+      );
       return;
     }
   }
