@@ -241,6 +241,7 @@ export interface Tracking {
   step: Step;
   record: TaskRecord;
   sessionRunning: () => boolean;
+  submitTell: (tracked: Tracked) => Promise<void>;
   /** Called with the step's state on every pass. */
   report: (state: StepState) => void;
 }
@@ -248,7 +249,6 @@ export interface Tracking {
 export interface Tracked extends Derived {
   events: StepEvent[];
   recorded?: ReturnType<TaskRecord["step"]>;
-  submitTell?: true;
 }
 
 /**
@@ -258,7 +258,15 @@ export interface Tracked extends Derived {
  * quit. A delivery waiting for release or an answer needs no session. Keeps the
  * step's state and session id in the record current.
  */
-export async function trackStep({ events, name, step, record, sessionRunning, report }: Tracking): Promise<Tracked> {
+export async function trackStep({
+  events,
+  name,
+  step,
+  record,
+  sessionRunning,
+  submitTell,
+  report,
+}: Tracking): Promise<Tracked> {
   const checkTell = tellObservationMonitor(record, name);
   for (;;) {
     record.reload();
@@ -269,18 +277,19 @@ export async function trackStep({ events, name, step, record, sessionRunning, re
     if (derived.session && !recorded?.session?.id) record.recordSession(name, derived.session);
     if (!sameState(recorded?.state, derived.state)) record.recordState(name, derived.state, recorded);
     report(derived.state);
-    if (recorded?.queuedTell && !recorded.activeAttempt)
-      return { ...derived, events: observed, recorded, ...(sessionRunning() && { submitTell: true }) };
+    const tracked = { ...derived, events: observed, recorded };
+    const running = sessionRunning();
+    const queued = recorded?.queuedTell && !recorded.activeAttempt;
     const unattended =
       derived.state.is !== "delivered" &&
       !derived.awaitingDecision &&
       !recorded?.pendingTells &&
       !recorded?.freshAnswer &&
       !recorded?.checkingAnswer &&
-      !sessionRunning();
-    if (derived.conclude || derived.state.is === "problem" || unattended)
-      return { ...derived, events: observed, recorded };
+      !running;
     await checkTell(recorded, derived.foreground);
+    if (queued && running) await submitTell(tracked);
+    else if (queued || derived.conclude || derived.state.is === "problem" || unattended) return tracked;
     await Bun.sleep(scaled(PASS_INTERVAL_MS));
   }
 }

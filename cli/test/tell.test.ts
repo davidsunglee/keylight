@@ -224,7 +224,7 @@ ${words.join("\n\n")}`;
     );
   }, 12000);
 
-  test("the runner reconciles a refusal and exposes a missing turn end when the observing mod disappears", async () => {
+  async function recoverClaudeReport(recovery: string) {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, PAIR);
     using _pane = scopedEnv({ REX_BLOCK: fixture.rex.standIn() });
@@ -269,10 +269,11 @@ ${words.join("\n\n")}`;
     const dismiss = (ref: string) => spawnKeylight(["step", "tell", step, "--dismiss", ref, "--task", "demo"]);
     expect((await dismiss(ref)).code).toBe(0);
     const submits: { text: string; asUser: boolean }[] = [];
+    const lostReports = new Set(["tell-end"]);
     using healthy = await loadClaudeMod(launch, {
       state: { status: "idle" },
       submits,
-      failOnce: new Set(["tell-end"]),
+      failOnce: lostReports,
     });
     expect((await spawnKeylight(["step", "tell", step, "--task", "demo", "Follow the restored session"])).code).toBe(0);
     const submitted = await eventually(() => submits[0], "the restored mod's submission");
@@ -285,20 +286,27 @@ ${words.join("\n\n")}`;
     }, "a decision on the lost observer");
     expect(waiting.endsWith("/2")).toBe(true);
     const restored = { state: { status: "other" }, submits };
-    using _restored = await loadClaudeMod(launch, restored);
-    expect((await spawnKeylight(["step", "tell", step, "--resend", waiting, "--task", "demo"])).code).toBe(0);
+    using _replacement = recovery === "resend at idle" ? await loadClaudeMod(launch, restored) : undefined;
+    const decision = recovery === "dismiss" ? "--dismiss" : "--resend";
+    expect((await spawnKeylight(["step", "tell", step, decision, waiting, "--task", "demo"])).code).toBe(0);
     await healthy.fire("turn.complete", { turnId: "unobserved-end", reason: "answer" });
-    expect(events().some((e) => e.event === "tell-end" && e.turn === "unobserved-end")).toBe(false);
+    expect(lostReports.size).toBe(0);
     restored.state.status = "idle";
     await eventually(
       () => readRecord(repo).tellHistory(step)[1]?.state === "turn ended",
-      "the report before the resend claim",
+      `the original report after ${recovery}`,
     );
     expect(readRecord(repo).tellHistory(step)[1]?.turnEndDecision?.resendRef).toBeUndefined();
     expect(submits).toHaveLength(1);
     fixture.harness.cue("finish");
     expect((await run).code).toBe(0);
-  }, 20000);
+  }
+
+  test.each(["resend at idle", "resend while unavailable", "dismiss"])(
+    "recovers the original Claude report after %s",
+    recoverClaudeReport,
+    30000,
+  );
 
   for (const interrupted of ["waiting", "claimed", "started"] as const) {
     test(`replacement reconciles a ${interrupted} group before submitting or asking the person`, async () => {
