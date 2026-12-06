@@ -82,15 +82,29 @@ export const step: Entity = {
     ]),
     tell: {
       summary: "send an instruction to a running step",
-      args: '<step> "<text>"',
-      options: TASK,
-      run: async ({ config, task, positionals }) => {
-        if (positionals.length !== 2)
+      args: '<step> ("<text>" | --resend REF | --dismiss REF)',
+      options: {
+        ...TASK,
+        resend: { value: "REF", about: "authorize another submission of this attempt's tells" },
+        dismiss: { value: "REF", about: "stop waiting for this attempt" },
+      },
+      run: async ({ config, task, positionals, value }) => {
+        const resend = value("resend");
+        const dismiss = value("dismiss");
+        const deciding = resend !== undefined || dismiss !== undefined;
+        if ((resend !== undefined && dismiss !== undefined) || positionals.length !== (deciding ? 1 : 2))
           throw new TaskError(
-            `keylight step tell takes a step and one quoted instruction.\n${nextLine("keylight step tell --help")}`,
+            `keylight step tell takes a step and one quoted instruction, --resend REF or --dismiss REF.
+${nextLine("keylight step tell --help")}`,
           );
         const [{ loadSettings }, { tellStep }] = await Promise.all([import("../settings"), import("../supervised")]);
-        return tellStep(config, loadSettings(config.configDir), task, positionals[0]!, positionals[1]!);
+        return tellStep(
+          config,
+          loadSettings(config.configDir),
+          task,
+          positionals[0]!,
+          deciding ? { action: resend !== undefined ? "resend" : "dismiss", ref: resend ?? dismiss! } : positionals[1]!,
+        );
       },
     },
     note: {
