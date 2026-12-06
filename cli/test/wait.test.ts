@@ -585,8 +585,9 @@ describe.serial("keylight task wait", () => {
           expect(conditionOf(repo, () => true)).toBeNull();
           record.recordState(name, { is: "delivered", at: turn.at });
           expect(conditionOf(repo, () => true)).toBeNull();
-          expect(record.claimTellReport(SUPERVISOR, attempt.ref, "turn-ended")).toEqual({ freshAnswer: false });
-          record.finishTellReport(SUPERVISOR, attempt.ref, "turn-ended", false);
+          const claim = record.claimTellReport(SUPERVISOR, attempt.ref, "turn-ended")!;
+          expect(claim.freshAnswer).toBe(false);
+          record.finishTellReport(SUPERVISOR, claim, false);
           return "missing evidence";
         },
       ),
@@ -594,9 +595,10 @@ describe.serial("keylight task wait", () => {
     record.recordState(name, { is: "stalled" });
     const previous = "codex:previous";
     record.recordSupervisor(SUPERVISOR, () => null, previous);
-    expect(record.claimTellReport(SUPERVISOR, attempt.ref, "turn-ended", previous)).toEqual({ freshAnswer: true });
+    const claim = record.claimTellReport(SUPERVISOR, attempt.ref, "turn-ended", previous)!;
+    expect(claim.freshAnswer).toBe(true);
     record.recordSupervisor(SUPERVISOR, () => null);
-    record.finishTellReport(SUPERVISOR, attempt.ref, "turn-ended", true, previous, `research:fresh-answer:${id}`);
+    record.finishTellReport(SUPERVISOR, claim, true, previous, `research:fresh-answer:${id}`);
     expect(record.nextTellReport).toBeUndefined();
     expect(record.supervisor?.told).toBeUndefined();
     expect((await keylight("task", "wait")).stdout).toContain(

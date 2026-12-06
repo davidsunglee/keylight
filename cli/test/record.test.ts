@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { withRecordLock } from "../../core/record-lock";
 import { ConfigError, TaskError } from "../errors";
 import { TaskRecord } from "../record";
 import { loadSettings } from "../settings";
@@ -139,6 +140,9 @@ describe("TaskRecord", () => {
     `;
     const holder = Bun.spawn([process.execPath, "-e", script, folder.path], { stdout: "pipe" });
     await holder.stdout.getReader().read();
+    const legacy = join(folder.path, ".keylight.lock");
+    expect(() => writeFileSync(legacy, "", { flag: "wx" })).toThrow("EEXIST");
+    expect(() => statSync(legacy)).toThrow();
     const writer = Bun.spawn([
       process.execPath,
       "-e",
@@ -156,6 +160,30 @@ describe("TaskRecord", () => {
     await holder.exited;
     expect(await writer.exited).toBe(0);
     expect(TaskRecord.open(folder.path)?.notes("tdd")).toEqual(["waited"]);
+  });
+
+  test("an updated writer waits for an older command even when its lock is over a second old", async () => {
+    using folder = tempDir();
+    const legacy = join(folder.path, ".keylight.lock");
+    const released = join(folder.path, "releasing");
+    const script = `
+      import { writeFileSync, utimesSync, unlinkSync } from "node:fs";
+      const [path, released] = process.argv.slice(1);
+      writeFileSync(path, "", { flag: "wx" });
+      utimesSync(path, 0, 0);
+      console.log("locked");
+      Bun.sleepSync(200);
+      writeFileSync(released, "");
+      unlinkSync(path);
+    `;
+    const holder = Bun.spawn([process.execPath, "-e", script, legacy, released], { stdout: "pipe" });
+    try {
+      await holder.stdout.getReader().read();
+      withRecordLock(folder.path, () => expect(existsSync(released)).toBe(true));
+      expect(await holder.exited).toBe(0);
+    } finally {
+      holder.kill();
+    }
   });
 
   test("changes from processes writing at once are all kept", async () => {
@@ -326,18 +354,18 @@ describe("tell claims belong to one supervised opening", () => {
     const prompt = { ...target, event: "prompt", at: "1", ref, turn: "the-turn" };
     const exit = { occurrence: target.occurrence, launch: "a", event: "exit", at: "2" };
     record.tellReceipt(ref, { receipt: "uncertain" });
-    expect(record.claimTellReport("supervisor", ref, "uncertain")).toBeDefined();
-    record.finishTellReport("supervisor", ref, "uncertain", true);
+    const uncertain = record.claimTellReport("supervisor", ref, "uncertain")!;
+    record.finishTellReport("supervisor", uncertain, true);
     record.reconcileTellEvents(step, [prompt, exit]);
     expect(record.tellHistory(step)[0]).toMatchObject({ state: "turn end uncertain", turn: prompt.turn });
     expect(record.nextTellReport).toMatchObject({ ref, outcome: "turn-end-uncertain", decisionRef: `${ref}/2` });
     expect(() => record.resolveTellAttempt(step, ref, "resend", () => [prompt, exit])).toThrow(
       `The outstanding decision is ${ref}/2`,
     );
-    expect(record.claimTellReport("supervisor", ref, "turn-end-uncertain")).toBeDefined();
+    const missingEnd = record.claimTellReport("supervisor", ref, "turn-end-uncertain")!;
     const stop = { ...prompt, at: "3", event: "turn-end" };
     record.reconcileTellEvents(step, [prompt, exit, stop]);
-    record.finishTellReport("supervisor", ref, "turn-end-uncertain", true);
+    record.finishTellReport("supervisor", missingEnd, true);
     expect(record.nextTellReport).toMatchObject({ ref, outcome: "turn-ended" });
     expect(record.claimTellReport("supervisor", ref, "uncertain")).toBeUndefined();
   });
@@ -354,21 +382,33 @@ describe("tell claims belong to one supervised opening", () => {
     const { ref } = record.claimTellAttempt(target, () => [])!;
     record.tellReceipt(ref, { receipt: "failed" });
     record.recordSupervisor("old", () => null);
-    expect(record.claimTellReport("old", ref, "failed")?.choice?.ref).toBe(ref);
-    record.finishTellReport("old", ref, "failed", true);
+    const oldClaim = record.claimTellReport("old", ref, "failed")!;
+    expect(oldClaim.choice?.ref).toBe(ref);
+    record.finishTellReport("old", oldClaim, true);
     expect(record.nextTellReport).toBeUndefined();
     record.recordSupervisor("new", () => null);
-    expect(record.claimTellReport("new", ref, "failed")?.choice?.ref).toBe(ref);
+    const newClaim = record.claimTellReport("new", ref, "failed")!;
+    expect(newClaim.choice?.ref).toBe(ref);
     record.recordSupervisor("newer", () => null);
-    record.finishTellReport("new", ref, "failed", true);
+    record.finishTellReport("new", newClaim, true);
     expect(record.nextTellReport?.decisionRef).toBe(ref);
-    expect(record.claimTellReport("newer", ref, "failed")?.choice?.words).toEqual(["Review the sample."]);
-    record.finishTellReport("newer", ref, "failed", false);
+    const newerClaim = record.claimTellReport("newer", ref, "failed")!;
+    expect(newerClaim.choice?.words).toEqual(["Review the sample."]);
+    record.finishTellReport("newer", newerClaim, false);
     record.tellReceipt(ref, { receipt: "uncertain" });
     record.openStep(step, { harness: "codex", id: "fresh" }, { pane });
     expect(record.tellHistory(step)[0]).toMatchObject({ state: "uncertain", decisionRef: undefined });
     expect(record.nextTellReport).toMatchObject({ ref, outcome: "uncertain", decisionRef: undefined });
-    expect(record.claimTellReport("newer", ref, "uncertain")?.choice).toBeUndefined();
+    const current = { ...target, session: "fresh", occurrence: record.step(step)!.occurrence!, launch: "b" };
+    record.acceptTell(current, "Check the new opening.", () => true);
+    const retry = record.claimTellAttempt(current, () => [])!;
+    record.tellReceipt(retry.ref, { receipt: "failed" });
+    const question = record.claimTellReport("newer", retry.ref, "failed")!;
+    record.finishTellReport("newer", question, true);
+    const historical = record.claimTellReport("newer", ref, "uncertain")!;
+    expect(historical.choice).toBeUndefined();
+    record.finishTellReport("newer", historical, true);
+    expect(record.nextTellReport).toBeUndefined();
     expect(() => record.resolveTellAttempt(step, ref, "dismiss", () => [])).toThrow("previous opening");
   });
 

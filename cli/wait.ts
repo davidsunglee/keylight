@@ -235,7 +235,7 @@ function reportTell(record: TaskRecord, waiter: Waiter, attempt: NonNullable<Tas
     });
     return delivered ? 0 : 1;
   } finally {
-    record.finishTellReport(waiter.pane, ref, outcome, delivered, waiter.session, fresh);
+    record.finishTellReport(waiter.pane, claim, delivered, waiter.session, fresh);
   }
 }
 
