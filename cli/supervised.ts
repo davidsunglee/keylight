@@ -17,7 +17,15 @@
 import { join } from "node:path";
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { appendEvent, eventReader, recordHook, replayHook, type StepEvent, tellAttemptReader } from "./events";
+import {
+  appendEvent,
+  eventReader,
+  recordHook,
+  replayHook,
+  type StepEvent,
+  tellAttemptReader,
+  tellObservationMonitor,
+} from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import {
   currentSession,
@@ -600,7 +608,12 @@ export function noteStep(
  * the hand-off; the run's last keeps it open, since follow-up work happens
  * there, until the person quits it or the task continues on another workflow.
  */
-async function finish(run: SessionRun, live: LiveSession | undefined, outcome: Outcome): Promise<Outcome> {
+async function finish(
+  run: SessionRun,
+  live: LiveSession | undefined,
+  outcome: Outcome,
+  checkTell: () => Promise<void>,
+): Promise<Outcome> {
   const last = run.next === undefined && (outcome === "done" || outcome === "done-stop");
   if (!last) {
     if (live?.running) await live.child.end();
@@ -608,7 +621,7 @@ async function finish(run: SessionRun, live: LiveSession | undefined, outcome: O
   }
   const kept = live?.running ? ", and its session stays open" : "";
   reportStatus({ state: "done", message: `${run.name} is done${kept}` }, title(run));
-  if (live?.running) await keepSession(run, live);
+  if (live?.running) await keepSession(run, live, checkTell);
   return outcome;
 }
 
@@ -617,7 +630,7 @@ async function finish(run: SessionRun, live: LiveSession | undefined, outcome: O
  * runner continuing the task on another workflow opens its step, which ends
  * it so that its pane closes.
  */
-async function keepSession({ ctx, name }: SessionRun, live: LiveSession) {
+async function keepSession({ ctx, name }: SessionRun, live: LiveSession, checkTell: () => Promise<void>) {
   const pane = currentPane()!;
   ctx.record.recordRetained(pane, name);
   while (live.running) {
@@ -628,6 +641,7 @@ async function keepSession({ ctx, name }: SessionRun, live: LiveSession) {
       await live.child.end();
       break;
     }
+    await checkTell();
   }
   ctx.record.releaseRetained(pane);
 }
@@ -894,17 +908,22 @@ async function trackSession(
     ctx: { record },
   } = run;
   const report = statusReporter(run);
+  const checkTell = tellObservationMonitor(record, name, events);
   for (;;) {
     const sessionRunning = () => live?.running ?? false;
-    const submitTell = (tracked: Tracked) => submitWaitingTell(run, live, events, tracked);
-    const tracked = await trackStep({ events, name, step, record, sessionRunning, submitTell, report });
+    const tracked = await trackStep({ events, name, step, record, sessionRunning, checkTell, report });
+    if (tracked.submitTell) {
+      await submitWaitingTell(run, live, events, tracked);
+      await Bun.sleep(scaled(PASS_INTERVAL_MS));
+      continue;
+    }
     if (tracked.state.is === "problem") {
       if (live?.running) await live.child.end();
       return { problem: tracked.state.problem };
     }
     if (tracked.conclude) {
       const outcome = commitConclusion(run, events, tracked);
-      if (outcome) return finish(run, live, outcome);
+      if (outcome) return finish(run, live, outcome, () => checkTell(tracked.recorded, tracked.foreground));
       continue;
     }
     const next = launchAfterExit(run, !!tracked.recorded?.queuedTell);
