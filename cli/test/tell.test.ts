@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eventReader, recordHook } from "../events";
+import { appendEvent, eventReader, recordHook } from "../events";
 import { readRecord, statusFacts, stepRecords, writeRecord } from "./run-support";
 import { PAIR, supervised } from "./supervised-support";
-import { eventually, keylight, tempRepo } from "./support";
+import { eventually, keylight, scopedEnv, tempRepo } from "./support";
 
 const step = "research-questions";
 const pane = "block:fake-1";
@@ -29,6 +29,124 @@ describe.serial("telling the foreground step", () => {
     writeRecord(repo, { [step]: { harness: "codex", session: "thread" } });
     expect((await tell("finished")).stderr).toContain(`keylight step reopen --task demo ${step}`);
   });
+
+  test("groups waiting tells at the foreground boundary and reports each finished turn", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, PAIR + profile);
+    const { harness, rex } = fixture;
+    const folder = repo.folder("demo");
+    const status = (state: string, kind?: string) =>
+      rex.programStatus(pane, { app: "codex", state, ...(kind && { kind }) });
+    const history = () => readRecord(repo).tellHistory(step);
+    const sends = () => harness.launches().filter((launch) => launch.argv[0] === "queue");
+    harness.plan({ [step]: [{ session: [{ hook: "prompt" }] }] });
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(() => stepRecords(repo)[step]?.session?.id, "the working opening");
+    const env = harness.launches()[0]!.env;
+    const hook = (kind: string, turn: string, prompt?: string) =>
+      recordHook(kind, JSON.stringify({ session_id: "codex-thread", turn_id: turn, prompt }), env);
+
+    status("working");
+    hook("prompt", "work", "Start a background check and poll it.");
+    const words = [" Use this fixture.  ", "Also cover\n\nthe empty case.", "One more instruction."];
+    for (const word of words.slice(0, 2)) expect((await tell(word)).code).toBe(0);
+    hook("tool-end", "work");
+    status("blocked", "question");
+    hook("turn-end", "work");
+    expect((await tell("while blocked")).stderr).toContain("question dialog");
+    await Bun.sleep(200);
+    expect(sends()).toHaveLength(0);
+    expect(history().map((tell) => tell.state)).toEqual(["waiting", "waiting"]);
+
+    status("idle");
+    const first = await eventually(() => sends()[0], "one group to be claimed");
+    const [one, two] = history();
+    expect(one!.ref).toBe(two!.ref);
+    expect(first.argv.at(-1)).toBe(
+      `A note from the user for this step [tell ${one!.ref}]:\n${words[0]}\n\n${words[1]}`,
+    );
+    hook("prompt", "group-1", first.argv.at(-1));
+    status("working");
+    expect((await tell(words[2]!)).code).toBe(0);
+    expect((await keylight("step", "answer", "done")).stdout).toContain("fresh completion answer");
+    hook("prompt", "person", "Check on the background work.");
+    hook("turn-end", "group-1");
+    status("idle");
+    const report = await eventually(() => history()[0]?.endedAt, "the first tell turn to end");
+    expect(history()[1]!.endedAt).toBe(report);
+    const firstWait = (await keylight("task", "wait")).stdout;
+    for (const id of [one!.ref, one!.id, two!.id]) expect(firstWait).toContain(id!);
+    expect(firstWait).not.toContain("fresh completion decision");
+    await Bun.sleep(200);
+    expect(sends()).toHaveLength(1);
+    expect(history()[2]!.state).toBe("waiting");
+
+    appendEvent(folder, step, {
+      event: "turn-end",
+      session: "codex-thread",
+      turn: "person",
+      background: 1,
+      launch: env.KEYLIGHT_STEP_LAUNCH,
+      occurrence: env.KEYLIGHT_STEP_OCCURRENCE,
+    });
+    const second = await eventually(() => sends()[1], "the next group while background work remains");
+    const last = history()[2]!;
+    expect(last.ref).not.toBe(one!.ref);
+    expect(second.argv.at(-1)).toBe(`A note from the user for this step [tell ${last.ref}]:\n${words[2]}`);
+    hook("prompt", "group-2", second.argv.at(-1));
+    hook("turn-end", "group-2");
+    await eventually(() => history()[2]?.endedAt, "the second tell turn to end");
+    const secondWait = (await keylight("task", "wait")).stdout;
+    expect(secondWait).toContain(last.id);
+    expect(secondWait).toContain(last.ref!);
+    expect(secondWait).toContain("fresh completion decision");
+    expect(secondWait).toContain("keylight step answer --task demo");
+    expect(stepRecords(repo)[step]).toMatchObject({ status: "open", freshAnswer: true });
+    expect((await statusFacts()).steps[0].tells.map((tell: { text: string }) => tell.text)).toEqual(words);
+    using _replacement = scopedEnv({ REX_BLOCK: "block:new-supervisor" });
+    readRecord(repo).recordSupervisor("block:new-supervisor", () => null);
+    const nextWait = (await keylight("task", "wait")).stdout;
+    expect(nextWait).toContain("fresh completion decision");
+    expect(nextWait).not.toContain(last.ref!);
+  }, 30_000);
+
+  test("fresh native idle after an interrupted ordinary turn allows submission and cannot finish a tell", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, PAIR + profile);
+    const { harness, rex } = fixture;
+    const events = eventReader(repo.folder("demo"), step);
+    const native = (state: string, at: string) => rex.programStatus(pane, { app: "codex", state, updated_at: at });
+    const sends = () => harness.launches().filter((launch) => launch.argv[0] === "queue");
+    harness.plan({ [step]: [{ session: [{ hook: "prompt", payload: "prompt" }] }] });
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(() => stepRecords(repo)[step]?.session?.id, "the first prompt");
+    const prompt = events().find((event) => event.event === "prompt")!;
+    native("idle", new Date(Date.parse(prompt.at) - 1).toISOString());
+    expect((await tell("After the interruption")).code).toBe(0);
+    await Bun.sleep(200);
+    expect(sends()).toHaveLength(0);
+    native("idle", new Date().toISOString());
+    const first = await eventually(() => sends()[0], "a fresh native idle update without a Stop");
+    const env = harness.launches()[0]!.env;
+    const payload = JSON.stringify({
+      session_id: "codex-thread",
+      turn_id: "interrupted-tell",
+      prompt: first.argv.at(-1),
+    });
+    recordHook("prompt", payload, env);
+    await eventually(() => readRecord(repo).tellHistory(step)[0]?.turn, "the native tell turn to start");
+    native("idle", new Date().toISOString());
+    expect((await tell("Wait for the tell's own Stop")).code).toBe(0);
+    await Bun.sleep(200);
+    expect(sends()).toHaveLength(1);
+    expect(
+      readRecord(repo)
+        .tellHistory(step)
+        .map((t) => t.state),
+    ).toEqual(["turn started", "waiting"]);
+    recordHook("turn-end", payload, env);
+    await eventually(() => sends()[1], "the queued tell after the matched Stop");
+  }, 15_000);
 
   test("checks the native dialog, startup and foreground turn before recording the exact words", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
@@ -59,8 +177,6 @@ describe.serial("telling the foreground step", () => {
     }
     rex.programStatus(pane, { app: "keylight", state: "blocked" });
     expect((await tell("unknown")).stderr).toContain("unknown");
-    status("working");
-    expect((await tell("working")).stderr).toContain("working");
     expect(records()).toEqual([]);
     status("done");
     const words = "--keep leading dash\n\n  and indentation  ";

@@ -8,12 +8,14 @@ import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, stat
 import { join } from "node:path";
 import {
   applyObservations,
+  claimWaitingTells,
   observedAttempts,
-  type Tell,
-  type TellAttempt,
+  type TellHistory,
   type TellObservation,
   type TellTarget,
   tellMessage,
+  tellProgress,
+  tellStatus,
 } from "../core/tells";
 import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
@@ -93,6 +95,7 @@ export interface StepRecord {
 
 interface TellProgress {
   lastTell?: string;
+  activeAttempt?: string;
   pendingTells?: true;
   queuedTell?: true;
 }
@@ -119,6 +122,7 @@ export interface Supervisor {
   pane: string;
   session?: string;
   told?: string;
+  tellReporter?: number;
   permissionReports?: Record<string, string>;
 }
 
@@ -133,7 +137,7 @@ export interface TaskWorktree {
   baseCommit: string;
 }
 
-interface Stored {
+interface Stored extends TellHistory {
   workflow: string;
   profile: string;
   checkout: string;
@@ -141,8 +145,6 @@ interface Stored {
   steps: Record<string, StepRecord>;
   /** Each step's notes in the order given; a record written before notes accumulated holds one as a string. */
   notes?: Record<string, string[] | string>;
-  tells?: Tell[];
-  tellAttempts?: TellAttempt[];
   runner?: Runner;
   lastSupervisedStep?: { name: string; occurrence?: string };
   supervisor?: Supervisor;
@@ -219,30 +221,11 @@ function notesIn(stored: Stored, step: string): string[] {
   return typeof notes === "string" ? [notes] : [...(notes ?? [])];
 }
 
-function tellView(stored: Stored, name: string, occurrence?: string) {
-  const attempts = new Map<string, TellAttempt>();
-  for (const attempt of stored.tellAttempts ?? []) {
-    if (attempt.step === name && (!occurrence || attempt.occurrence === occurrence))
-      for (const id of attempt.tells) attempts.set(id, attempt);
-  }
-  return (stored.tells ?? [])
-    .filter((tell) => tell.step === name && (!occurrence || tell.occurrence === occurrence))
-    .map((tell) => ({ tell, attempt: attempts.get(tell.id) }));
-}
-
 function openingIn(stored: Stored, name: string): Opening | undefined {
   let step = stored.steps[name];
   if (step?.checkingAnswer && !processIsAlive(step.checkingAnswer)) step = { ...step, checkingAnswer: undefined };
   if (step?.status !== "open" || !stored.tells?.length || !step.occurrence) return step;
-  const tells = tellView(stored, name, step.occurrence);
-  const last = tells.at(-1);
-  if (!last) return step;
-  return {
-    ...step,
-    lastTell: last.tell.id,
-    ...(tells.some(({ attempt }) => !attempt?.endedAt) && { pendingTells: true }),
-    ...(tells.some(({ attempt }) => !attempt) && { queuedTell: true }),
-  };
+  return { ...step, ...tellProgress(stored, step.occurrence) };
 }
 
 function targetedOpening(stored: Stored, name: string, occurrence?: string) {
@@ -588,21 +571,7 @@ export class TaskRecord {
   }
 
   tellHistory(name: string) {
-    return tellView(this.stored, name).map(({ tell, attempt }) => ({
-      ...tell,
-      state: attempt?.endedAt
-        ? "turn ended"
-        : attempt?.turn
-          ? "turn started"
-          : (attempt?.receipt ?? (attempt ? "uncertain" : "waiting")),
-      ...(attempt && {
-        ref: attempt.ref,
-        session: attempt.session,
-        turn: attempt.turn,
-        endedAt: attempt.endedAt,
-        problem: attempt.problem,
-      }),
-    }));
+    return tellStatus(this.stored, name);
   }
 
   acceptTell(target: TellTarget, words: string, stillReady: () => boolean) {
@@ -626,19 +595,8 @@ export class TaskRecord {
     let claimed: { ref: string; message: string } | undefined;
     this.change((stored) => {
       if (!matchesTarget(stored, target) || !stillReady()) return false;
-      const history = tellView(stored, target.step, target.occurrence);
-      if (history.some(({ attempt }) => attempt && !attempt.endedAt)) return false;
-      const waiting = history.find(({ attempt }) => !attempt)?.tell;
-      if (!waiting) return false;
-      stored.tellAttempts ??= [];
-      const attempts = stored.tellAttempts;
-      let ref: string;
-      do {
-        ref = crypto.randomUUID().slice(0, 8);
-      } while (attempts.some((a) => a.ref === ref));
-      const { step, occurrence, launch, session } = target;
-      attempts.push({ ref, step, occurrence, launch, session, tells: [waiting.id] });
-      claimed = { ref, message: tellMessage(ref, [waiting.text]) };
+      claimed = claimWaitingTells(stored, target);
+      return !!claimed;
     });
     return claimed;
   }
@@ -662,13 +620,26 @@ export class TaskRecord {
         !a.turn,
     );
     if (!attempt) return;
-    const history = this.stored.tells ?? [];
-    const words = attempt.tells.map((id) => history.find((tell) => tell.id === id)!.text);
+    const ids = new Set(attempt.tells);
+    const words = this.stored.tells?.filter((tell) => ids.has(tell.id)).map((tell) => tell.text) ?? [];
     if (message === tellMessage(ref, words)) return ref;
   }
 
+  private reconciled?: { name: string; events: TellObservation[]; count: number };
+
   reconcileTellEvents(name: string, events: TellObservation[]) {
-    const updates = observedAttempts(this.stored.tellAttempts, name, events);
+    const count = this.stored.tellAttempts?.length ?? 0;
+    if (!count) return;
+    const last = this.reconciled;
+    const sameAttempts = last?.name === name && last.count === count;
+    if (sameAttempts && last.events === events) return;
+    const from = sameAttempts && last.events.length < events.length ? last.events.length : 0;
+    this.reconciled = { name, events, count };
+    const evidence = events
+      .slice(from)
+      .filter((e) => (e.event === "prompt" && e.ref) || (e.event === "turn-end" && e.turn));
+    if (!evidence.length) return;
+    const updates = observedAttempts(this.stored.tellAttempts, name, evidence);
     if (updates.size) this.change((stored) => applyObservations(stored.tellAttempts, updates));
   }
 
@@ -845,6 +816,42 @@ export class TaskRecord {
       told = true;
     });
     return told;
+  }
+
+  get nextTellReport() {
+    return this.stored.tellAttempts?.find((attempt) => attempt.endedAt && attempt.reported !== "turn-ended");
+  }
+
+  claimTellReport(pane: string, ref: string, session?: string) {
+    let claimed: { freshAnswer: boolean } | undefined;
+    this.change((stored) => {
+      const supervisor = stored.supervisor;
+      if (!isSupervisor(supervisor, pane, session) || processIsAlive(supervisor.tellReporter)) return false;
+      const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
+      if (!attempt?.endedAt || attempt.reported === "turn-ended") return false;
+      const opening = openingIn(stored, attempt.step);
+      const freshAnswer = Boolean(
+        opening?.freshAnswer &&
+          opening.occurrence === attempt.occurrence &&
+          !opening.pendingTells &&
+          opening.lastTell === attempt.tells.at(-1),
+      );
+      supervisor.tellReporter = process.pid;
+      claimed = { freshAnswer };
+    });
+    return claimed;
+  }
+
+  finishTellReport(ref: string, delivered: boolean, freshCondition?: string) {
+    this.change((stored) => {
+      const supervisor = stored.supervisor;
+      if (supervisor?.tellReporter !== process.pid) return false;
+      supervisor.tellReporter = undefined;
+      if (!delivered) return;
+      const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
+      if (attempt) attempt.reported = "turn-ended";
+      if (freshCondition) supervisor.told = freshCondition;
+    });
   }
 
   /** Claims one outstanding prompt for this wait, without keeping the record locked while it wakes the supervisor. */

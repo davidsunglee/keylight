@@ -381,25 +381,26 @@ function sampleTell(
   if (!pane || runner.step !== name || !opening?.session) return { problem: `${name} has no live supervised runner.` };
   const harness = HARNESSES[opening.session.harness];
   const observed = events();
+  const occurrence = opening.occurrence;
+  const session = opening.session.id;
+  const sampled = tellSession(observed, openedStep(step, opening), opening, pane, session);
   let readiness: ReturnType<typeof harness.readTellReadiness>;
   try {
     if (!isPaneAlive(pane)) return { problem: `${name} has no live supervised runner.` };
-    readiness = harness.readTellReadiness(pane);
+    readiness = harness.readTellReadiness(pane, sampled?.foregroundActivityAt);
   } catch (error) {
     if (error instanceof TaskError) return { problem: error.message };
     throw error;
   }
   if (readiness === "permission" || readiness === "question")
     return { problem: `${name} has a ${readiness} dialog open in pane ${pane}.` };
-  const occurrence = opening.occurrence;
-  const session = opening.session.id;
-  const sampled = tellSession(observed, openedStep(step, opening), opening, pane, session);
   const launch = sampled?.launch;
   if (!occurrence || !session || !launch)
     return { problem: `${name}'s opening prompt has not reached a known live session.` };
-  if (readiness !== "idle") return { problem: `${name}'s foreground session is ${readiness} in pane ${pane}.` };
+  if (readiness === "unknown") return { problem: `${name}'s foreground session is ${readiness} in pane ${pane}.` };
   return {
     awaitingConfirmation: sampled.awaitingConfirmation,
+    canSubmit: readiness === "idle",
     target: { step: name, occurrence, pane, since: runner.since, launch, session },
     harness,
     stillReady: () => events() === observed,
@@ -781,7 +782,7 @@ async function submitWaitingTell(
 ) {
   const record = run.ctx.record;
   const sample = sampleTell(record, run.name, run.step, events);
-  if (sample.target && sample.target.launch === live?.launch) {
+  if (sample.canSubmit && sample.target.launch === live?.launch) {
     const attempt = record.claimTellAttempt(sample.target, sample.stillReady);
     if (attempt) {
       record.tellReceipt(attempt.ref, sample.harness.submitTell(sample.target.session, attempt.message));

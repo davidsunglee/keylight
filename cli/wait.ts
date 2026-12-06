@@ -1,7 +1,7 @@
 // What a task needs from its supervisor, and `keylight task wait`, which the
 // supervisor keeps running in the background. The wait reports a condition
 // once. The task record keeps the last condition, and the last confirmed
-// permission prompt reported from each step's event log.
+// permission prompt reported from each step's event log. Tell reports are acknowledged by attempt and outcome.
 
 import type { Config } from "./config";
 import { findDocument } from "./documents";
@@ -41,16 +41,8 @@ function openStepCondition(
       line: `${name} stopped at a problem: ${state.problem}.`,
       next: stepOpenCommand(task),
     };
-  if (state.is === "delivered") {
-    const kind = step.produces ?? step.phases;
-    const document = kind ? findDocument(record.folder, kind, settings) : null;
-    return {
-      // Each delivery is news, including one made again after the person sent the last back.
-      key: `${key}:${state.at}`,
-      line: `${name} is delivered and awaits the person's confirmation${document ? `: ${document}` : ""}.`,
-      next: stepAnswerCommand(task),
-    };
-  }
+  if (state.is === "delivered" && !opening?.pendingTells)
+    return deliveryCondition(task, name, step, state.at, record.folder, settings);
   if (state.is === "permission") {
     return {
       key: `${key}:${state.request}`,
@@ -58,8 +50,24 @@ function openStepCondition(
       permissionPrompt: { step: name, id: state.request, pane },
     };
   }
+  if (opening?.freshAnswer && !opening.pendingTells)
+    return {
+      key: freshAnswerKey(name, opening.lastTell),
+      line: `${name} awaits the person's fresh completion decision.`,
+      next: stepAnswerCommand(task),
+    };
   const hold = state.is === "held" ? `:${heldAt}${state.delivered ? ":delivered" : ""}` : "";
   return { key: key + hold, ...sessionCondition(task, name, openedStep(step, opening), state, pane) };
+}
+
+function deliveryCondition(task: string, name: string, step: Step, at: string, folder: string, settings: Settings) {
+  const kind = step.produces ?? step.phases;
+  const document = kind ? findDocument(folder, kind, settings) : null;
+  return {
+    key: `${name}:delivered:${at}`,
+    line: `${name} is delivered and awaits the person's confirmation${document ? `: ${document}` : ""}.`,
+    next: stepAnswerCommand(task),
+  };
 }
 
 /** What an open step's live session needs from the person, if anything, while it is neither delivered nor stopped. */
@@ -199,8 +207,30 @@ function reportPermission(
   }
 }
 
+function freshAnswerKey(step: string, tell?: string) {
+  return `${step}:fresh-answer:${tell}`;
+}
+
+function reportTell(record: TaskRecord, waiter: Waiter, attempt: NonNullable<TaskRecord["nextTellReport"]>) {
+  const { ref, step, tells } = attempt;
+  const claim = record.claimTellReport(waiter.pane, ref, waiter.session);
+  if (!claim) return null;
+  const fresh = claim.freshAnswer ? freshAnswerKey(step, tells.at(-1)) : undefined;
+  let delivered = false;
+  try {
+    const line = `${step}'s turn for tell attempt ${ref} ended. Tells: ${tells.join(", ")}.`;
+    delivered = sendReport({
+      line: fresh ? `${line} Ask the person for a fresh completion decision.` : line,
+      next: fresh ? stepAnswerCommand(waiter.task) : undefined,
+    });
+    return delivered ? 0 : 1;
+  } finally {
+    record.finishTellReport(ref, delivered, fresh);
+  }
+}
+
 /** One look at the task: the exit status once something new was reported, or null to look again. */
-function lookOnce(
+function reportNextCondition(
   folder: string,
   waiter: Waiter,
   settings: Settings,
@@ -210,6 +240,8 @@ function lookOnce(
   const supervisor = record?.supervisor;
   if (!record || !supervisor || !record.supervises(waiter.pane, waiter.session))
     throw notSupervising(waiter, supervisor?.pane);
+  const attempt = record.nextTellReport;
+  if (attempt) return reportTell(record, waiter, attempt);
   const prompt = nextPrompt(record.recordedSteps(), record.permissionReports);
   if (prompt) return reportPermission(record, waiter, prompt);
   const condition = taskCondition(waiter.task, record, record.resolved(settings), settings, paneLivenessOnce());
@@ -244,7 +276,7 @@ export async function waitForTask(config: Config, settings: Settings, named: str
   const nextPrompt = permissionPromptReader(folder);
   try {
     for (;;) {
-      const reported = lookOnce(folder, waiter, settings, nextPrompt);
+      const reported = reportNextCondition(folder, waiter, settings, nextPrompt);
       if (reported !== null) return reported;
       await Bun.sleep(scaled(PASS_INTERVAL_MS));
     }

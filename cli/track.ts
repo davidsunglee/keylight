@@ -31,6 +31,9 @@ interface Launched {
   /** When the runner launched it, and whether with a message, which its first prompt is. */
   launch?: Extract<StepEvent, { event: "launch" }>;
   openingPrompt?: boolean;
+  foregroundTurn?: string;
+  /** Latest observed activity since the foreground prompt, until its matching stop. */
+  foregroundActivityAt?: string;
   session?: string;
   /** Whether any hook has reported from it. */
   heard: boolean;
@@ -61,15 +64,20 @@ function launched(launch?: Launched["launch"]): Launched {
 }
 
 function endTurn(session: Launched, event: Extract<StepEvent, { event: "turn-end" }>) {
+  if (!session.foregroundTurn || session.foregroundTurn === event.turn) session.foregroundActivityAt = undefined;
   session.background = event.background ?? 0;
   if (session.delivered) session.finishedAt ??= event.at;
   session.permissionPrompt = undefined;
 }
 
 function applyHook(session: Launched, event: StepEvent, standing: boolean) {
+  if (event.event === "turn-end" && event.turn && session.foregroundTurn && event.turn !== session.foregroundTurn)
+    return;
   session.heard = true;
+  if (event.event === "prompt" || session.foregroundActivityAt) session.foregroundActivityAt = event.at;
   session.idle = event.event === "turn-end";
   if (event.event === "prompt") {
+    session.foregroundTurn = event.turn;
     if (session.awaitingOwn) {
       session.awaitingOwn = false;
       session.openingPrompt = Boolean(event.launch && event.session);
@@ -177,7 +185,11 @@ export function tellSession(events: StepEvent[], step: Step, progress: StepProgr
   const latest = readOpening(events, progress);
   if (latest.openingPrompt && !latest.exit && latest.launch?.pane === pane && latest.session === session) {
     const { state } = stateFromLaunch(latest, step, progress, Date.now());
-    return { launch: latest.launch.launch, awaitingConfirmation: state.is === "delivered" };
+    return {
+      launch: latest.launch.launch,
+      foregroundActivityAt: latest.foregroundActivityAt,
+      awaitingConfirmation: state.is === "delivered",
+    };
   }
 }
 
@@ -241,7 +253,8 @@ export async function trackStep({ events, name, step, record, sessionRunning, re
     if (derived.session && !recorded?.session?.id) record.recordSession(name, derived.session);
     if (!sameState(recorded?.state, derived.state)) record.recordState(name, derived.state, recorded);
     report(derived.state);
-    if (recorded?.queuedTell && sessionRunning()) return { ...derived, events: observed, recorded, submitTell: true };
+    if (recorded?.queuedTell && !recorded.activeAttempt && sessionRunning())
+      return { ...derived, events: observed, recorded, submitTell: true };
     const unattended =
       derived.state.is !== "delivered" &&
       !derived.awaitingDecision &&
