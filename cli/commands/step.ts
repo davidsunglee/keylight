@@ -97,7 +97,7 @@ export const step: Entity = {
             `keylight step tell takes a step and one quoted instruction, --resend REF or --dismiss REF.
 ${nextLine("keylight step tell --help")}`,
           );
-        const [{ loadSettings }, { tellStep }] = await Promise.all([import("../settings"), import("../supervised")]);
+        const [{ loadSettings }, { tellStep }] = await Promise.all([import("../settings"), import("../tell")]);
         return tellStep(
           config,
           loadSettings(config.configDir),

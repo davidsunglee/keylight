@@ -77,7 +77,7 @@ function readEvents(folder: string, step: string): StepEvent[] {
   const prompts = new Map<string, Extract<StepEvent, { event: "prompt" }>>();
   for (const e of events) {
     if (e.event === "prompt" && e.promptId) prompts.set(e.promptId, e);
-    if (e.event !== "tell-prompt") continue;
+    if ((e.event !== "tell-prompt" && e.event !== "tell-start") || !e.promptId) continue;
     const prompt = prompts.get(e.promptId);
     if (prompt && prompt.occurrence === e.occurrence && prompt.launch === e.launch && prompt.session === e.session)
       prompt.by = "harness";
@@ -198,23 +198,18 @@ function tellMatcher(folder: string, step: string, occurrence: string | undefine
   const history = eventReader(folder, step);
   return (session: string, message: string, promptId?: string) => {
     const ref = tellReference(message);
-    if (
-      ref &&
-      promptId &&
-      !history().some(
-        (e) =>
-          e.event === "tell-prompt" &&
-          e.occurrence === occurrence &&
-          e.launch === launch &&
-          e.session === session &&
-          e.ref === ref &&
-          e.promptId === promptId,
-      )
-    )
-      return;
-    return occurrence && launch && ref
-      ? TaskRecord.open(folder)?.matchTell(step, occurrence, launch, session, ref, message)
-      : undefined;
+    if (!occurrence || !launch || !ref) return;
+    return TaskRecord.open(folder)?.matchTell(step, occurrence, launch, session, ref, message, (resumed) => {
+      const sameLaunch = (e: StepEvent) => e.occurrence === occurrence && e.launch === launch && e.session === session;
+      if (resumed) {
+        const first = history().find((e) => e.event === "prompt" && sameLaunch(e));
+        return promptId ? first?.event === "prompt" && first.promptId === promptId : !first;
+      }
+      return (
+        !promptId ||
+        history().some((e) => e.event === "tell-prompt" && sameLaunch(e) && e.ref === ref && e.promptId === promptId)
+      );
+    });
   };
 }
 

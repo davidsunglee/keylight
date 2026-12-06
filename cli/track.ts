@@ -22,6 +22,7 @@ export interface Derived {
   awaitingConfirmation?: true;
   /** The session the latest launch reports as, once a line names it. */
   session?: string;
+  exitedLaunch?: string;
   /** The live launch whose opening prompt reached its pane. */
   foreground?: { pane: string; launch: string; directory?: string; activityAt?: string };
   /** How the runner concludes the step now, once its evidence is checked. */
@@ -109,10 +110,15 @@ function nextLaunch(event: Extract<StepEvent, { event: "launch" }>, previous: La
   return session;
 }
 
-function readLaunches(events: StepEvent[], occurrence: string | undefined, sentBack: string | undefined) {
+function readLaunches(
+  events: StepEvent[],
+  occurrence: string | undefined,
+  sentBack: string | undefined,
+  withdrawn = 0,
+) {
   let latest = launched();
-
-  for (const event of events) {
+  const standing = (index: number, at: string) => index >= withdrawn && (sentBack === undefined || at > sentBack);
+  for (const [index, event] of events.entries()) {
     if (event.occurrence !== occurrence) continue;
     if (event.event === "launch") {
       latest = nextLaunch(event, latest);
@@ -122,7 +128,7 @@ function readLaunches(events: StepEvent[], occurrence: string | undefined, sentB
     if (event.launch && event.launch !== latest.launch?.launch) continue;
     latest.session ??= event.session;
     if (latest.session && event.session && event.session !== latest.session) continue;
-    applyObservation(latest, event, sentBack === undefined || event.at > sentBack);
+    applyObservation(latest, event, standing(index, event.at));
   }
   return latest;
 }
@@ -186,9 +192,10 @@ export function deriveStepState(
 ): Derived {
   const { answer, occurrence } = progress;
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
-  const latest = readLaunches(events, occurrence, sentBack);
+  const latest = readLaunches(events, occurrence, sentBack, progress.withdrawnDelivery?.eventCount);
   const derived = stateFromLaunch(latest, step, progress, now);
   const { launch } = latest;
+  if (latest.exit?.code === 0) derived.exitedLaunch = launch?.launch;
   if (latest.openingPrompt && !latest.exit && launch?.pane && launch.launch)
     derived.foreground = {
       pane: launch.pane,
@@ -201,6 +208,7 @@ export function deriveStepState(
 
 function queuedExitProblem(latest: Launched, progress: StepProgress, problem?: string): StepState | undefined {
   if (!progress.queuedTell || !latest.exit) return;
+  if (latest.launch?.launch && latest.launch.launch === progress.withdrawnDelivery?.exitedLaunch) return;
   const resend = progress.resend;
   if (resend) {
     // Earlier records have only a timestamp. A tie cannot establish that the exit preceded the decision.

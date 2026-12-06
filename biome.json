@@ -122,6 +122,7 @@
       "includes": [
         "cli/run.ts",
         "cli/supervised.ts",
+        "cli/tell.ts",
         "cli/reopen.ts",
         "cli/events.ts",
         "cli/start.ts",
@@ -168,7 +169,7 @@
       }
     },
     {
-      "includes": ["cli/record.ts", "cli/settings.ts", "cli/documents.ts"],
+      "includes": ["cli/record.ts", "cli/step-progress.ts", "cli/settings.ts", "cli/documents.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -182,6 +183,7 @@
                       "!../core/**",
                       "./*",
                       "!./record",
+                      "!./step-progress",
                       "!./settings",
                       "!./documents",
                       "!./config",

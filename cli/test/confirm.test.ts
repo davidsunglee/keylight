@@ -7,10 +7,11 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventReader, recordHook } from "../events";
+import { loadClaudeMod } from "./claude-mod-support";
 import type { Move } from "./fakes/harness";
 import { done, readRecord, statusFacts, stepRecords, valueAfter, writeRecord } from "./run-support";
 import { delivers, stillPending, supervised } from "./supervised-support";
-import { eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";
+import { atTerminal, eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";
 
 const TWO = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [tdd, structure-outline] }\n";
 const AWAITS = "tdd is delivered and awaits the person's confirmation: 03-tdd-demo.md.\n";
@@ -512,3 +513,193 @@ describe.serial("a tell racing completion", () => {
     30_000,
   );
 });
+
+describe.serial("revising a delivery after a clean exit", () => {
+  for (const program of ["codex", "claude"] as const) {
+    test.each(["current", "replacement"] as const)(
+      `${program} puts the revision in the %s runner's first message`,
+      async (runner) => {
+        using repo = tempRepo({ tasks: ["demo"] });
+        using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: ${program} }\n`);
+        const { harness, rex } = fixture;
+        const events = eventReader(repo.folder("demo"), "tdd");
+        const opening = () => readRecord(repo).step("tdd");
+        harness.plan({
+          tdd: [
+            { session: delivers("03-tdd-demo.md", { exit: 0 }) },
+            { session: [{ awaitCue: "redeliver" }, { run: "keylight step deliver" }, STAYS] },
+            { session: [{ hook: "prompt" }, STAYS] },
+          ],
+        });
+        expect((await keylight("step", "open")).code).toBe(0);
+        await eventually(
+          () => events().some((e) => e.event === "exit") && opening()?.state?.is === "delivered",
+          "the quit delivery",
+        );
+        expect((await wait()).stdout).toBe(AWAITS + ANSWER);
+        const before = opening()!.state;
+        const session = opening()!.session!.id!;
+        if (runner === "replacement") {
+          rex.close("block:fake-1");
+          await eventually(() => !rex.alive("block:fake-1"), "the original runner to close");
+        }
+        readRecord(repo).keepNote("tdd", "Retain the original note.");
+        const words = ["Use the exact\nfixture.  "];
+        if (runner === "replacement") words.push("Cover the empty case, too.");
+        const tell = (text: string) => keylight("step", "tell", "tdd", text);
+        for (const word of words) expect((await tell(word)).code).toBe(0);
+        if (runner === "replacement") expect((await keylight("step", "open")).code).toBe(0);
+        const resumed = await eventually(() => harness.launches()[1], "one revision resume");
+        expect(resumed.argv).toContain(session);
+        expect(resumed.argv).toContain(program === "claude" ? "--resume" : "resume");
+        const message = program === "claude" ? resumed.argv[2]! : resumed.argv.at(-1)!;
+        const history = () => readRecord(repo).tellHistory("tdd");
+        const ref = history()[0]!.ref;
+        expect(message).toStartWith(
+          `A note from the user for this step [tell ${ref}]:\n${words.join("\n\n")}\n\nThe person says the step is not complete yet.`,
+        );
+        expect(message).toContain("A note from the user for this step: Retain the original note.");
+        expect(message).toContain("keylight step deliver");
+        expect(readRecord(repo).notes("tdd")).toEqual([]);
+        expect(opening()?.state?.is).not.toBe("delivered");
+        const hook = (kind: string, prompt: string, turn = "revision", thread = session) =>
+          recordHook(
+            kind,
+            JSON.stringify({ session_id: thread, prompt_id: "first", turn_id: turn, prompt }),
+            resumed.env,
+          );
+        hook("prompt", message, "wrong", "other-session");
+        const submits: { text: string; asUser: boolean }[] = [];
+        using mod =
+          program === "claude"
+            ? await loadClaudeMod(resumed, { state: { status: "busy" }, promptId: "first", submits })
+            : undefined;
+        hook("prompt", message);
+        if (mod) {
+          await mod.fire("turn.start", { text: `${message} different`, turnId: "quoted" });
+          await mod.fire("turn.start", { text: message, turnId: "revision" });
+        }
+        await eventually(() => history()[0]?.turn === "revision", "the exact resumed first turn");
+        expect(
+          events().some(
+            (e) => e.event === "prompt" && e.launch === resumed.env.KEYLIGHT_STEP_LAUNCH && e.by === "harness",
+          ),
+        ).toBe(true);
+        if (program === "codex" && runner === "current") {
+          rex.programStatus("block:fake-1", { app: "codex", state: "working" });
+          expect((await tell("One more revision after the claim.")).code).toBe(0);
+          expect(history()[1]?.state).toBe("waiting");
+        }
+        harness.cue("redeliver");
+        await eventually(
+          () => events().some((e) => e.event === "delivery" && e.launch === resumed.env.KEYLIGHT_STEP_LAUNCH),
+          "the new delivery",
+        );
+        hook("turn-end", message);
+        if (mod) await mod.fire("turn.complete", { turnId: "revision", reason: "answer" });
+        await eventually(() => history()[0]?.endedAt, "the reported revision");
+        const report = (await wait()).stdout;
+        expect(report).toContain(`${ref} ended`);
+        for (const item of history().slice(0, words.length)) expect(report).toContain(item.id);
+        expect(submits).toHaveLength(0);
+        expect(harness.launches()).toHaveLength(2);
+        if (history().length === words.length) {
+          await eventually(() => opening()?.state?.is === "delivered", "fresh confirmation");
+          expect(opening()?.state).not.toEqual(before);
+          expect((await wait()).stdout).toBe(AWAITS + ANSWER);
+          expect((await keylight("step", "answer", "done-stop")).code).toBe(0);
+          expect((await tell("Too late")).code).toBe(1);
+        }
+      },
+      30000,
+    );
+  }
+
+  test("a clean exit without a recorded conversation preserves confirmation", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    fixture.harness.plan({ tdd: [{ session: [{ write: { "03-tdd-demo.md": "# Done" } }, { exit: 0 }] }] });
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(
+      () => readRecord(repo).step("tdd")?.state?.is === "delivered",
+      "the session to quit without a prompt",
+    );
+    expect((await keylight("step", "tell", "tdd", "Revise it.")).stderr).toContain(
+      "no identifiable recorded conversation",
+    );
+    expect(readRecord(repo).tellHistory("tdd")).toHaveLength(0);
+    expect((await wait()).stdout).toBe(AWAITS + ANSWER);
+  });
+
+  test("a crash after resume spawn waits for the original turn or the person's decision", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    const { harness, rex } = fixture;
+    harness.plan({
+      tdd: [
+        { session: delivers("03-tdd-demo.md", { exit: 0 }) },
+        { session: [STAYS] },
+        { session: [{ hook: "prompt" }] },
+      ],
+    });
+    expect((await keylight("step", "open")).code).toBe(0);
+    const events = eventReader(repo.folder("demo"), "tdd");
+    await eventually(() => events().some((e) => e.event === "exit"), "the delivery's clean exit");
+    expect((await keylight("step", "tell", "tdd", "Revise this once.")).code).toBe(0);
+    const resumed = await eventually(() => harness.launches()[1], "a resumed child with no hook yet");
+    rex.close("block:fake-1");
+    await eventually(() => !rex.alive("block:fake-1"), "the runner to die after spawn");
+    expect((await keylight("step", "open")).code).toBe(0);
+    const ref = readRecord(repo).tellHistory("tdd")[0]!.ref;
+    expect((await wait()).stdout).toContain(`dismiss tell attempt ${ref}`);
+    const payload = JSON.stringify({ session_id: "codex-thread", turn_id: "late", prompt: resumed.argv.at(-1) });
+    recordHook("prompt", payload, resumed.env);
+    recordHook("turn-end", payload, resumed.env);
+    expect((await wait()).stdout).toContain(`${ref} ended`);
+    expect(
+      harness
+        .launches()
+        .flatMap((l) => l.argv)
+        .filter((arg) => arg.includes("Revise this once.")),
+    ).toHaveLength(1);
+  }, 30000);
+});
+
+test.each(["answer", "tell"])(
+  "a closed runner preserves the %s that wins the delivery race",
+  async (first) => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    fixture.harness.plan({
+      tdd: [{ session: delivers("03-tdd-demo.md", { exit: 0 }) }, { session: [{ awaitCue: "exit" }, { exit: 0 }] }],
+    });
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(() => eventReader(repo.folder("demo"), "tdd")().some((e) => e.event === "exit"), "the clean exit");
+    fixture.rex.close("block:fake-1");
+    await eventually(() => !fixture.rex.alive("block:fake-1"), "the runner to exit");
+    const tell = () => keylight("step", "tell", "tdd", "Use the alternative.");
+    const answer = () => keylight("step", "answer", "done");
+    if (first === "answer") {
+      expect((await answer()).code).toBe(0);
+      expect((await tell()).stderr).toContain("already been confirmed");
+      expect(readRecord(repo).tellHistory("tdd")).toHaveLength(0);
+    } else {
+      expect((await tell()).code).toBe(0);
+      expect((await answer()).stdout).toContain("fresh completion answer");
+      expect(readRecord(repo).step("tdd")).toMatchObject({ status: "open", freshAnswer: true, pendingTells: true });
+      using _pane = scopedEnv({ REX_BLOCK: fixture.rex.standIn() });
+      using _terminal = atTerminal();
+      const run = keylight("task", "run", "--supervised", "--until", "tdd");
+      const revision = await eventually(() => fixture.harness.launches()[1], "the revision after the premature answer");
+      const payload = JSON.stringify({ session_id: "codex-thread", turn_id: "revise", prompt: revision.argv.at(-1) });
+      recordHook("prompt", payload, revision.env);
+      recordHook("turn-end", payload, revision.env);
+      await eventually(() => readRecord(repo).tellHistory("tdd")[0]?.endedAt, "the revision turn to end");
+      expect(readRecord(repo).step("tdd")?.freshAnswer).toBe(true);
+      expect((await spawnKeylight(["step", "answer", "done"])).code).toBe(0);
+      fixture.harness.cue("exit");
+      expect((await run).code).toBe(0);
+    }
+  },
+  30000,
+);
