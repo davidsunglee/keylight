@@ -123,13 +123,6 @@ function applyObservation(latest: Launched, event: StepEvent, standing: boolean)
   } else applyHook(latest, event, standing);
 }
 
-/** The current live launch only after its opening prompt reached its recorded thread. */
-export function tellLaunch(events: StepEvent[], occurrence: string, pane: string, session: string) {
-  const latest = readLaunches(events, occurrence, undefined);
-  if (latest.openingPrompt && !latest.exit && latest.launch?.pane === pane && latest.session === session)
-    return latest.launch.launch;
-}
-
 /** The state of a session that has neither concluded nor failed, before a permission request overlays it. */
 function restingState(
   session: Launched,
@@ -170,23 +163,44 @@ export function deriveStepState(
   progress: StepProgress = {},
   now = Date.now(),
 ): Derived {
-  const { answer, heldAt, occurrence } = progress;
+  const latest = readOpening(events, progress);
+  return stateFromLaunch(latest, step, progress, now);
+}
+
+function readOpening(events: StepEvent[], { answer, occurrence }: StepProgress) {
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
-  const latest = readLaunches(events, occurrence, sentBack);
+  return readLaunches(events, occurrence, sentBack);
+}
+
+/** The current launch once its opening prompt reached this pane and thread. */
+export function tellSession(events: StepEvent[], step: Step, progress: StepProgress, pane: string, session?: string) {
+  const latest = readOpening(events, progress);
+  if (latest.openingPrompt && !latest.exit && latest.launch?.pane === pane && latest.session === session) {
+    const { state } = stateFromLaunch(latest, step, progress, Date.now());
+    return { launch: latest.launch.launch, awaitingConfirmation: state.is === "delivered" };
+  }
+}
+
+function queuedExitProblem(problem?: string): StepState {
+  return { is: "problem", problem: problem ?? "the session exited with a tell waiting to be submitted" };
+}
+
+function stateFromLaunch(latest: Launched, step: Step, progress: StepProgress, now: number): Derived {
+  const { answer, heldAt } = progress;
   const { session } = latest;
   const { quitAt, endedAt, problem } = sessionEnd(latest, step);
   const held = step.mode === "headless" && heldAt !== undefined;
   const state = restingState(latest, step, held, endedAt, now);
-  if (progress.pendingTells || progress.freshAnswer) {
-    const request = latest.permissionPrompt;
-    return { state: request ? { is: "permission", request } : state, session };
-  }
+  const waitingExit = progress.queuedTell && latest.exit;
+  if (waitingExit) return { state: queuedExitProblem(problem), session };
+  const request = latest.permissionPrompt;
+  const active: Derived = { state: request ? { is: "permission", request } : state, session };
+  if (progress.pendingTells || progress.freshAnswer || progress.checkingAnswer) return active;
   if (answer && answer.outcome !== "open") return { state, session, conclude: answer.outcome };
   if (problem) return { state: { is: "problem", problem }, session };
   const ready = endedAt !== undefined && !asksPerson(step) && (latest.idle || quitAt !== undefined);
   if (ready && !held) return { state, session, conclude: "done" };
-  const request = latest.permissionPrompt;
-  return { state: request ? { is: "permission", request } : state, session, ...(ready && { awaitingRelease: true }) };
+  return ready ? { ...active, awaitingRelease: true } : active;
 }
 
 const sameState = (a: StepState | undefined, b: StepState) => JSON.stringify(a) === JSON.stringify(b);
@@ -230,6 +244,7 @@ export async function trackStep({ events, name, step, record, sessionRunning, re
       !derived.awaitingRelease &&
       !recorded?.pendingTells &&
       !recorded?.freshAnswer &&
+      !recorded?.checkingAnswer &&
       !sessionRunning();
     if (derived.conclude || derived.state.is === "problem" || unattended)
       return { ...derived, events: observed, recorded };

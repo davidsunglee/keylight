@@ -46,6 +46,7 @@ export interface SplitAct {
 }
 
 export interface QueryAct {
+  fail?: string;
   /** Run this shell command before answering, as something else happening while Rex is asked. */
   run?: string;
 }
@@ -180,6 +181,10 @@ else if (command === "block" && args[0] === "call" && args.at(-1) === "program_s
   const pane = option(args, "-b");
   const act = takeAct("query");
   if (act.run) Bun.spawnSync(["sh", "-c", act.run]);
+  if (act.fail) {
+    process.stderr.write(`Error: ${act.fail}\n`);
+    process.exit(4);
+  }
   if (!alive(pane)) {
     process.stderr.write(`Error: block target "${pane}" not found\n`);
     process.exit(3);

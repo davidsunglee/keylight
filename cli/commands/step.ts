@@ -65,7 +65,8 @@ export const step: Entity = {
       options: TASK,
       details: [
         "done concludes the step and goes on, done-stop concludes it and stops, open sends its delivery back.",
-        "done is refused while the step's evidence is missing, and concludes even a step that never delivered.",
+        "During an outstanding tell, done and done-stop keep the step open for a fresh answer after the tell turn ends.",
+        "Both completion answers require the step's evidence, even when its session never delivered.",
       ],
       run: async ({ config, task, positionals }) => {
         const [{ loadSettings }, { answerStep }] = await Promise.all([import("../settings"), import("../supervised")]);
@@ -76,7 +77,8 @@ export const step: Entity = {
       "The step can work and deliver while held. The hold survives runner and session restarts.",
     ]),
     release: holdCommand("release", "release the named held autonomous step", [
-      "The step concludes once it has delivered and its turn has ended. You can release it while its runner is down.",
+      "Release clears the hold. Delivery, turn end, outstanding tells and any fresh completion answer still govern completion.",
+      "You can release the step while its runner is down.",
     ]),
     tell: {
       summary: "send an instruction to a running step",

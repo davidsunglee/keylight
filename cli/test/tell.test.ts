@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventReader, recordHook } from "../events";
 import { readRecord, statusFacts, stepRecords, writeRecord } from "./run-support";
@@ -17,13 +17,17 @@ describe.serial("telling the foreground step", () => {
     using _fixture = supervised(repo);
     expect((await keylight("step", "tell", step)).stderr).toContain("one quoted instruction");
     expect((await tell(" \n ")).stderr).toContain("needs some text");
-    expect((await tell("future")).stderr).toContain("keylight step note");
+    expect((await tell("future")).stderr).toContain(`keylight step note --task demo --step=${step} TEXT`);
+    const folder = repo.folder("demo");
+    writeFileSync(join(folder, "01-research-questions-demo.md"), "# Done\n");
+    expect((await tell("documented")).stderr).toContain("is done and has no recorded session to reopen");
+    expect(existsSync(join(folder, ".keylight.json"))).toBe(false);
     writeRecord(repo, { research: { status: "open" } });
     expect((await keylight("step", "tell", "research", "detached")).stderr).toContain("no live supervised runner");
     expect((await keylight("step", "tell", "absent", "unknown")).stderr).toContain("not a step");
     expect((await keylight("step", "tell", "worktree", "hello")).stderr).toContain("code step");
-    writeRecord(repo, { [step]: {} });
-    expect((await tell("finished")).stderr).toContain("keylight step reopen");
+    writeRecord(repo, { [step]: { harness: "codex", session: "thread" } });
+    expect((await tell("finished")).stderr).toContain(`keylight step reopen --task demo ${step}`);
   });
 
   test("checks the native dialog, startup and foreground turn before recording the exact words", async () => {
@@ -104,7 +108,7 @@ describe.serial("telling the foreground step", () => {
     expect((await keylight("step", "answer", "done-stop")).code).toBe(0);
     await eventually(() => readRecord(repo).isDone(step), "the person to finish the step");
     expect((await statusFacts()).steps[0].tells).toHaveLength(2);
-    expect((await tell("finished")).stderr).toContain("keylight step reopen");
+    expect((await tell("finished")).stderr).toContain(`keylight step reopen --task demo ${step}`);
     expect((await keylight("step", "reopen", step)).code).toBe(0);
     expect((await statusFacts()).steps[0].tells.map((t: { text: string }) => t.text)).toEqual([words, words]);
   }, 30_000);

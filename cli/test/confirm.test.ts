@@ -457,7 +457,17 @@ describe.serial("a tell racing completion", () => {
       const { harness, rex } = fixture;
       const folder = repo.folder("demo");
       harness.plan({
-        tdd: [{ session: [{ hook: "prompt" }, { hook: "turn-end" }] }, { session: [{ hook: "prompt" }, STAYS] }],
+        tdd: [
+          {
+            session: [
+              { hook: "prompt" },
+              { hook: "turn-end" },
+              { awaitCue: "deliver" },
+              { run: "keylight step deliver" },
+            ],
+          },
+          { session: [{ hook: "prompt" }, STAYS] },
+        ],
       });
       expect((await keylight("step", "open")).code).toBe(0);
       await eventually(() => stepRecords(repo).tdd?.state?.is === "waiting", "the idle step");
@@ -473,6 +483,8 @@ describe.serial("a tell racing completion", () => {
       const env = harness.launches()[0]!.env;
       const payload = { session_id: "codex-thread", turn_id: "revision", prompt: sent.argv.at(-1) };
       recordHook("prompt", JSON.stringify(payload), env);
+      harness.cue("deliver");
+      await eventually(() => eventReader(folder, "tdd")().some((e) => e.event === "delivery"), "revision delivery");
       recordHook("turn-end", JSON.stringify(payload), env);
       await eventually(
         () => readRecord(repo).tellHistory("tdd")[0]?.state === "turn ended",

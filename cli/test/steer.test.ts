@@ -616,11 +616,13 @@ test("a tell wins the autonomous conclusion lock while the runner is checking ev
     expect((await keylight("step", "answer", answer)).stdout).toContain("fresh completion answer");
   }
   rex.programStatus(PANE, { app: "codex", state: "blocked", kind: "permission" });
-  rex.plan([], [{ run: `touch "${folder}/resampled"` }]);
+  rex.plan([], [{ run: `touch "${folder}/resampled"`, fail: "the Rex server is unreachable" }]);
   writeFileSync(join(folder, "checked"), "");
   await eventually(() => existsSync(join(folder, "resampled")), "the runner to recheck the pane");
   expect(readRecord(repo).tellHistory(STEP)[0]?.state).toBe("waiting");
   expect((await keylight("step", "tell", STEP, "second")).stderr).toContain("permission dialog");
+  expect((await keylight("step", "answer", "open")).code).toBe(0);
+  expect(stepRecords(repo)[STEP]?.freshAnswer).toBe(true);
   rex.programStatus(PANE, { app: "codex", state: "done" });
   const sent = await eventually(() => harness.launches().find((l) => l.argv[0] === "queue"), "tell submission");
   expect(stepRecords(repo)[STEP]).toMatchObject({ status: "open", freshAnswer: true, pendingTells: true });
