@@ -151,12 +151,13 @@ ${nextLine("keylight step tell --help")}`,
     },
     event: {
       summary: "append to the step's event log (run by its session's hooks)",
-      args: "<prompt | turn-end | permission | permission-prompt | tool-end>",
+      args: "<kind>",
       details: ["Reads the harness's hook payload on standard input."],
       run: async ({ positionals }) => {
         const { recordHook } = await import("../events");
-        const problem = recordHook(positionals[0] ?? "", await Bun.stdin.text(), process.env);
-        if (problem) throw new TaskError(problem);
+        const result = recordHook(positionals[0] ?? "", await Bun.stdin.text(), process.env);
+        if (typeof result === "string") throw new TaskError(result);
+        if (result) console.log(result.output);
         return 0;
       },
     },

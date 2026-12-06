@@ -1,6 +1,6 @@
 // Runs the bundled module's registered hooks on a scripted Claude host.
 // Reloaded instances share only the filesystem and the foreground session.
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordHook } from "../events";
 import type { Launch } from "./fakes/harness";
@@ -8,8 +8,13 @@ import type { Launch } from "./fakes/harness";
 interface Script {
   state: { status: string; waitingFor?: string };
   beforeTake?: () => void;
+  beforeSample?: () => void;
   submits: { text: string; asUser: boolean }[];
   drop?: string;
+  promptId?: string;
+  session?: string;
+  afterTake?: () => void;
+  submission?: Promise<void>;
 }
 
 export async function loadClaudeMod(launch: Launch, script: Script, env = launch.env) {
@@ -20,27 +25,43 @@ export async function loadClaudeMod(launch: Launch, script: Script, env = launch
   const host = {
     env: { get: (key: string) => env[key] },
     fs: {
-      list: (dir: string) => readdirSync(dir, { withFileTypes: true }),
+      list: (dir: string) => readdirSync(dir).map((name) => ({ name, mtimeMs: statSync(join(dir, name)).mtimeMs })),
       exists: existsSync,
       read(file: string) {
+        if (file.includes("/ask-")) script.beforeSample?.();
         if (file.includes("/offer-")) script.beforeTake?.();
         return readFileSync(file, "utf8");
       },
       write: writeFileSync,
       remove: rmSync,
-      rename: renameSync,
+      rename(from: string, to: string) {
+        renameSync(from, to);
+        if (to.includes("/taken-")) script.afterTake?.();
+      },
     },
-    session: { id: () => id, info: () => ({ state: script.state }) },
+    session: {
+      id: () => script.session ?? id,
+      info: () => ({ state: script.state, promptId: script.promptId ?? "plugin-prompt" }),
+    },
     prompt: {
-      submit(data: { text: string; asUser: boolean }) {
+      async submit(data: { text: string; asUser: boolean }) {
         script.submits.push(data);
+        await script.submission;
+        if (!script.drop)
+          await fire("session.append", {
+            door: "prompt",
+            message: { content: [{ type: "text", text: data.text }] },
+            origin: { kind: "plugin", name: "keylight-tell" },
+          });
         return script.drop ? { drop: script.drop } : data;
       },
     },
     process: {
       run(args: string[], { stdin }: { stdin: string }) {
-        const error = recordHook(args.at(-1)!, stdin, env);
-        return { exitCode: error ? 1 : 0, stderr: error };
+        const result = recordHook(args.at(-1)!, stdin, env);
+        return typeof result === "string"
+          ? { exitCode: 1, stderr: result }
+          : { exitCode: 0, stdout: result?.output ?? "" };
       },
     },
     clock: {
@@ -53,7 +74,7 @@ export async function loadClaudeMod(launch: Launch, script: Script, env = launch
   type Hook = (api: typeof host, event: object, next: (event: object) => void) => Promise<void>;
   const hooks = new Map<string, Hook>();
   let timer: ReturnType<typeof setInterval>;
-  register((name: string, handler: Hook) => hooks.set(name, handler));
+  register((name: string, filter: object | Hook, handler?: Hook) => hooks.set(name, handler ?? (filter as Hook)));
   const fire = (name: string, event: object) => hooks.get(name)!(host, event, () => {});
   await fire("session.start", {});
   return { fire, [Symbol.dispose]: () => clearInterval(timer) };
