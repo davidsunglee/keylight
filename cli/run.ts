@@ -158,6 +158,7 @@ export interface SessionRun {
 
 /** What differs between a manual run and a supervised one. The loop and its steps never ask which it is. */
 export interface RunMode {
+  sessionOptions: Pick<SessionRequest, "supervised">;
   /** Refuses a run this mode cannot carry out, before any step opens. */
   begin(ctx: RunContext): void;
   /** The command that carries a stopped run on, unless its problem names another. */
@@ -270,17 +271,9 @@ function resumedSession(
   return resumes ? previous.session?.id : undefined;
 }
 
-const requestTarget = ({ name, step }: ResolvedStep, launch: Launch, ctx: RunContext) => ({
-  step: name,
-  task: ctx.task,
-  folder: ctx.folder,
-  mode: step.mode!,
-  launch,
-});
-
 function sessionRequest(
   resolved: ResolvedStep,
-  launch: Launch,
+  target: Omit<SessionRequest, "start" | "resume">,
   cwd: string,
   ctx: RunContext,
   resume: string | undefined,
@@ -289,7 +282,6 @@ function sessionRequest(
 ): SessionRequest {
   const { name, step } = resolved;
   const { record } = ctx;
-  const target = requestTarget(resolved, launch, ctx);
   const noted = notesMessage(notes);
   if (resume) return mode.request({ ...target, resume: { id: resume, ...(noted && { message: noted }) } }, step);
   const values = {
@@ -327,6 +319,7 @@ function concludeStep(name: string, step: Step, ctx: RunContext, cwd: string, ne
 
 /** A run typed at a terminal: each session in the foreground, and an interactive step confirmed there. */
 const manualRun: RunMode = {
+  sessionOptions: {},
   begin() {},
   recovery: "keylight task run",
   resumes: (step) => step.mode === "interactive",
@@ -364,14 +357,10 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
   const cwd = stepCwd(step, ctx.record);
   const notes = ctx.record.notes(name);
   const resumeId = resumedSession(resolved, launch, ctx, run.entry, mode);
+  const target = { step: name, task: ctx.task, folder: ctx.folder, mode: step.mode, launch, ...mode.sessionOptions };
   const session = () =>
-    HARNESSES[launch.harness].prepare(sessionRequest(resolved, launch, cwd, ctx, resumeId, mode, notes));
-  const label = sessionLabel({
-    launch,
-    mode: step.mode,
-    supervised: mode === supervisedRun,
-    resume: resumeId ? { id: resumeId } : undefined,
-  });
+    HARNESSES[launch.harness].prepare(sessionRequest(resolved, target, cwd, ctx, resumeId, mode, notes));
+  const label = sessionLabel({ ...target, resume: resumeId ? { id: resumeId } : undefined });
 
   console.log(`\n${bold(`▸ ${name}`)}  ${dim(label)}`);
   for (const note of notes) console.log(dim(`  note: ${note}`));
@@ -397,7 +386,7 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
     resumption: (id, message, notes) => {
       const resumed = mode.request(
         {
-          ...requestTarget(resolved, launch, ctx),
+          ...target,
           resume: { id, message: [message, notesMessage(notes)].filter(Boolean).join("\n\n") },
         },
         step,
