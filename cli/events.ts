@@ -6,7 +6,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { withRecordLock } from "../core/record-lock";
-import { tellReference } from "../core/tells";
+import { type TellAttempt, tellReference } from "../core/tells";
+import { replayClaudeReports } from "./claude-tell";
 import { HARNESSES, type HookObservation, hookKinds, isHookKind, stepHarness } from "./harness";
 import { TaskRecord } from "./record";
 import { nativeProgramStatus } from "./rex";
@@ -46,11 +47,13 @@ function recordedOutcome(folder: string, step: string, outcome: Observation) {
 
 export function appendEvent(folder: string, step: string, observation: Observation) {
   // A prompt and automatic completion must agree on which arrived first.
-  withRecordLock(folder, () => {
-    if (recordedOutcome(folder, step, observation)) return;
-    mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
-    appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
-  });
+  withRecordLock(folder, () => appendLockedEvent(folder, step, observation));
+}
+
+function appendLockedEvent(folder: string, step: string, observation: Observation) {
+  if (recordedOutcome(folder, step, observation)) return;
+  mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
+  appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
 }
 
 function parseLine(line: string): StepEvent | null {
@@ -94,6 +97,25 @@ export function eventReader(folder: string, step: string): () => StepEvent[] {
     const now = existsSync(logFile(folder, step)) ? statSync(logFile(folder, step)).size : 0;
     if (now !== size) [size, events] = [now, readEvents(folder, step)];
     return events;
+  };
+}
+
+/** Reads under the decision or claim's record lock, including reports still in the original launch directory. */
+export function tellAttemptReader(folder: string, step: string, read = eventReader(folder, step)) {
+  return (attempt?: TellAttempt) => {
+    if (attempt && !attempt.endedAt) {
+      const launch = read().findLast(
+        (e) => e.event === "launch" && e.occurrence === attempt.occurrence && e.launch === attempt.launch,
+      );
+      if (launch?.event === "launch" && launch.directory)
+        replayClaudeReports(
+          attempt.launch,
+          launch.directory,
+          folder,
+          replayHook(folder, step, "claude", launch, appendLockedEvent),
+        );
+    }
+    return read();
   };
 }
 
@@ -226,6 +248,7 @@ export function replayHook(
   step: string,
   harness: string,
   { launch, occurrence }: { launch?: string; occurrence?: string },
+  append = appendEvent,
 ) {
   const env = {
     KEYLIGHT_TASK_FOLDER: folder,
@@ -234,7 +257,7 @@ export function replayHook(
     KEYLIGHT_STEP_LAUNCH: launch,
     KEYLIGHT_STEP_OCCURRENCE: occurrence,
   };
-  return (kind: string, payload: string) => recordHook(kind, payload, env);
+  return (kind: string, payload: string) => recordHook(kind, payload, env, append);
 }
 
 /**
@@ -246,6 +269,7 @@ export function recordHook(
   kind: string,
   payload: string,
   env: Record<string, string | undefined>,
+  append = appendEvent,
 ): string | { output: string } | null {
   if (!isHookKind(kind)) return `unknown event "${kind}": expected ${hookKinds.join(", ")}`;
   const harness = stepHarness(env);
@@ -289,7 +313,7 @@ export function recordHook(
   }
   const observation = harness.readHook(kind, parsed, matchTell);
   if (observation) {
-    appendEvent(folder, step, { ...observation, occurrence, launch });
+    append(folder, step, { ...observation, occurrence, launch });
     if (observation.event === "tell-start") return { output: observation.ref };
   }
   return null;

@@ -18,6 +18,7 @@ import {
   observeAttempt,
   observedAttempts,
   openOccurrence,
+  type TellAttempt,
   type TellDecision,
   type TellHistory,
   type TellObservation,
@@ -564,13 +565,11 @@ export class TaskRecord {
     return tellStatus(this.stored, name);
   }
 
-  acceptTell(target: TellTarget, words: string, stillReady: () => boolean) {
+  acceptTell(target: TellTarget, words: string, stillReady: (opening: Opening) => boolean) {
     const id = crypto.randomUUID();
     this.change((stored) => {
-      if (!matchesTarget(stored, target) || !stillReady())
-        throw new TaskError(
-          `${target.step}'s opening changed while checking its session. Check its status and try again.`,
-        );
+      if (!matchesTarget(stored, target) || !stillReady(openingIn(stored, target.step)!))
+        throw new TaskError(`${target.step}'s opening changed. Check its status and try again.`);
       const step = stored.steps[target.step]!;
       if (step.answer && step.answer.outcome !== "open")
         throw new TaskError(`${target.step} has already been confirmed.`);
@@ -581,12 +580,13 @@ export class TaskRecord {
     return id;
   }
 
-  claimTellAttempt(target: TellTarget, readyEvents: () => TellObservation[] | undefined) {
+  claimTellAttempt(target: TellTarget, readyEvents: (attempt?: TellAttempt) => TellObservation[] | undefined) {
     let claimed: { ref: string; message: string } | undefined;
     this.change((stored) => {
-      const events = readyEvents();
-      if (!matchesTarget(stored, target) || !events) return false;
+      if (!matchesTarget(stored, target)) return false;
       const previous = stored.tellAttempts?.findLast((a) => a.occurrence === target.occurrence);
+      const events = readyEvents(previous);
+      if (!events) return false;
       const observed = observeAttempt(previous, events);
       claimed = claimWaitingTells(stored, target);
       return !!claimed || observed;
@@ -594,7 +594,12 @@ export class TaskRecord {
     return claimed;
   }
 
-  resolveTellAttempt(name: string, ref: string, action: TellDecision, readEvents: () => TellObservation[]) {
+  resolveTellAttempt(
+    name: string,
+    ref: string,
+    action: TellDecision,
+    readEvents: (attempt: TellAttempt) => TellObservation[],
+  ) {
     let result!: ReturnType<typeof decideAttempt>;
     this.change((stored) => {
       const attemptRef = ref.replace(/\/2$/, "");
@@ -602,12 +607,7 @@ export class TaskRecord {
       if (!attempt) throw new TaskError(`No tell attempt ${ref} was recorded for ${name}.`);
       if (openOccurrence(stored, name) !== attempt.occurrence)
         throw new TaskError(`Tell attempt ${ref} belongs to a previous opening of ${name}.`);
-      const before = attempt.turn;
-      const events = readEvents();
-      observeAttempt(attempt, events);
-      if (!before && attempt.turn && !attempt.endedAt && !attempt.decision)
-        result = { problem: `Tell attempt ${ref} has since started turn ${attempt.turn}. Check its status.` };
-      else result = decideAttempt(attempt, ref, action, now(), events);
+      result = decideAttempt(attempt, ref, action, now(), readEvents(attempt));
     });
     if (result.problem) throw new TaskError(result.problem);
     return result.message!;

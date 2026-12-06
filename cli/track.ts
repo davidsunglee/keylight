@@ -18,6 +18,8 @@ export function scaled(ms: number): number {
 
 export interface Derived {
   state: StepState;
+  /** An interactive delivery can still await confirmation underneath a permission picker. */
+  awaitingConfirmation?: true;
   /** The session the latest launch reports as, once a line names it. */
   session?: string;
   /** The live launch whose opening prompt reached its pane. */
@@ -219,6 +221,7 @@ function stateFromLaunch(latest: Launched, step: Step, progress: StepProgress, n
   if (waitingExit) return { state: waitingExit, session };
   const request = latest.permissionPrompt;
   const active: Derived = { state: request ? { is: "permission", request } : state, session };
+  if (state.is === "delivered") active.awaitingConfirmation = true;
   if (progress.pendingTells) return active;
   const ready = !problem && endedAt !== undefined && !asksPerson(step) && (latest.idle || quitAt !== undefined);
   const waiting: Derived = ready ? { ...active, awaitingDecision: true } : active;

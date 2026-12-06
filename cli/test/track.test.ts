@@ -45,7 +45,15 @@ describe("deriveStepState", () => {
   test("an interactive step's delivery, or the person quitting it, leaves it delivered", () => {
     const ended = [launch("s"), delivery(), turnEnd()];
     const turnEndAt = ended[2]!.at;
-    expect(deriveStepState(ended, interactive)).toEqual({ state: { is: "delivered", at: turnEndAt }, session: "s" });
+    expect(deriveStepState(ended, interactive)).toEqual({
+      state: { is: "delivered", at: turnEndAt },
+      session: "s",
+      awaitingConfirmation: true,
+    });
+    expect(deriveStepState([...ended, permissionPrompt("approval")], interactive)).toMatchObject({
+      state: { is: "permission", request: "approval" },
+      awaitingConfirmation: true,
+    });
     const quitLater = [...ended, at({ event: "exit", session: "s", code: 0 })];
     expect(deriveStepState(quitLater, interactive).state).toEqual({ is: "delivered", at: turnEndAt });
     const talkedOn = [...ended, prompt(), turnEnd()];

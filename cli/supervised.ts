@@ -17,7 +17,7 @@
 import { join } from "node:path";
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { appendEvent, eventReader, recordHook, replayHook, type StepEvent } from "./events";
+import { appendEvent, eventReader, recordHook, replayHook, type StepEvent, tellAttemptReader } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import {
   currentSession,
@@ -383,7 +383,6 @@ function changedTellTarget(
     case "delivery":
     case "permission":
     case "permission-prompt":
-    case "turn-end":
       return true;
     case "prompt":
       return claiming || event.session !== target.session;
@@ -392,7 +391,7 @@ function changedTellTarget(
   }
 }
 
-async function sampleTell(record: TaskRecord, name: string, events: ReturnType<typeof eventReader>, tracked: Tracked) {
+async function sampleTell(record: TaskRecord, name: string, tracked: Tracked) {
   const runner = record.runner;
   const opening = tracked.recorded;
   const pane = runner?.pane;
@@ -422,12 +421,10 @@ async function sampleTell(record: TaskRecord, name: string, events: ReturnType<t
     return { problem: `${name}’s Claude tell mod is unavailable or has stopped responding in pane ${pane}.` };
   if (readiness === "unknown") return { problem: `${name}'s foreground session is ${readiness} in pane ${pane}.` };
   return {
-    awaitingConfirmation: tracked.state.is === "delivered",
     canSubmit: readiness === "idle",
     target,
     harness,
-    readyEvents: (forClaim = false) => {
-      const latest = events();
+    readyEvents: (latest: StepEvent[], forClaim = false) => {
       if (latest === tracked.events) return latest;
       if (latest.length <= tracked.events.length) return;
       if (latest.slice(tracked.events.length).some((e) => changedTellTarget(e, target, forClaim))) return;
@@ -449,7 +446,7 @@ export async function tellStep(
   const record = TaskRecord.open(folder);
   if (typeof instruction !== "string") {
     if (!record) throw new TaskError(`No tell attempt ${instruction.ref} was recorded for ${name}.`);
-    console.log(record.resolveTellAttempt(name, instruction.ref, instruction.action, eventReader(folder, name)));
+    console.log(record.resolveTellAttempt(name, instruction.ref, instruction.action, tellAttemptReader(folder, name)));
     return 0;
   }
   return acceptLiveTell(record, settings, folder, task, name, instruction);
@@ -488,14 +485,19 @@ async function acceptLiveTell(
   }
   const events = eventReader(folder, name);
   const observed = events();
-  const sample = await sampleTell(record, name, events, {
+  const sample = await sampleTell(record, name, {
     ...deriveStepState(observed, openedStep(resolved.step, opening), opening),
     events: observed,
     recorded: opening,
   });
   if (!sample.target) throw new TaskError(sample.problem);
-  if (sample.awaitingConfirmation) throw new TaskError(`${name} has a delivery awaiting confirmation.`);
-  const id = record.acceptTell(sample.target, words, () => !!sample.readyEvents());
+  const id = record.acceptTell(sample.target, words, (current) => {
+    const latest = sample.readyEvents(events());
+    if (!latest) return false;
+    if (deriveStepState(latest, openedStep(resolved.step, current), current).awaitingConfirmation)
+      throw new TaskError(`${name} has a delivery awaiting confirmation.`);
+    return true;
+  });
   console.log(`Accepted tell ${id} for ${name}.`);
   return 0;
 }
@@ -869,9 +871,10 @@ async function submitWaitingTell(
   tracked: Tracked,
 ) {
   const record = run.ctx.record;
-  const sample = await sampleTell(record, run.name, events, tracked);
+  const sample = await sampleTell(record, run.name, tracked);
   if (sample.canSubmit && sample.target.launch === live?.launch) {
-    const attempt = record.claimTellAttempt(sample.target, () => sample.readyEvents(true));
+    const read = tellAttemptReader(record.folder, run.name, events);
+    const attempt = record.claimTellAttempt(sample.target, (previous) => sample.readyEvents(read(previous), true));
     if (attempt) {
       void Promise.resolve(sample.harness.submitTell(sample.target, attempt)).then((receipt) =>
         record.tellReceipt(attempt.ref, receipt, true),

@@ -192,6 +192,10 @@ export function decideAttempt(
   at: string,
   events: TellObservation[],
 ) {
+  const before = attempt.turn;
+  observeAttempt(attempt, events);
+  if (!before && attempt.turn && !attempt.endedAt && !attempt.decision)
+    return { problem: `Tell attempt ${ref} has since started turn ${attempt.turn}. Check its status.` };
   const key = ref === attempt.ref ? "decision" : "turnEndDecision";
   const recorded = attempt[key];
   if (recorded && recorded.action !== action)
