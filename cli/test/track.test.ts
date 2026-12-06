@@ -82,6 +82,20 @@ describe("deriveStepState", () => {
     expect(again.state.is).toBe("problem");
   });
 
+  test("a delivery without a launch ID identifies the only launch in its occurrence", () => {
+    const occurrence = "open";
+    const first = { ...launch("s"), occurrence, launch: "first" };
+    const second = { ...first, launch: "second" };
+    const delivered = [
+      { ...delivery(), occurrence },
+      { ...at({ event: "exit", code: 0 }), occurrence, launch: "second" },
+    ];
+    expect(deriveStepState([second, ...delivered], interactive, { occurrence }).cleanExit?.session).toBe("s");
+    expect(
+      deriveStepState([first, second, ...delivered], interactive, { occurrence }).cleanExit?.session,
+    ).toBeUndefined();
+  });
+
   test("an exit with an unclaimed tell leaves the opening recoverable", () => {
     const authorized = tick();
     const events = [...started(), delivery(), turnEnd(), at({ event: "exit", session: "s", code: 0 })];
