@@ -190,7 +190,8 @@ export function deriveStepState(
 
 function queuedExitProblem(latest: Launched, progress: StepProgress, problem?: string): StepState | undefined {
   if (!progress.queuedTell || !latest.exit) return;
-  if (progress.resendLaunch && progress.resendLaunch === latest.launch?.launch) return;
+  // Only a launch made after authorization could have been started for this resend.
+  if (progress.resendAuthorizedAt && latest.launch && latest.launch.at <= progress.resendAuthorizedAt) return;
   return { is: "problem", problem: problem ?? "the session exited with a tell waiting to be submitted" };
 }
 

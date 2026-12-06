@@ -133,9 +133,9 @@ describe.serial("telling the foreground step", () => {
     }, 30_000);
   }
 
-  test.each(["before", "after"] as const)(
-    "a resend resumes a delivered interactive step when its runner died %s the session logged an exit",
-    async (when) => {
+  test.each(["original delivered", "original exited", "replacement exited"] as const)(
+    "a resend resumes a delivered interactive step after recovery: %s",
+    async (recovery) => {
       using repo = tempRepo({ tasks: ["demo"] });
       using fixture = supervised(repo, `${PAIR}${profile}steps:\n  ${step}: { mode: interactive }\n`);
       const { harness, rex } = fixture;
@@ -148,40 +148,45 @@ describe.serial("telling the foreground step", () => {
               { write: { "01-research-questions-demo.md": "# Done" } },
               { run: "keylight step deliver" },
               { hook: "turn-end" },
-              ...(when === "after" ? [{ exit: 0 }] : []),
+              ...(recovery === "original exited" ? [{ exit: 0 }] : []),
             ],
           },
+          ...(recovery === "replacement exited" ? [{ session: [{ exit: 0 }] }] : []),
           { session: [{ hook: "prompt" }, { hook: "turn-end" }] },
         ],
       });
       const events = eventReader(repo.folder("demo"), step);
       const sessions = () => harness.launches().filter((l) => l.argv[0] !== "queue");
+      const sends = () => harness.launches().filter((l) => l.argv[0] === "queue");
       const words = "Keep the new case.";
       expect((await keylight("step", "open")).code).toBe(0);
       await eventually(() => stepRecords(repo)[step]?.session?.id, "the opening prompt");
       rex.programStatus(pane, { app: "codex", state: "idle", updated_at: new Date().toISOString() });
       expect((await tell(words)).code).toBe(0);
+      await eventually(() => sends()[0], "the original submission");
       const ref = await eventually(() => readRecord(repo).tellHistory(step)[0]?.ref, "the recorded claim");
-      harness.cue("deliver");
-      await eventually(() => stepRecords(repo)[step]?.state?.is === "delivered", "the earlier turn's delivery");
-      if (when === "after")
+      if (recovery !== "replacement exited") {
+        harness.cue("deliver");
+        await eventually(() => stepRecords(repo)[step]?.state?.is === "delivered", "the earlier turn's delivery");
+      }
+      if (recovery === "original exited")
         await eventually(() => events().some((event) => event.event === "exit"), "the recorded exit");
       rex.close(pane);
       await eventually(() => !rex.alive(pane), "the runner to die");
       expect((await keylight("step", "open")).code).toBe(0);
       expect((await keylight("task", "wait")).stdout).toContain(`dismiss tell attempt ${ref}.`);
-      expect(sessions()).toHaveLength(1);
+      if (recovery === "replacement exited")
+        await eventually(() => stepRecords(repo)[step]?.state?.is === "delivered", "the replacement's clean exit");
+      const beforeResend = recovery === "replacement exited" ? 2 : 1;
+      expect(sessions()).toHaveLength(beforeResend);
       const nextPane = "block:fake-2";
       expect((await keylight("step", "tell", step, "--resend", ref)).code).toBe(0);
       await eventually(() => {
-        const launch = sessions()[1]?.env.KEYLIGHT_STEP_LAUNCH;
+        const launch = sessions()[beforeResend]?.env.KEYLIGHT_STEP_LAUNCH;
         return launch && events().some((event) => event.launch === launch && event.event === "turn-end");
       }, "the resumed session's opening turn");
       rex.programStatus(nextPane, { app: "codex", state: "idle" });
-      const retry = await eventually(
-        () => harness.launches().filter((l) => l.argv[0] === "queue")[1],
-        "the authorized resend",
-      );
+      const retry = await eventually(() => sends()[1], "the authorized resend");
       const newRef = readRecord(repo).tellHistory(step)[0]?.ref;
       expect(newRef).not.toBe(ref);
       expect(retry.argv.at(-1)).toBe(`A note from the user for this step [tell ${newRef}]:\n${words}`);

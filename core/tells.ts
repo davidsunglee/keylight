@@ -244,7 +244,7 @@ function awaitingResend(attempt: TellAttempt) {
 export function tellProgress(
   stored: TellHistory,
   occurrence: string,
-): { lastTell?: string; activeAttempt?: string; resendLaunch?: string; queuedTell?: true; pendingTells?: true } {
+): { lastTell?: string; activeAttempt?: string; resendAuthorizedAt?: string; queuedTell?: true; pendingTells?: true } {
   const last = stored.tells?.findLast((tell) => tell.occurrence === occurrence);
   if (!last) return {};
   // A resend claims the same group before any waiting suffix can be submitted.
@@ -255,7 +255,7 @@ export function tellProgress(
     attempt && !resend && !attempt.endedAt && (attempt.turnEndDecision ?? attempt.decision)?.action !== "dismiss";
   return {
     lastTell: last.id,
-    ...(resend && { resendLaunch: attempt.launch }),
+    ...(resend && { resendAuthorizedAt: resend.at }),
     ...(queued && { queuedTell: true as const }),
     ...(active && { activeAttempt: attempt.ref }),
     ...((queued || active) && { pendingTells: true as const }),
