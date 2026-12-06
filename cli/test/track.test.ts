@@ -65,6 +65,34 @@ describe("deriveStepState", () => {
     });
   });
 
+  test("a previous turn's Stop finishes its delivery and preserves the foreground prompt", () => {
+    for (const [previous, current] of [
+      ["A", "B"],
+      ["A", undefined],
+      [undefined, "B"],
+    ]) {
+      const launched = { ...launch("s"), launch: "first", pane: "p" };
+      const opening = { ...prompt(), turn: previous, launch: "first" };
+      const firstDelivery = delivery();
+      const foreground = { ...prompt(), turn: current };
+      const nextDelivery = delivery();
+      const stopped = { ...turnEnd(), turn: previous };
+      const observed = [launched, opening, firstDelivery, foreground, stopped];
+      expect(deriveStepState(observed, interactive)).toMatchObject({
+        state: { is: "delivered", at: stopped.at },
+        foreground: { activityAt: foreground.at },
+      });
+      expect(deriveStepState(observed, autonomous).conclude).toBeUndefined();
+      const currentStop = { ...turnEnd(), turn: current };
+      expect(deriveStepState([...observed, currentStop], autonomous).conclude).toBe("done");
+
+      expect(deriveStepState([launched, opening, foreground, nextDelivery, stopped], interactive)).toMatchObject({
+        state: { is: "working" },
+        foreground: { activityAt: nextDelivery.at },
+      });
+    }
+  });
+
   test("an autonomous session must deliver before a clean exit can conclude it", () => {
     const quit = () => at({ event: "exit", session: "s", code: 0 });
     expect(deriveStepState([...started(), quit()], autonomous)).toEqual({

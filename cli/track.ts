@@ -20,6 +20,8 @@ export interface Derived {
   state: StepState;
   /** The session the latest launch reports as, once a line names it. */
   session?: string;
+  /** The live launch whose opening prompt reached its pane. */
+  foreground?: { pane: string; launch: string; activityAt?: string };
   /** How the runner concludes the step now, once its evidence is checked. */
   conclude?: "done" | "done-stop";
   /** A finished delivery waiting for a release or an answer check, even without a live session. */
@@ -39,7 +41,7 @@ interface Launched {
   heard: boolean;
   /** The runner's own message is yet to reach it. */
   awaitingOwn: boolean;
-  delivered: boolean;
+  deliveryTurns?: Set<string | undefined>;
   /** When it first finished: delivered, then its turn ended. */
   finishedAt?: string;
   /** Its turn has ended and nothing has happened since. */
@@ -57,25 +59,26 @@ function launched(launch?: Launched["launch"]): Launched {
     launch,
     heard: false,
     awaitingOwn: prompted,
-    delivered: false,
     idle: false,
     background: 0,
   };
 }
 
 function endTurn(session: Launched, event: Extract<StepEvent, { event: "turn-end" }>) {
-  if (!session.foregroundTurn || session.foregroundTurn === event.turn) session.foregroundActivityAt = undefined;
+  const foreground = session.foregroundTurn === event.turn;
+  if (session.deliveryTurns && (foreground || session.deliveryTurns.has(event.turn))) session.finishedAt ??= event.at;
+  if (!foreground) return;
+  session.idle = true;
+  session.foregroundActivityAt = undefined;
   session.background = event.background ?? 0;
-  if (session.delivered) session.finishedAt ??= event.at;
   session.permissionPrompt = undefined;
 }
 
 function applyHook(session: Launched, event: StepEvent, standing: boolean) {
-  if (event.event === "turn-end" && event.turn && session.foregroundTurn && event.turn !== session.foregroundTurn)
-    return;
   session.heard = true;
+  if (event.event === "turn-end") return endTurn(session, event);
   if (event.event === "prompt" || session.foregroundActivityAt) session.foregroundActivityAt = event.at;
-  session.idle = event.event === "turn-end";
+  session.idle = false;
   if (event.event === "prompt") {
     session.foregroundTurn = event.turn;
     if (session.awaitingOwn) {
@@ -88,10 +91,12 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean) {
       session.permissionPrompt = undefined;
     }
   } else if (event.event === "delivery") {
-    session.delivered ||= standing;
+    if (standing) {
+      session.deliveryTurns ??= new Set();
+      session.deliveryTurns.add(session.foregroundTurn);
+    }
     session.permissionPrompt = undefined;
-  } else if (event.event === "turn-end") endTurn(session, event);
-  else if (event.event === "permission-prompt") session.permissionPrompt = event.id;
+  } else if (event.event === "permission-prompt") session.permissionPrompt = event.id;
   else if (event.event === "tool-end") session.permissionPrompt = undefined;
 }
 
@@ -99,7 +104,7 @@ function nextLaunch(event: Extract<StepEvent, { event: "launch" }>, previous: La
   const session = launched(event);
   session.session = event.session;
   if (event.resumed && previous && event.session === previous.session) {
-    session.delivered = previous.delivered;
+    session.deliveryTurns = previous.deliveryTurns;
     session.finishedAt = previous.finishedAt;
   }
   return session;
@@ -148,10 +153,10 @@ function restingState(
   return step.mode === "headless" ? { is: "stalled" } : { is: "waiting" };
 }
 
-function sessionEnd({ exit, finishedAt, delivered, idle }: Launched, step: Step) {
+function sessionEnd({ exit, finishedAt, deliveryTurns, idle }: Launched, step: Step) {
   // A session that quit before the person sent its delivery back has not delivered again.
   const quitAt = exit?.code === 0 && exit.standing ? exit.at : undefined;
-  const endedAt = finishedAt ?? (step.mode !== "headless" || delivered ? quitAt : undefined);
+  const endedAt = finishedAt ?? (step.mode !== "headless" || deliveryTurns ? quitAt : undefined);
   if (exit && exit.code !== 0 && (!finishedAt || (!idle && step.mode === "headless")))
     return { quitAt, endedAt, problem: `the session exited with status ${exit.code}` };
   if (quitAt !== undefined && endedAt === undefined)
@@ -171,26 +176,18 @@ export function deriveStepState(
   progress: StepProgress = {},
   now = Date.now(),
 ): Derived {
-  const latest = readOpening(events, progress);
-  return stateFromLaunch(latest, step, progress, now);
-}
-
-function readOpening(events: StepEvent[], { answer, occurrence }: StepProgress) {
+  const { answer, occurrence } = progress;
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
-  return readLaunches(events, occurrence, sentBack);
-}
-
-/** The current launch once its opening prompt reached this pane and thread. */
-export function tellSession(events: StepEvent[], step: Step, progress: StepProgress, pane: string, session?: string) {
-  const latest = readOpening(events, progress);
-  if (latest.openingPrompt && !latest.exit && latest.launch?.pane === pane && latest.session === session) {
-    const { state } = stateFromLaunch(latest, step, progress, Date.now());
-    return {
-      launch: latest.launch.launch,
-      foregroundActivityAt: latest.foregroundActivityAt,
-      awaitingConfirmation: state.is === "delivered",
+  const latest = readLaunches(events, occurrence, sentBack);
+  const derived = stateFromLaunch(latest, step, progress, now);
+  const { launch } = latest;
+  if (latest.openingPrompt && !latest.exit && launch?.pane && launch.launch)
+    derived.foreground = {
+      pane: launch.pane,
+      launch: launch.launch,
+      activityAt: latest.foregroundActivityAt,
     };
-  }
+  return derived;
 }
 
 function queuedExitProblem(problem?: string): StepState {
@@ -232,7 +229,7 @@ export interface Tracking {
 
 export interface Tracked extends Derived {
   events: StepEvent[];
-  recorded?: StepProgress;
+  recorded?: ReturnType<TaskRecord["step"]>;
   submitTell?: true;
 }
 

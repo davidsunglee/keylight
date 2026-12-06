@@ -416,7 +416,13 @@ describe.serial("keylight task wait", () => {
     record.recordState("tdd", { is: "delivered", at: turn.at });
     appendEvent(repo.folder("demo"), "tdd", { event: "permission-prompt", id: "also-waiting" });
 
-    harness.plan({ queue: [{ exit: 1 }, { session: [{ awaitCue: "returned" }, { exit: 0 }] }] });
+    harness.plan({
+      queue: [
+        { exit: 1 },
+        { session: [{ awaitCue: "returned" }, { exit: 0 }] },
+        { session: [{ awaitCue: "acknowledge" }, { exit: 0 }] },
+      ],
+    });
     const failed = await keylight("task", "wait");
     expect(failed.code).toBe(1);
     for (const id of [ref, ...ids]) expect(failed.stdout).toContain(id);
@@ -429,9 +435,14 @@ describe.serial("keylight task wait", () => {
       await eventually(() => harness.launches().length === 2, "a single wake to the new supervisor");
       await Bun.sleep(200);
       expect(harness.launches()).toHaveLength(2);
-      const reporting = readRecord(repo).supervisor!.tellReporter!;
+      const { tellReporter: reporting } = await Bun.file(join(repo.folder("demo"), ".keylight.json")).json();
       process.kill(reporting, "SIGKILL");
       harness.cue("returned");
+      await eventually(() => harness.launches().length === 3, "the replacement waiter to retry the wake");
+      record.recordSupervisor("block:replacement", () => null, "codex:replacement");
+      using _takeover = scopedEnv({ REX_BLOCK: "block:replacement", CODEX_THREAD_ID: "replacement" });
+      expect(record.claimTellReport("block:replacement", ref, "codex:replacement")).toBeUndefined();
+      harness.cue("acknowledge");
       const results = await Promise.all([first, retry]);
       expect(results.filter((out) => out.code === 0).map((out) => out.stdout)).toEqual([failed.stdout]);
       const messages = harness.launches().map(({ argv }) => [argv[2], argv.at(-1)]);
@@ -445,10 +456,67 @@ describe.serial("keylight task wait", () => {
       expect((await keylight("task", "wait")).stdout).toContain("tdd is delivered");
     } finally {
       harness.cue("returned");
+      harness.cue("acknowledge");
       abort.abort();
       await Promise.allSettled([first, retry]);
     }
   }, 15_000);
+
+  test("a stalled or delivered opening asks for a fresh answer only when it can receive one", () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using rex = fakeRex(repo.home);
+    const record = supervisedTask(repo, rex);
+    const name = "research";
+    const pane = record.runner!.pane!;
+    const session = "thread";
+    record.recordSession(name, session);
+    const target = {
+      step: name,
+      occurrence: record.step(name)!.occurrence!,
+      launch: "launch",
+      pane,
+      since: record.runner!.since,
+      session,
+    };
+    const id = record.acceptTell(target, "Check the fixture.", () => true);
+    const attempt = record.claimTellAttempt(target, () => true)!;
+    const turn = { ...target, ref: attempt.ref, turn: "turn", at: new Date().toISOString() };
+    const queued = [{ ...turn, event: "prompt" }];
+    const ended = [...queued, { ...turn, event: "turn-end" }];
+    expect(
+      record.recordAnswer(
+        name,
+        "done",
+        () => queued,
+        () => null,
+      ),
+    ).toBe(true);
+    record.recordState(name, { is: "stalled" });
+    expect(conditionOf(repo, () => true)).toBeNull();
+
+    expect(() =>
+      record.recordAnswer(
+        name,
+        "done",
+        () => ended,
+        () => {
+          expect(conditionOf(repo, () => true)).toBeNull();
+          record.recordState(name, { is: "delivered", at: turn.at });
+          expect(conditionOf(repo, () => true)).toBeNull();
+          expect(record.claimTellReport(SUPERVISOR, attempt.ref)).toEqual({ freshAnswer: false });
+          record.finishTellReport(SUPERVISOR, attempt.ref, false);
+          return "missing evidence";
+        },
+      ),
+    ).toThrow("missing evidence");
+    record.recordState(name, { is: "stalled" });
+    expect(record.claimTellReport(SUPERVISOR, attempt.ref)).toEqual({ freshAnswer: true });
+    record.recordSupervisor("replacement", () => null, "new");
+    record.finishTellReport(SUPERVISOR, attempt.ref, true, undefined, `research:fresh-answer:${id}`);
+    expect(record.nextTellReport).toBeUndefined();
+    expect(record.supervisor?.told).toBeUndefined();
+    expect(conditionOf(repo, () => true)?.key).toBe(`research:fresh-answer:${id}`);
+  });
 
   test("concurrent waits cannot wake the supervisor twice for one confirmation", async () => {
     using repo = tempRepo({ tasks: ["demo"] });

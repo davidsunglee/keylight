@@ -105,6 +105,10 @@ type Opening = StepRecord & TellProgress;
 export type StepProgress = Pick<StepRecord, "answer" | "heldAt" | "occurrence" | "freshAnswer" | "checkingAnswer"> &
   TellProgress;
 
+export function canAskForAnswer(opening?: StepProgress): boolean {
+  return !opening?.pendingTells && !opening?.checkingAnswer && (!opening?.answer || opening.answer.outcome === "open");
+}
+
 export function openedStep(step: Step, record: StepRecord | undefined): Step {
   const session = record?.status === "open" ? record.sessionMode : undefined;
   return session ? { ...step, mode: session.mode, confirm: session.confirm } : step;
@@ -122,7 +126,6 @@ export interface Supervisor {
   pane: string;
   session?: string;
   told?: string;
-  tellReporter?: number;
   permissionReports?: Record<string, string>;
 }
 
@@ -148,6 +151,7 @@ interface Stored extends TellHistory {
   runner?: Runner;
   lastSupervisedStep?: { name: string; occurrence?: string };
   supervisor?: Supervisor;
+  tellReporter?: number;
   /** The last confirmed permission prompt reported for each step, in its event log. */
   permissionReports?: Record<string, string>;
   /** The wait process delivering a permission alert to the supervisor. */
@@ -826,31 +830,36 @@ export class TaskRecord {
     let claimed: { freshAnswer: boolean } | undefined;
     this.change((stored) => {
       const supervisor = stored.supervisor;
-      if (!isSupervisor(supervisor, pane, session) || processIsAlive(supervisor.tellReporter)) return false;
+      if (!isSupervisor(supervisor, pane, session) || processIsAlive(stored.tellReporter)) return false;
       const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
       if (!attempt?.endedAt || attempt.reported === "turn-ended") return false;
       const opening = openingIn(stored, attempt.step);
       const freshAnswer = Boolean(
         opening?.freshAnswer &&
           opening.occurrence === attempt.occurrence &&
-          !opening.pendingTells &&
+          canAskForAnswer(opening) &&
           opening.lastTell === attempt.tells.at(-1),
       );
-      supervisor.tellReporter = process.pid;
+      stored.tellReporter = process.pid;
       claimed = { freshAnswer };
     });
     return claimed;
   }
 
-  finishTellReport(ref: string, delivered: boolean, freshCondition?: string) {
+  finishTellReport(pane: string, ref: string, delivered: boolean, session?: string, freshCondition?: string) {
     this.change((stored) => {
       const supervisor = stored.supervisor;
-      if (supervisor?.tellReporter !== process.pid) return false;
-      supervisor.tellReporter = undefined;
+      if (stored.tellReporter !== process.pid) return false;
+      stored.tellReporter = undefined;
       if (!delivered) return;
       const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
       if (attempt) attempt.reported = "turn-ended";
-      if (freshCondition) supervisor.told = freshCondition;
+      if (
+        freshCondition &&
+        supervisor &&
+        (isSupervisor(supervisor, pane, session) || sameSupervisorSession(supervisor, session))
+      )
+        supervisor.told = freshCondition;
     });
   }
 
