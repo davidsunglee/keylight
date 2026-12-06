@@ -112,6 +112,29 @@ describe("deriveStepState", () => {
     expect(deriveStepState([...started(), delivery(), quit()], autonomous).conclude).toBe("done");
   });
 
+  test("resuming after a failed launch requires a new delivery when the first never finished", () => {
+    for (const [original, resumed] of [
+      [undefined, undefined],
+      ["first", "second"],
+    ]) {
+      const events = [
+        launch("s"),
+        { ...prompt(), turn: original },
+        delivery(),
+        at({ event: "exit", session: "s", code: 1 }),
+        at({ event: "launch", session: "s", prompted: true, resumed: true }),
+        { ...prompt(), turn: resumed },
+        { ...turnEnd(), turn: resumed },
+      ];
+      expect(deriveStepState(events, autonomous)).toEqual({ state: { is: "stalled" }, session: "s" });
+      const quit = at({ event: "exit", session: "s", code: 0 });
+      expect(deriveStepState([...events, quit], autonomous)).toEqual({
+        state: { is: "problem", problem: "the session exited without delivering" },
+        session: "s",
+      });
+    }
+  });
+
   test("the person's answer concludes a step from any state, or sends back the deliveries before it", () => {
     const working = started();
     expect(deriveStepState(working, interactive, answer("done")).conclude).toBe("done");
