@@ -232,12 +232,11 @@ function reportTell(record: TaskRecord, waiter: Waiter, attempt: NonNullable<Tas
 
 /** One look at the task: the exit status once something new was reported, or null to look again. */
 function reportNextCondition(
-  folder: string,
+  record: TaskRecord | null,
   waiter: Waiter,
   settings: Settings,
   nextPrompt: ReturnType<typeof permissionPromptReader>,
 ): number | null {
-  const record = TaskRecord.open(folder);
   const supervisor = record?.supervisor;
   if (!record || !supervisor || !record.supervises(waiter.pane, waiter.session))
     throw notSupervising(waiter, supervisor?.pane);
@@ -272,14 +271,18 @@ export async function waitForTask(config: Config, settings: Settings, named: str
     throw new TaskError(`keylight task wait reports to the supervisor's Rex pane, and this is not a Rex pane.`);
   const repo = currentRepo();
   const task = currentTask(repo, named);
-  const waiter = { task, pane, session: currentSession(process.env)?.key };
   const folder = taskFolder(repo, config, task);
   const nextPrompt = permissionPromptReader(folder);
   try {
+    let record = TaskRecord.open(folder);
+    // A pane-only registration accepts a wait from any session in that pane.
+    const session = record?.supervisor?.session === undefined ? undefined : currentSession(process.env)?.key;
+    const waiter = { task, pane, session };
     for (;;) {
-      const reported = reportNextCondition(folder, waiter, settings, nextPrompt);
+      const reported = reportNextCondition(record, waiter, settings, nextPrompt);
       if (reported !== null) return reported;
       await Bun.sleep(scaled(PASS_INTERVAL_MS));
+      record = TaskRecord.open(folder);
     }
   } catch (error) {
     wake((error as Error).message);

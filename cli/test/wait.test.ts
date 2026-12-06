@@ -462,9 +462,10 @@ describe.serial("keylight task wait", () => {
     }
   }, 15_000);
 
-  test("a stalled or delivered opening asks for a fresh answer only when it can receive one", () => {
+  test("a stalled or delivered opening asks for a fresh answer only when it can receive one", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using rex = fakeRex(repo.home);
+    using _pane = inSupervisor();
     const record = supervisedTask(repo, rex);
     const name = "research";
     const pane = record.runner!.pane!;
@@ -510,12 +511,16 @@ describe.serial("keylight task wait", () => {
       ),
     ).toThrow("missing evidence");
     record.recordState(name, { is: "stalled" });
-    expect(record.claimTellReport(SUPERVISOR, attempt.ref)).toEqual({ freshAnswer: true });
-    record.recordSupervisor("replacement", () => null, "new");
-    record.finishTellReport(SUPERVISOR, attempt.ref, true, undefined, `research:fresh-answer:${id}`);
+    const previous = "codex:previous";
+    record.recordSupervisor(SUPERVISOR, () => null, previous);
+    expect(record.claimTellReport(SUPERVISOR, attempt.ref, previous)).toEqual({ freshAnswer: true });
+    record.recordSupervisor(SUPERVISOR, () => null);
+    record.finishTellReport(SUPERVISOR, attempt.ref, true, previous, `research:fresh-answer:${id}`);
     expect(record.nextTellReport).toBeUndefined();
     expect(record.supervisor?.told).toBeUndefined();
-    expect(conditionOf(repo, () => true)?.key).toBe(`research:fresh-answer:${id}`);
+    expect((await keylight("task", "wait")).stdout).toContain(
+      "research awaits the person's fresh completion decision.",
+    );
   });
 
   test("concurrent waits cannot wake the supervisor twice for one confirmation", async () => {

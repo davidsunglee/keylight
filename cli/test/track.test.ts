@@ -86,6 +86,16 @@ describe("deriveStepState", () => {
       const currentStop = { ...turnEnd(), turn: current };
       expect(deriveStepState([...observed, currentStop], autonomous).conclude).toBe("done");
 
+      const stoppedCurrent = [launched, opening, firstDelivery, foreground, currentStop];
+      expect(deriveStepState(stoppedCurrent, autonomous).conclude).toBeUndefined();
+      expect(deriveStepState(stoppedCurrent, interactive).state).toEqual({ is: "waiting" });
+      const lateStop = { ...turnEnd(), turn: previous };
+      expect(deriveStepState([...stoppedCurrent, lateStop], interactive).state).toEqual({
+        is: "delivered",
+        at: lateStop.at,
+      });
+      expect(deriveStepState([...stoppedCurrent, lateStop], autonomous).conclude).toBe("done");
+
       expect(deriveStepState([launched, opening, foreground, nextDelivery, stopped], interactive)).toMatchObject({
         state: { is: "working" },
         foreground: { activityAt: nextDelivery.at },
@@ -184,6 +194,7 @@ describe("holding an autonomous step", () => {
 
   test("a held delivery stands after exit and across a resumed launch", () => {
     const held = hold();
+    const beforeStop = [launch("s"), { ...prompt(), turn: "original" }, delivery()];
     const delivered = [...started(), delivery(), turnEnd()];
     const quit = at({ event: "exit", session: "s", code: 0 });
     expect(deriveStepState([...delivered, quit], autonomous, held)).toMatchObject({
@@ -192,6 +203,14 @@ describe("holding an autonomous step", () => {
     });
     expect(deriveStepState([...started(), delivery(), quit], autonomous, held).awaitingDecision).toBe(true);
     const resume = at({ event: "launch", session: "s", prompted: true, resumed: true });
+    const resumedTurn = [
+      { ...prompt(), turn: "resumed" },
+      { ...turnEnd(), turn: "resumed" },
+    ];
+    expect(deriveStepState([...beforeStop, resume, ...resumedTurn], autonomous, held).awaitingDecision).toBeUndefined();
+    expect(deriveStepState([...beforeStop, quit, resume, ...resumedTurn], autonomous, held).awaitingDecision).toBe(
+      true,
+    );
     expect(
       deriveStepState([...delivered, prompt(), resume, prompt(), turnEnd()], autonomous, held).awaitingDecision,
     ).toBe(true);

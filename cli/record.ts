@@ -213,11 +213,15 @@ function isSupervisor(
   pane: string,
   session: string | undefined,
 ): supervisor is Supervisor {
-  return supervisor?.pane === pane && (supervisor.session === undefined || supervisor.session === session);
+  return supervisor?.pane === pane && supervisor.session === session;
 }
 
-function sameSupervisorSession(supervisor: Supervisor | undefined, session: string | undefined): boolean {
-  return session !== undefined && supervisor?.session === session;
+function sameRecipient(
+  supervisor: Supervisor | undefined,
+  pane: string,
+  session: string | undefined,
+): supervisor is Supervisor {
+  return session === undefined ? isSupervisor(supervisor, pane, session) : supervisor?.session === session;
 }
 
 function notesIn(stored: Stored, step: string): string[] {
@@ -804,8 +808,8 @@ export class TaskRecord {
       const why = blocked(stored.supervisor);
       if (why) throw new TaskError(why);
       const previous = stored.supervisor;
-      if (previous && sameSupervisorSession(previous, session)) previous.pane = pane;
-      else if (previous?.pane !== pane || previous.session !== session) stored.supervisor = { pane, session };
+      if (sameRecipient(previous, pane, session)) previous.pane = pane;
+      else stored.supervisor = { pane, session };
     });
   }
 
@@ -814,8 +818,7 @@ export class TaskRecord {
     let told = false;
     this.change((stored) => {
       const supervisor = stored.supervisor;
-      if (!supervisor || (!isSupervisor(supervisor, pane, session) && !sameSupervisorSession(supervisor, session)))
-        return;
+      if (!sameRecipient(supervisor, pane, session)) return;
       supervisor.told = condition;
       told = true;
     });
@@ -854,12 +857,7 @@ export class TaskRecord {
       if (!delivered) return;
       const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
       if (attempt) attempt.reported = "turn-ended";
-      if (
-        freshCondition &&
-        supervisor &&
-        (isSupervisor(supervisor, pane, session) || sameSupervisorSession(supervisor, session))
-      )
-        supervisor.told = freshCondition;
+      if (freshCondition && sameRecipient(supervisor, pane, session)) supervisor.told = freshCondition;
     });
   }
 
@@ -885,7 +883,7 @@ export class TaskRecord {
       if (!delivered) return;
       stored.permissionReports = { ...stored.permissionReports, [step]: id };
       const supervisor = stored.supervisor;
-      if (supervisor && (isSupervisor(supervisor, pane, session) || sameSupervisorSession(supervisor, session))) {
+      if (sameRecipient(supervisor, pane, session)) {
         supervisor.permissionReports = { ...supervisor.permissionReports, [step]: id };
         supervisor.told ??= `${step}:permission:${id}`;
       }

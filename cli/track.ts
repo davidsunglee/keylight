@@ -42,7 +42,7 @@ interface Launched {
   /** The runner's own message is yet to reach it. */
   awaitingOwn: boolean;
   deliveryTurns?: Set<string | undefined>;
-  /** When it first finished: delivered, then its turn ended. */
+  /** When its delivery first finished, by its turn ending or a clean exit. */
   finishedAt?: string;
   /** Its turn has ended and nothing has happened since. */
   idle: boolean;
@@ -66,7 +66,7 @@ function launched(launch?: Launched["launch"]): Launched {
 
 function endTurn(session: Launched, event: Extract<StepEvent, { event: "turn-end" }>) {
   const foreground = session.foregroundTurn === event.turn;
-  if (session.deliveryTurns && (foreground || session.deliveryTurns.has(event.turn))) session.finishedAt ??= event.at;
+  if (session.deliveryTurns?.has(event.turn)) session.finishedAt ??= event.at;
   if (!foreground) return;
   session.idle = true;
   session.foregroundActivityAt = undefined;
@@ -131,6 +131,7 @@ function readLaunches(events: StepEvent[], occurrence: string | undefined, sentB
 function applyObservation(latest: Launched, event: StepEvent, standing: boolean) {
   if (event.event === "exit") {
     latest.exit = { code: event.code, at: event.at, standing };
+    if (latest.deliveryTurns && event.code === 0 && standing) latest.finishedAt ??= event.at;
     // A session that has exited asks nothing, even one whose prompt the person dismissed without a hook.
     latest.permissionPrompt = undefined;
   } else applyHook(latest, event, standing);
@@ -153,10 +154,10 @@ function restingState(
   return step.mode === "headless" ? { is: "stalled" } : { is: "waiting" };
 }
 
-function sessionEnd({ exit, finishedAt, deliveryTurns, idle }: Launched, step: Step) {
+function sessionEnd({ exit, finishedAt, idle }: Launched, step: Step) {
   // A session that quit before the person sent its delivery back has not delivered again.
   const quitAt = exit?.code === 0 && exit.standing ? exit.at : undefined;
-  const endedAt = finishedAt ?? (step.mode !== "headless" || deliveryTurns ? quitAt : undefined);
+  const endedAt = finishedAt ?? (step.mode !== "headless" ? quitAt : undefined);
   if (exit && exit.code !== 0 && (!finishedAt || (!idle && step.mode === "headless")))
     return { quitAt, endedAt, problem: `the session exited with status ${exit.code}` };
   if (quitAt !== undefined && endedAt === undefined)
