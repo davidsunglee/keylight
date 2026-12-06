@@ -58,11 +58,13 @@ describe("deriveStepState", () => {
   });
 
   test("an exit with an unclaimed tell leaves the opening recoverable", () => {
+    const resendAuthorizedAt = tick();
     const events = [...started(), delivery(), turnEnd(), at({ event: "exit", session: "s", code: 0 })];
     const waiting = { pendingTells: true, queuedTell: true } as const;
-    expect(deriveStepState(events, autonomous, waiting)).toMatchObject({
-      state: { is: "problem", problem: "the session exited with a tell waiting to be submitted" },
-    });
+    for (const progress of [waiting, { ...waiting, resendAuthorizedAt }])
+      expect(deriveStepState(events, autonomous, progress)).toMatchObject({
+        state: { is: "problem", problem: "the session exited with a tell waiting to be submitted" },
+      });
   });
 
   test("a previous turn's Stop finishes its delivery and preserves the foreground prompt", () => {
