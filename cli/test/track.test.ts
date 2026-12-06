@@ -142,12 +142,12 @@ describe("holding an autonomous step", () => {
     const held = hold();
     expect(deriveStepState(delivered, autonomous, held)).toMatchObject({
       state: { is: "held", delivered: true },
-      awaitingRelease: true,
+      awaitingDecision: true,
     });
     expect(deriveStepState(delivered, autonomous).conclude).toBe("done");
 
     const busy = [...delivered, prompt()];
-    expect(deriveStepState(busy, autonomous, held).awaitingRelease).toBeUndefined();
+    expect(deriveStepState(busy, autonomous, held).awaitingDecision).toBeUndefined();
     expect(deriveStepState(busy, autonomous).conclude).toBeUndefined();
     const promptedAgain = [...busy, turnEnd(), prompt()];
     expect(deriveStepState(promptedAgain, autonomous).conclude).toBeUndefined();
@@ -160,15 +160,20 @@ describe("holding an autonomous step", () => {
     const quit = at({ event: "exit", session: "s", code: 0 });
     expect(deriveStepState([...delivered, quit], autonomous, held)).toMatchObject({
       state: { is: "held", delivered: true },
-      awaitingRelease: true,
+      awaitingDecision: true,
     });
-    expect(deriveStepState([...started(), delivery(), quit], autonomous, held).awaitingRelease).toBe(true);
+    expect(deriveStepState([...started(), delivery(), quit], autonomous, held).awaitingDecision).toBe(true);
     const resume = at({ event: "launch", session: "s", prompted: true, resumed: true });
     expect(
-      deriveStepState([...delivered, prompt(), resume, prompt(), turnEnd()], autonomous, held).awaitingRelease,
+      deriveStepState([...delivered, prompt(), resume, prompt(), turnEnd()], autonomous, held).awaitingDecision,
     ).toBe(true);
     expect(deriveStepState([...delivered, quit], autonomous, held).conclude).toBeUndefined();
     expect(deriveStepState([...delivered, quit], autonomous).conclude).toBe("done");
+    for (const progress of [{}, held]) {
+      const checking = deriveStepState([...delivered, quit], autonomous, { ...progress, checkingAnswer: process.pid });
+      expect(checking.awaitingDecision).toBe(true);
+      expect(checking.conclude).toBeUndefined();
+    }
   });
 
   test("replay starts at the current opening even when a rerun resumes the same session", () => {

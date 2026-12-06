@@ -675,16 +675,16 @@ export class TaskRecord {
   recordAnswer(
     name: string,
     outcome: AnswerOutcome,
-    readEvents?: () => TellObservation[],
-    checkEvidence?: () => string | null,
+    readEvents: () => TellObservation[],
+    checkEvidence: () => string | null,
   ) {
     const occurrence = this.step(name)?.occurrence;
     let observed: Opening | undefined;
     let events: TellObservation[] | undefined;
     let deferred = false;
     this.change((stored) => {
-      events = readEvents?.();
-      if (events) applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, events));
+      events = readEvents();
+      applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, events));
       observed = targetedOpening(stored, name, occurrence);
       const step = stored.steps[name]!;
       if (outcome === "open") {
@@ -702,7 +702,7 @@ export class TaskRecord {
     });
     if (outcome === "open" || deferred) return deferred;
     try {
-      const problem = checkEvidence?.();
+      const problem = checkEvidence();
       this.change((stored) => {
         const current = targetedOpening(stored, name, occurrence);
         if (current.checkingAnswer !== process.pid || !sameAnswer(current.answer, observed?.answer))
@@ -713,7 +713,7 @@ export class TaskRecord {
           step.answer = undefined;
           deferred = true;
         } else {
-          if (current.heldAt !== observed?.heldAt || readEvents?.() !== events)
+          if (current.heldAt !== observed?.heldAt || readEvents() !== events)
             throw new TaskError(`${name} changed while checking its evidence. Answer again for its current state.`);
           if (problem) throw new TaskError(`${name} is not finished: ${problem}.`);
           step.answer = { outcome, at: now() };

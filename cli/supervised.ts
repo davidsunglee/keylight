@@ -664,7 +664,7 @@ function firstLaunch(run: SessionRun, previous: StepRecord | undefined, replayed
 }
 
 const needsNoSession = (derived: Derived | undefined) =>
-  Boolean(derived?.conclude || derived?.state.is === "delivered" || derived?.awaitingRelease);
+  Boolean(derived?.conclude || derived?.state.is === "delivered" || derived?.awaitingDecision);
 
 const title = ({ ctx, name }: SessionRun) => `${ctx.task} · ${name}`;
 

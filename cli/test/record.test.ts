@@ -311,7 +311,12 @@ describe("tell claims belong to one supervised opening", () => {
     ).toThrow("revision is missing");
     expect(replacement.tellHistory(name)[0]).toMatchObject({ id, text: words, state: "turn ended", turn: "the-turn" });
     expect(replacement.step(name)?.pendingTells).toBeUndefined();
-    replacement.recordAnswer(name, "done-stop");
+    replacement.recordAnswer(
+      name,
+      "done-stop",
+      () => ended,
+      () => null,
+    );
     expect(() => record.acceptTell(target, words, () => true)).toThrow("already been confirmed");
     replacement.finishStep(name);
     replacement.openStep(name, { harness: "codex", id: "thread" }, { pane });
