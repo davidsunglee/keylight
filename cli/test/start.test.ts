@@ -180,23 +180,23 @@ describe.serial("keylight task start from a Linear ticket", () => {
     expect(taskFile(repo, "abc-123-fix-the-flaky-upload-test")).toBe(issueTask());
   });
 
-  test("a ticket Linear has no record of stops at the first route that says so", async () => {
+  test("a ticket a connector says Linear has no record of stops there, past an API key that cannot see it", async () => {
     using _repo = tempRepo();
     using harness = fakeHarness();
+    harness.plan({ naming: [{ replay: recorded("claude-missing") }, { replay: recorded("claude-missing") }] });
     {
       using _api = linear(() =>
         Response.json({ data: null, errors: [{ message: "Entity not found: Issue" }] }, { status: 400 }),
       );
-      expect(await keylight("task", "start", "ABC-9", "--no-run")).toEqual({
+      expect(await keylight("task", "start", "ABC-123", "--no-run")).toEqual({
         code: 1,
         stdout: "",
-        stderr: "keylight: Linear has no ABC-9\n",
+        stderr: "keylight: Linear has no ABC-123\n",
       });
     }
-    harness.plan({ naming: [{ replay: recorded("claude-missing") }] });
     using _api = linear(() => Response.json({}), undefined);
     expect((await keylight("task", "seed", "ABC-123")).stderr).toBe("keylight: Linear has no ABC-123\n");
-    expect(harness.launches().map(({ program }) => program)).toEqual(["claude"]);
+    expect(harness.launches().map(({ program }) => program)).toEqual(["claude", "claude"]);
   });
 });
 
@@ -390,32 +390,41 @@ describe.serial("keylight task seed", () => {
   test("never asks for a name for a description", async () => {
     using _repo = tempRepo();
     using harness = fakeHarness();
-    harness.plan({ naming: [{ stdout: '{"title": "Tidy", "slug": "tidy-readme"}' }] });
+    harness.plan({ naming: [{ stdout: '{"slug": "tidy-readme"}' }] });
     using terminal = atTerminal([]);
     expect((await keylight("task", "seed", "Tidy the README")).stdout).toStartWith("task  tidy-readme\n\n---\n");
     expect(terminal.questions).toEqual([]);
   });
+
+  test("previews the task.md that a start with the agreed name writes", async () => {
+    using repo = tempRepo();
+    using harness = fakeHarness();
+    harness.plan({ naming: [{ stdout: '{"slug": "tidy-readme"}' }] });
+    const preview = (await keylight("task", "seed", "Tidy the README")).stdout;
+    expect((await keylight("task", "start", "Tidy the README", "--name", "tidy-readme", "--no-run")).code).toBe(0);
+    expect(preview).toBe(`task  tidy-readme\n\n${taskFile(repo, "tidy-readme")}`);
+  });
 });
 
 describe.serial("keylight task start from a description", () => {
-  test("asks Claude for a title and a task name", async () => {
+  test("asks Claude for a task name, and takes the title from the first line", async () => {
     using repo = tempRepo();
     using harness = fakeHarness();
     harness.plan({
-      naming: [{ stdout: 'Here you go: {"title": "Add a threshold flag", "slug": "Low Threshold Flag"}\n' }],
+      naming: [{ stdout: 'Here you go: {"slug": "Low Threshold Flag"}\n' }],
     });
     const description = "Let low take a threshold\n\nIt is fixed at five today.";
 
     expect((await keylight("task", "start", description, "--no-run")).stdout).toBe(
       "Created task low-threshold-flag (design workflow).\n",
     );
-    expect(taskFile(repo, "low-threshold-flag")).toEndWith(`\n# Add a threshold flag\n\n${description}\n`);
+    expect(taskFile(repo, "low-threshold-flag")).toEndWith(`\n# Let low take a threshold\n\n${description}\n`);
     const [launch] = harness.launches();
     expect(launch?.program).toBe("claude");
     expect(launch?.argv).toEqual([
       "-p",
-      'Name this piece of software work. Reply with one line of JSON and nothing else: {"title": "<up to 8 words, sentence case>", ' +
-        `"slug": "<2 to 5 lowercase words joined by dashes>"}\n\n${description}`,
+      "Name this piece of software work. Reply with one line of JSON and nothing else: " +
+        `{"slug": "<2 to 5 lowercase words joined by dashes>"}\n\n${description}`,
       "--model",
       "haiku",
     ]);
@@ -425,7 +434,7 @@ describe.serial("keylight task start from a description", () => {
     using repo = tempRepo();
     using harness = fakeHarness();
     harness.plan({
-      naming: [{ stdout: "I cannot help with that.\n" }, { stdout: '{"slug": "no-title"}' }, { exit: 1 }],
+      naming: [{ stdout: "I cannot help with that.\n" }, { stdout: '{"slug": "--"}' }, { exit: 1 }],
     });
 
     const cases = [
@@ -454,10 +463,7 @@ describe.serial("keylight task start from a description", () => {
     using repo = tempRepo();
     using harness = fakeHarness();
     harness.plan({
-      naming: [
-        { stdout: '{"title": "Tidy", "slug": "tidy-readme"}' },
-        { stdout: '{"title": "Tidy", "slug": "tidy-readme"}' },
-      ],
+      naming: [{ stdout: '{"slug": "tidy-readme"}' }, { stdout: '{"slug": "tidy-readme"}' }],
     });
     using terminal = atTerminal(["", "readme-pass"]);
 
@@ -468,6 +474,6 @@ describe.serial("keylight task start from a description", () => {
       "Created task readme-pass (design workflow).\n",
     );
     expect(terminal.questions).toEqual(["Task name?", "Task name?"]);
-    expect(taskFile(repo, "readme-pass")).toContain("\n# Tidy\n");
+    expect(taskFile(repo, "readme-pass")).toContain("\n# Tidy the README again\n");
   });
 });

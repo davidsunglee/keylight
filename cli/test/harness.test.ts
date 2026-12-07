@@ -8,7 +8,15 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeClaudeTellDirectory, openClaudeTellDirectory } from "../claude-tell";
 import { eventReader, replayHook } from "../events";
-import { HARNESSES, namingCommand, type Resumption, type SessionRequest, stepHarness } from "../harness";
+import {
+  HARNESSES,
+  LINEAR_TOOLS,
+  linearCommand,
+  namingCommand,
+  type Resumption,
+  type SessionRequest,
+  stepHarness,
+} from "../harness";
 import type { Launch, Step } from "../settings";
 import { fakeHarness, scopedEnv, tempDir } from "./support";
 
@@ -273,6 +281,24 @@ describe("preparing a session", () => {
   });
 });
 
+describe("a Claude Code session reading a Linear ticket", () => {
+  test("a hook blocks every tool but the two read tools", () => {
+    const { argv } = linearCommand("claude", "read it");
+    const settings = JSON.parse(argv[argv.indexOf("--settings") + 1]!);
+    const [{ matcher, hooks }] = settings.hooks.PreToolUse;
+    const blocked = (tool: string) => new RegExp(matcher).test(tool);
+    expect(hooks).toEqual([{ type: "command", command: expect.stringContaining("exit 2") }]);
+    expect([LINEAR_TOOLS.claude.issue, LINEAR_TOOLS.claude.comments].filter(blocked)).toEqual([]);
+    const others = [
+      "mcp__plugin_linear_linear__save_issue",
+      `${LINEAR_TOOLS.claude.issue}s`,
+      "Bash",
+      "mcp__other__get_issue",
+    ];
+    expect(others.filter(blocked)).toEqual(others);
+  });
+});
+
 describe("preparing a supervised session", () => {
   const supervised = (launch: Launch, mode: Step["mode"], resume?: Resumption) => ({
     ...request(launch, mode, resume),
@@ -480,7 +506,7 @@ describe.serial("check:harness", () => {
       "ok    codex supervised pr step, default permissions: --approve-for-me -c --add-dir  (`codex --help`)",
     );
     expect(result.stdout).toContain(
-      "ok    claude reading a Linear ticket: -p --model --output-format --verbose --tools --permission-mode --allowedTools dontAsk  (`claude --help`)",
+      "ok    claude reading a Linear ticket: -p --model --output-format --verbose --tools --permission-mode --allowedTools --settings dontAsk  (`claude --help`)",
     );
     expect(result.stdout).toContain("ok    codex reading a Linear ticket: --json -s -m -c  (`codex exec --help`)");
     expect(result.stdout.trim().split("\n")).toHaveLength(27);
