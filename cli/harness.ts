@@ -303,7 +303,7 @@ const readCodexHook = hookReader(
   () => ({ background: 0 }),
 );
 
-/** Claude Code's one-shot call that proposes a title and a task name. */
+/** Claude Code's one-shot call that proposes a task name. */
 export function namingCommand(prompt: string): string[] {
   return ["claude", "-p", prompt, "--model", "haiku"];
 }
@@ -314,13 +314,21 @@ export const LINEAR_TOOLS = {
   codex: { server: "linear", issue: "get_issue", comments: "list_comments" },
 };
 
+function linearReadOnlySettings(...readTools: string[]): string {
+  const block = { type: "command", command: "echo 'keylight reads Linear only' >&2; exit 2" };
+  return JSON.stringify({
+    hooks: { PreToolUse: [{ matcher: `^(?!(${readTools.join("|")})$)`, hooks: [block] }] },
+  });
+}
+
 /**
  * A one-shot session that reads a ticket through the harness's Linear
- * connector. Claude Code gets no built-in tools and is granted the two read
- * tools, but still runs any tool the person's own settings already allow.
- * Codex limits its Linear server to the two read tools and leaves its other
- * servers as configured. Claude Code's limit on a tool result is raised far
- * past its default, so a long ticket arrives whole.
+ * connector. Claude Code gets no built-in tools, and a hook blocks every tool
+ * but the two read tools, which outranks anything the person's own settings
+ * allow. Codex runs read-only and limits its Linear server to the two read
+ * tools; its other servers keep the person's own approvals. Claude Code's
+ * limit on a tool result is raised far past its default, so a long ticket
+ * arrives whole.
  */
 export function linearCommand(
   harness: Launch["harness"],
@@ -344,6 +352,8 @@ export function linearCommand(
         "dontAsk",
         "--allowedTools",
         `${issue} ${comments}`,
+        "--settings",
+        linearReadOnlySettings(issue, comments),
       ],
       env: { MAX_MCP_OUTPUT_TOKENS: "500000" },
     };

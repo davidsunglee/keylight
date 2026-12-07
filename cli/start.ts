@@ -57,13 +57,11 @@ function seedFromIssue(issue: LinearIssue, name?: string): Seed {
   };
 }
 
-/** One small model call: a title and a task name for a description. Falls back to the first words. */
-function proposeName(description: string): { title: string; task: string } {
-  const firstLine = description.split("\n")[0]!.trim();
-  const fallback = { title: firstLine.slice(0, 80), task: taskSlug(description) };
+/** One small model call: a task name for a description. Falls back to the first words. */
+function proposeName(description: string): string {
   const prompt =
     `Name this piece of software work. Reply with one line of JSON and nothing else: ` +
-    `{"title": "<up to 8 words, sentence case>", "slug": "<2 to 5 lowercase words joined by dashes>"}\n\n${description}`;
+    `{"slug": "<2 to 5 lowercase words joined by dashes>"}\n\n${description}`;
   try {
     const result = Bun.spawnSync(namingCommand(prompt), {
       // Bun would otherwise start the child with the environment this process began with.
@@ -73,14 +71,10 @@ function proposeName(description: string): { title: string; task: string } {
       stdin: "ignore",
       timeout: 60_000,
     });
-    const parsed = JSON.parse(/\{[^{}]*\}/.exec(result.stdout.toString())?.[0] ?? "") as {
-      title?: string;
-      slug?: string;
-    };
-    const task = taskSlug(parsed.slug ?? "");
-    return task && parsed.title ? { title: parsed.title, task } : fallback;
+    const parsed = JSON.parse(/\{[^{}]*\}/.exec(result.stdout.toString())?.[0] ?? "") as { slug?: string };
+    return taskSlug(parsed.slug ?? "") || taskSlug(description);
   } catch {
-    return fallback;
+    return taskSlug(description);
   }
 }
 
@@ -100,14 +94,15 @@ export async function seed(
     throw new TaskError(
       `keylight task ${command} needs a ticket or a description.\n${nextLine(`keylight task ${command} --help`)}`,
     );
-  if (name) return { task: name, title: description.split("\n")[0]!.slice(0, 80), body: description };
-  const proposed = proposeName(description);
-  let task = proposed.task;
+  // The title comes from the description alone, so a preview by task seed and a start with --name agree.
+  const title = description.split("\n")[0]!.trim().slice(0, 80);
+  if (name) return { task: name, title, body: description };
+  let task = proposeName(description);
   if (command === "start" && process.stdin.isTTY) {
     const answer = ask("Task name?", [["Enter", task]], "another");
     if (answer) task = answer;
   }
-  return { task, title: proposed.title, body: description };
+  return { task, title, body: description };
 }
 
 export function taskDescription(seed: Seed, repo: string): string {

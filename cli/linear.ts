@@ -26,7 +26,7 @@ interface LinearComment {
 /** Why one route could not read the ticket; the next route is tried. */
 class RouteFailure extends Error {}
 
-/** Linear itself says the ticket does not exist, so no other route would find it. */
+/** A connector, reading as the person, says the ticket does not exist, so no other route would find it. */
 class MissingTicket extends Error {}
 
 const MISSING = /could not find (?:referenced )?issue|entity not found/i;
@@ -106,8 +106,9 @@ async function apiPage(key: string, query: string, variables: { id: string; afte
     throw new RouteFailure((err as Error).message);
   }
   const reason = payload.errors?.[0]?.message;
-  if (reason && MISSING.test(reason)) throw new MissingTicket();
-  // Linear can answer with part of the issue alongside errors for the fields it could not read.
+  // An API key can be limited to some teams, so its not-found passes on to a
+  // connector, which reads as the person. Linear can also answer with part of
+  // the issue alongside errors for the fields it could not read.
   const issue = payload.data?.issue;
   if (!res.ok || !issue || reason !== undefined)
     throw new RouteFailure(reason ?? (res.statusText || `status ${res.status}`));
