@@ -151,6 +151,9 @@ describe.serial("keylight task", () => {
         "keylight: several tasks are linked to this checkout:\n  alpha\n  beta\n" +
         "Next:  repeat the command with --task <task>\n",
     });
+    expect((await keylight("task", "show", "--root", repo.outside)).stdout).toContain(
+      `folder ${repo.folder("beta")}\n`,
+    );
     expect((await keylight("task", "show", "--task", "beta")).stdout).toStartWith("task   beta\n");
     expect((await keylight("task", "show", "--task=beta")).stdout).toStartWith("task   beta\n");
     expect((await keylight("task", "next", "tdd", "x", "--task", "beta")).stdout).toBe(

@@ -121,8 +121,12 @@ async function start(invocation: Invocation): Promise<number> {
 }
 
 async function seedOnly({ positionals }: Invocation): Promise<number> {
-  const [{ seed, taskDescription }, { currentRepo }] = await Promise.all([import("../start"), import("../task")]);
-  const seeded = await seed(positionals.join(" "), undefined, false);
+  const [{ seed, taskDescription }, { checkTaskName, currentRepo }] = await Promise.all([
+    import("../start"),
+    import("../task"),
+  ]);
+  const seeded = await seed(positionals.join(" "), undefined, "seed");
+  checkTaskName(seeded.task);
   process.stdout.write(`task  ${seeded.task}\n\n${taskDescription(seeded, currentRepo().name)}`);
   return 0;
 }
@@ -197,9 +201,9 @@ const commands: Record<string, Command> = {
   show: {
     summary: "the task linked to this checkout and its files",
     options: TASK,
-    run: async ({ config, task }) => {
+    run: async ({ task }) => {
       const { currentRepo, showTask } = await import("../task");
-      showTask(currentRepo(), config, task);
+      showTask(currentRepo(), task);
       return 0;
     },
   },

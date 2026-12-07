@@ -4,7 +4,7 @@
 // description, with a fake `claude` answering the naming call.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { linearCommand } from "../harness";
 import { atTerminal, FIXTURES, fakeHarness, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
@@ -82,6 +82,28 @@ const issueTask = (task = "abc-123-fix-the-flaky-upload-test") =>
   ].join("\n");
 
 const recorded = (name: string) => join(FIXTURES, "linear", `${name}.jsonl`);
+
+/** A Codex stream of `list_comments` calls, each with the cursor it was given and the page it got. */
+function codexComments(calls: { cursor?: string; page: object }[]): string {
+  const issue = readFileSync(recorded("codex-ticket"), "utf8").split("\n").slice(0, 5);
+  const items = calls.map(({ cursor, page }, i) =>
+    JSON.stringify({
+      type: "item.completed",
+      item: {
+        id: `item_c${i}`,
+        type: "mcp_tool_call",
+        server: "linear",
+        tool: "list_comments",
+        arguments: { issueId: "ABC-123", limit: 250, ...(cursor && { cursor }) },
+        result: { content: [{ type: "text", text: JSON.stringify(page) }] },
+        status: "completed",
+      },
+    }),
+  );
+  return [...issue, ...items, ""].join("\n");
+}
+
+const comment = (body: string, createdAt: string) => ({ body, createdAt, author: { name: "Ada" } });
 
 describe.serial("keylight task start from a Linear ticket", () => {
   test("names the task after the ticket and writes its description and comments, oldest first", async () => {
@@ -243,7 +265,82 @@ describe.serial("a ticket without LINEAR_API_KEY", () => {
     expect(failed).toContain(
       "  Claude Code: its get_issue result was cut short or unreadable: Error: result (19,024 characters across 1 line) exceeds maximum allowed tokens.",
     );
-    expect(failed).toContain("  Codex: no Linear connector (expected mcp_servers.linear)\n");
+    expect(failed).toContain("  Codex: the session exited with status 1\n");
+
+    harness.plan({ naming: [{ replay: recorded("claude-truncated") }, { stdout: "" }] });
+    expect((await keylight("task", "seed", "ABC-123")).stderr).toContain(
+      "  Codex: the session called no Linear tool (expected mcp_servers.linear)\n",
+    );
+  });
+
+  test("takes only the results of calls that asked for the ticket", async () => {
+    using _repo = tempRepo();
+    using harness = fakeHarness();
+    using _api = linear(() => Response.json({}), undefined);
+    using _codex = scopedEnv({ CODEX_THREAD_ID: "thread-1" });
+    const ticket = readFileSync(recorded("codex-ticket"), "utf8");
+    const otherIssue = ticket.replaceAll('"arguments": {"id": "ABC-123"}', '"arguments": {"id": "ABC-999"}');
+    const missingOther = readFileSync(recorded("codex-missing"), "utf8").replaceAll('"ABC-123"', '"ABC-124"');
+    harness.plan({ naming: [{ stdout: `${ticket}${missingOther}` }] });
+
+    expect(await keylight("task", "seed", "ABC-123")).toMatchObject({
+      code: 0,
+      stdout: `task  abc-123-fix-the-flaky-upload-test\n\n${issueTask()}`,
+    });
+    harness.plan({ naming: [{ stdout: otherIssue }, { exit: 1 }] });
+    expect((await keylight("task", "seed", "ABC-123")).stderr).toContain("  Codex: the session read no ticket\n");
+  });
+
+  test("follows one chain of comment pages, each asked for with the cursor the page before gave", async () => {
+    using _repo = tempRepo();
+    using harness = fakeHarness();
+    using _api = linear(() => Response.json({}), undefined);
+    using _codex = scopedEnv({ CODEX_THREAD_ID: "thread-1" });
+    const first = { comments: [comment("First.", "2026-01-01T09:00:00Z")], hasNextPage: true, cursor: "p1" };
+    const last = { comments: [comment("Last.", "2026-03-03T09:00:00Z")], hasNextPage: false, cursor: "p2" };
+    const stray = { comments: [comment("Stray.", "2026-02-02T09:00:00Z")], hasNextPage: false, cursor: "p9" };
+
+    harness.plan({
+      naming: [
+        { stdout: codexComments([{ page: first }, { cursor: "p1", page: last }, { cursor: "p8", page: stray }]) },
+      ],
+    });
+    const seeded = (await keylight("task", "seed", "ABC-123")).stdout;
+    expect(seeded).toContain("First.\n\n**Ada, 2026-03-03**\n\nLast.\n");
+    expect(seeded).not.toContain("Stray.");
+
+    harness.plan({ naming: [{ stdout: codexComments([{ page: first }, { cursor: "p8", page: last }]) }, { exit: 1 }] });
+    expect((await keylight("task", "seed", "ABC-123")).stderr).toContain(
+      "  Codex: the session did not read every comment\n",
+    );
+  });
+
+  test("the API's partial answers and an unstartable harness pass to the next route", async () => {
+    using repo = tempRepo();
+    writeFileSync(join(repo.outside, "claude"), "#!/nonexistent/interpreter\n");
+    chmodSync(join(repo.outside, "claude"), 0o755);
+    using _env = scopedEnv({ PATH: repo.outside });
+    {
+      using _api = linear(() =>
+        Response.json({
+          data: { issue: { ...ISSUE, description: null } },
+          errors: [{ message: "Cannot read description" }],
+        }),
+      );
+      const failed = (await keylight("task", "seed", "ABC-123")).stderr;
+      expect(failed).toContain("  API: Cannot read description\n");
+      expect(failed).toMatch(/\n {2}Claude Code: could not start: .+\n {2}Codex: not installed\n/);
+    }
+    using _api = linear(() =>
+      Response.json({
+        data: {
+          issue: { ...ISSUE, comments: { ...ISSUE.comments, pageInfo: { hasNextPage: true, endCursor: null } } },
+        },
+      }),
+    );
+    expect((await keylight("task", "seed", "ABC-123")).stderr).toContain(
+      "  API: Linear gave no cursor for the next page of comments\n",
+    );
   });
 
   test("names a harness that is not installed, and a network failure", async () => {
@@ -275,6 +372,19 @@ describe.serial("keylight task seed", () => {
       stderr: "",
     });
     expect(existsSync(repo.folder("abc-123-fix-the-flaky-upload-test"))).toBe(false);
+  });
+
+  test("names itself when given nothing, and says when it cannot name the task", async () => {
+    using repo = tempRepo();
+    expect((await keylight("task", "seed", "  ")).stderr).toBe(
+      "keylight: keylight task seed needs a ticket or a description.\nNext:  keylight task seed --help\n",
+    );
+    using _env = scopedEnv({ PATH: repo.outside });
+    expect(await keylight("task", "seed", "修复上传超时")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: 'keylight: "" is not a valid task name: use lowercase letters, digits and dashes\n',
+    });
   });
 
   test("never asks for a name for a description", async () => {

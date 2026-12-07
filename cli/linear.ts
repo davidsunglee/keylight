@@ -5,7 +5,7 @@
 // verbatim from its event stream, never from the model's reply.
 
 import { TaskError } from "./errors";
-import { LINEAR_TOOLS, linearCommand } from "./harness";
+import { currentSession, LINEAR_TOOLS, linearCommand } from "./harness";
 import { nextLine } from "./say";
 import type { Launch } from "./settings";
 
@@ -57,7 +57,8 @@ export async function fetchTicket(id: string): Promise<LinearIssue> {
 
 /** The API, then the harness this command runs inside, Claude Code first when it runs inside neither. */
 function routes(): Route[] {
-  const harnesses: Launch["harness"][] = process.env.CODEX_THREAD_ID ? ["codex", "claude"] : ["claude", "codex"];
+  const harnesses: Launch["harness"][] =
+    currentSession(process.env)?.name === "codex" ? ["codex", "claude"] : ["claude", "codex"];
   return [
     { name: "API", read: readFromApi },
     ...harnesses.map((harness) => ({
@@ -81,11 +82,13 @@ async function readFromApi(id: string): Promise<LinearIssue> {
   for (;;) {
     const issue: ApiIssue = await apiPage(key, query, { id, after });
     nodes.push(...issue.comments.nodes);
-    after = issue.comments.pageInfo.endCursor;
-    if (!issue.comments.pageInfo.hasNextPage || !after) {
+    const { hasNextPage, endCursor } = issue.comments.pageInfo;
+    if (!hasNextPage) {
       const { comments: _paged, ...rest } = issue;
       return { ...rest, comments: { nodes } };
     }
+    if (!endCursor) throw new RouteFailure("Linear gave no cursor for the next page of comments");
+    after = endCursor;
   }
 }
 
@@ -104,14 +107,18 @@ async function apiPage(key: string, query: string, variables: { id: string; afte
   }
   const reason = payload.errors?.[0]?.message;
   if (reason && MISSING.test(reason)) throw new MissingTicket();
+  // Linear can answer with part of the issue alongside errors for the fields it could not read.
   const issue = payload.data?.issue;
-  if (!res.ok || !issue) throw new RouteFailure(reason ?? (res.statusText || `status ${res.status}`));
+  if (!res.ok || !issue || reason !== undefined)
+    throw new RouteFailure(reason ?? (res.statusText || `status ${res.status}`));
   return issue;
 }
 
-/** One tool call's result as the session's event stream carried it. */
+/** One tool call and its result as the session's event stream carried them. */
 interface ToolResult {
   tool: "issue" | "comments";
+  /** The call's arguments, when the stream carried them. */
+  input?: Record<string, unknown> | null;
   text: string;
   failed: boolean;
 }
@@ -119,7 +126,7 @@ interface ToolResult {
 const TOOL_NAMES = { issue: "get_issue", comments: "list_comments" };
 
 interface ConnectorRun {
-  /** The connector's tools were offered to the session. */
+  /** Claude Code offered the connector's tools to the session; Codex called one of them. */
   connected: boolean;
   results: ToolResult[];
 }
@@ -132,20 +139,29 @@ const connectorPrompt = (id: string) =>
 async function readFromConnector(harness: Launch["harness"], id: string): Promise<LinearIssue> {
   const { argv, env } = linearCommand(harness, connectorPrompt(id));
   if (!Bun.which(argv[0]!, { PATH: process.env.PATH })) throw new RouteFailure("not installed");
-  const child = Bun.spawn(argv, {
-    env: { ...process.env, ...env },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-    timeout: CONNECTOR_TIMEOUT_MS,
-  });
-  const [stdout] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-  const run = harness === "claude" ? readClaudeStream(stdout) : readCodexStream(stdout);
-  if (!run.connected) {
-    const expected = harness === "claude" ? LINEAR_TOOLS.claude.issue : `mcp_servers.${LINEAR_TOOLS.codex.server}`;
-    throw new RouteFailure(`no Linear connector (expected ${expected})`);
+  let child: Bun.Subprocess<"ignore", "pipe", "ignore">;
+  try {
+    child = Bun.spawn(argv, {
+      env: { ...process.env, ...env },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: CONNECTOR_TIMEOUT_MS,
+    });
+  } catch (err) {
+    throw new RouteFailure(`could not start: ${(err as Error).message}`);
   }
-  return issueFrom(run.results);
+  const [stdout] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  if (child.signalCode) throw new RouteFailure(`the session was stopped (${child.signalCode})`);
+  if (child.exitCode !== 0) throw new RouteFailure(`the session exited with status ${child.exitCode}`);
+  const run = harness === "claude" ? readClaudeStream(stdout) : readCodexStream(stdout);
+  if (!run.connected)
+    throw new RouteFailure(
+      harness === "claude"
+        ? `no Linear connector (expected ${LINEAR_TOOLS.claude.issue})`
+        : `the session called no Linear tool (expected mcp_servers.${LINEAR_TOOLS.codex.server})`,
+    );
+  return issueFrom(run.results, id);
 }
 
 function events(stdout: string): Record<string, unknown>[] {
@@ -163,6 +179,7 @@ interface ClaudeBlock {
   type?: string;
   id?: string;
   name?: string;
+  input?: Record<string, unknown>;
   tool_use_id?: string;
   is_error?: boolean;
 }
@@ -188,17 +205,17 @@ function readClaudeStream(stdout: string): ConnectorRun {
     [issue, "issue"],
     [comments, "comments"],
   ]);
-  const toolOf = new Map<string | undefined, ToolResult["tool"]>();
+  const calls = new Map<string | undefined, Pick<ToolResult, "tool" | "input">>();
   const run: ConnectorRun = { connected: false, results: [] };
   for (const event of events(stdout) as ClaudeEvent[]) {
     if (event.type === "system" && event.subtype === "init") run.connected = event.tools?.includes(issue) ?? false;
     for (const block of event.message?.content ?? []) {
       const called = kinds.get(block.name);
-      if (called) toolOf.set(block.id, called);
-      const answered = event.type === "user" && toolOf.get(block.tool_use_id);
+      if (called) calls.set(block.id, { tool: called, input: block.input });
+      const answered = event.type === "user" && calls.get(block.tool_use_id);
       if (answered)
         run.results.push({
-          tool: answered,
+          ...answered,
           text: claudeResultText(event.tool_use_result),
           failed: block.is_error === true,
         });
@@ -214,6 +231,7 @@ interface CodexEvent {
     server?: string;
     tool?: string;
     status?: string;
+    arguments?: Record<string, unknown> | null;
     error?: unknown;
     result?: { content?: { text?: string }[] } | null;
   };
@@ -228,7 +246,12 @@ function readCodexStream(stdout: string): ConnectorRun {
     if (item.tool !== issue && item.tool !== comments) continue;
     run.connected = true;
     const text = (item.result?.content ?? []).map((part) => part.text ?? "").join("");
-    run.results.push({ tool: item.tool === issue ? "issue" : "comments", text, failed: item.status !== "completed" });
+    run.results.push({
+      tool: item.tool === issue ? "issue" : "comments",
+      input: item.arguments,
+      text,
+      failed: item.status !== "completed",
+    });
   }
   return run;
 }
@@ -243,32 +266,53 @@ interface ConnectorIssue {
 interface ConnectorComments {
   comments: { body: string; createdAt: string; author?: { name?: string } | null }[];
   hasNextPage?: boolean;
+  cursor?: string | null;
 }
 
+/** The argument naming the ticket in each tool's call. */
+const TICKET_ARG = { issue: "id", comments: "issueId" };
+
 /**
- * The ticket from a connector's results: the last issue read and every page
- * of comments. A result that failed, was cut short or does not parse fails the
- * route, so a ticket is never seeded from part of itself.
+ * The ticket from a connector's results for calls that asked for `id`: the
+ * last issue read, and the pages of comments from the first page, each the
+ * page the one before it pointed to, to one with no next page. Linear may
+ * answer for a moved ticket under its new id, so the call, not the result,
+ * ties a result to the ticket. A result that failed, was cut short or does not
+ * parse fails the route, so a ticket is never seeded from part of itself.
  */
-function issueFrom(results: ToolResult[]): LinearIssue {
+function issueFrom(all: ToolResult[], id: string): LinearIssue {
+  const results = all.filter(({ tool, input }) => String(input?.[TICKET_ARG[tool]]).toUpperCase() === id);
   if (results.some(({ failed, text }) => failed && MISSING.test(text))) throw new MissingTicket();
   const issue = parsed<ConnectorIssue>(results, "issue", (value) =>
     [value.id, value.title, value.url].every((field) => typeof field === "string"),
   ).at(-1);
-  const pages = parsed<ConnectorComments>(results, "comments", (value) => Array.isArray(value.comments));
   if (!issue) throw new RouteFailure("the session read no ticket");
-  if (!pages.length || pages.at(-1)?.hasNextPage) throw new RouteFailure("the session did not read every comment");
   return {
     identifier: issue.id,
     title: issue.title,
     description: issue.description ?? null,
     url: issue.url,
     comments: {
-      nodes: pages
+      nodes: commentPages(results)
         .flatMap((page) => page.comments)
         .map(({ body, createdAt, author }) => ({ body, createdAt, user: author?.name ? { name: author.name } : null })),
     },
   };
+}
+
+function commentPages(results: ToolResult[]): ConnectorComments[] {
+  const commentResults = results.filter((result) => result.tool === "comments");
+  const pages = parsed<ConnectorComments>(commentResults, "comments", (value) => Array.isArray(value.comments));
+  const pageAt = new Map(commentResults.map(({ input }, i) => [String(input?.cursor ?? ""), pages[i]!]));
+  const chain: ConnectorComments[] = [];
+  for (let cursor = ""; ; ) {
+    const page = pageAt.get(cursor);
+    if (!page) throw new RouteFailure("the session did not read every comment");
+    pageAt.delete(cursor);
+    chain.push(page);
+    if (!page.hasNextPage) return chain;
+    cursor = page.cursor ?? "";
+  }
 }
 
 function parsed<T extends object>(results: ToolResult[], tool: ToolResult["tool"], valid: (value: T) => boolean): T[] {
