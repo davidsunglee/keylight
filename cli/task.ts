@@ -25,7 +25,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { builtInKind, nextDocumentName } from "../core/documents";
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { nextLine } from "./say";
+import { nextLine, shellQuote } from "./say";
 
 export const LINK_DIR = join(".artifacts", "tasks");
 const EXCLUDE_LINE = "/.artifacts/";
@@ -158,7 +158,7 @@ export function ensureTask(
   if (existsSync(link) && !(existsSync(folder) && realpathSync(link) === realpathSync(folder)))
     throw new TaskError(
       `${show(link)} links to ${readlinkSync(link)}, not to ${folder} under this artifact root. ` +
-        `Use the root it links into, or remove the link and run the command again.\n${nextLine(`rm ${show(link)}`)}`,
+        `Use the root it links into, or remove the link and run the command again.\n${nextLine(shellQuote(["rm", show(link)]))}`,
     );
   const isNew = !existsSync(folder);
   mkdirSync(folder, { recursive: true });
@@ -177,7 +177,7 @@ export function ensureTask(
     // A dangling link left behind (the folder moved) is not replaced silently.
     if (lstatSync(link, { throwIfNoEntry: false }))
       throw new TaskError(
-        `${show(link)} exists but points nowhere. Remove it, then run the command again.\n${nextLine(`rm ${show(link)}`)}`,
+        `${show(link)} exists but points nowhere. Remove it, then run the command again.\n${nextLine(shellQuote(["rm", show(link)]))}`,
       );
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(folder, link, "dir");

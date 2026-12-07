@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { PING_PATH } from "../../viewer/server";
 import { freePort } from "../../viewer/test/support";
 import { done, readRecord, stepRecords, writeRecord } from "./run-support";
@@ -199,6 +199,20 @@ describe.serial("gate and worktree", () => {
     expect(record.step("worktree")?.status).toBe("done");
 
     expect((await keylight("task", "worktree")).stdout).toStartWith(`reusing ${path}\n`);
+  });
+
+  test("worktree quotes the link it asks to remove when the checkout's path has a space", async () => {
+    using repo = tempRepo();
+    await keylight("task", "start", "Work", "--name", "work", "--no-run");
+    mkdirSync(join(repo.checkout, ".keylight"));
+    const template = join(repo.outside, "Work Trees/{{ TASKSLUG }}/{{ REPOBASENAME }}");
+    writeFileSync(join(repo.checkout, ".keylight/workspace.json"), JSON.stringify({ pathTemplate: template }));
+    await keylight("task", "worktree");
+    const link = join(repo.outside, "Work Trees/work/demo-repo/.artifacts/tasks/work");
+    rmSync(link);
+    symlinkSync(join(repo.outside, "moved"), link);
+
+    expect((await keylight("task", "worktree")).stderr).toEndWith(`Next:  rm '${relative(process.cwd(), link)}'\n`);
   });
 });
 
