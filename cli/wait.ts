@@ -92,7 +92,7 @@ function sessionCondition(
       };
     case "not-started":
       return {
-        line: `${name} has not started in pane ${pane}: no hook has reported from its session. Its harness may be asking there, such as to trust the folder or keylight's hooks, or to add the task folder, or may be slow to start. The wait reports when it starts.`,
+        line: `${name} has not started in pane ${pane}: no hook has reported from its session. Its harness may be asking there, such as to trust the folder or keylight's hooks, or may be slow to start. The wait reports when it starts.`,
       };
   }
   const line =

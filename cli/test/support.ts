@@ -25,6 +25,12 @@ import type { QueryAct, Split, SplitAct } from "./fakes/rex";
 import { home as homeDir, removeAfterRun, terminal } from "./preload";
 
 export const ENTRY = join(import.meta.dir, "..", "keylight.ts");
+
+/** The settings flag of an unsupervised Claude Code session, which grants it the task folder. */
+export const claudeGrant = (folder: string) => [
+  "--settings",
+  JSON.stringify({ permissions: { additionalDirectories: [folder] } }),
+];
 /** Recorded Claude Code transcripts, sanitized. */
 export const FIXTURES = join(import.meta.dir, "fixtures");
 

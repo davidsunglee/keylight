@@ -14,6 +14,10 @@ import { fakeHarness, scopedEnv, tempDir } from "./support";
 
 const CHECK = join(import.meta.dir, "check-harness.ts");
 
+/** The settings Claude Code is given for a session in the task folder "/s". */
+const claudeSettings = (hooks?: object) =>
+  JSON.stringify({ permissions: { additionalDirectories: ["/s"] }, ...(hooks && { hooks }) });
+
 function request(launch: Launch, mode: Step["mode"], resume?: Resumption): SessionRequest {
   const target = { step: "tdd", task: "demo", folder: "/s", mode, launch };
   return resume ? { ...target, resume } : { ...target, start: { skill: "kl:create-tdd", parts: ["Go."] } };
@@ -106,6 +110,8 @@ describe("preparing a session", () => {
       "--output-format",
       "stream-json",
       "--verbose",
+      "--settings",
+      claudeSettings(),
       "--permission-mode",
       "auto",
       "--model",
@@ -115,8 +121,6 @@ describe("preparing a session", () => {
       "--name",
       "demo · tdd",
       "--x",
-      "--add-dir",
-      "/s",
     ]);
     expect(headless.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(headless).toMatchObject({ oneShot: true, label: "claude · opus · high · headless", env: {} });
@@ -126,14 +130,14 @@ describe("preparing a session", () => {
       "/kl:create-tdd\n\nGo.",
       "--session-id",
       interactive.id as string,
+      "--settings",
+      claudeSettings(),
       "--name",
       "demo · tdd",
-      "--add-dir",
-      "/s",
     ]);
     const resumed = claude.prepare(request({ harness: "claude", permissions: "plan" }, "interactive", { id: "abc" }));
     expect(resumed).toEqual({
-      argv: ["claude", "--resume", "abc", "--permission-mode", "plan", "--add-dir", "/s"],
+      argv: ["claude", "--resume", "abc", "--settings", claudeSettings(), "--permission-mode", "plan"],
       env: {},
       id: "abc",
       label: "claude · interactive · resuming",
@@ -142,7 +146,7 @@ describe("preparing a session", () => {
     const told = claude.prepare(
       request({ harness: "claude" }, "interactive", { id: "abc", message: "Mind the cache" }),
     );
-    expect(told.argv).toEqual(["claude", "--resume", "abc", "Mind the cache", "--add-dir", "/s"]);
+    expect(told.argv).toEqual(["claude", "--resume", "abc", "Mind the cache", "--settings", claudeSettings()]);
     expect(namingCommand("Name it.")).toEqual(["claude", "-p", "Name it.", "--model", "haiku"]);
   });
 
@@ -194,9 +198,9 @@ describe("preparing a session", () => {
       "--session-id",
       "--output-format",
       "--verbose",
+      "--settings",
       "--permission-mode",
       "--name",
-      "--add-dir",
     ]);
     expect(claude[claude.indexOf("--permission-mode") + 1]).toBe("auto");
   });
@@ -230,6 +234,18 @@ describe("preparing a session", () => {
     );
   });
 
+  test.each([[["--settings", "/home/me/extra.json"]], [['--settings={"env":{}}']]])(
+    "refuses Claude Code args that replace keylight's settings: %p",
+    (args) => {
+      const prepared = HARNESSES.claude.prepare(request({ harness: "claude", args: ["--x", ...args] }, "interactive"));
+      expect(prepared.launchProblem).toContain(
+        'Claude Code argument --settings conflicts with keylight\'s own settings for "tdd"',
+      );
+      expect(prepared.argv).not.toContain("--x");
+      expect(prepared.argv.filter((arg) => arg.startsWith("--settings"))).toEqual(["--settings"]);
+    },
+  );
+
   test("passes native Codex profiles and unrelated overrides through", () => {
     const args = ["--profile", "native", "-c", "features.shell_snapshot=false", "--search"];
     const launch: Launch = { harness: "codex", args };
@@ -262,20 +278,18 @@ describe("preparing a supervised session", () => {
     ...request(launch, mode, resume),
     supervised: true,
   });
-  const CLAUDE_HOOKS = JSON.stringify({
-    hooks: {
-      UserPromptSubmit: [{ hooks: [{ type: "command", command: "keylight step event prompt" }] }],
-      Stop: [{ hooks: [{ type: "command", command: "keylight step event turn-end" }] }],
-      PermissionRequest: [{ hooks: [{ type: "command", command: "keylight step event permission" }] }],
-      PostToolUse: [{ hooks: [{ type: "command", command: "keylight step event tool-end" }] }],
-      PostToolUseFailure: [{ hooks: [{ type: "command", command: "keylight step event tool-end" }] }],
-      Notification: [
-        {
-          matcher: "permission_prompt",
-          hooks: [{ type: "command", command: "keylight step event permission-prompt" }],
-        },
-      ],
-    },
+  const CLAUDE_SETTINGS = claudeSettings({
+    UserPromptSubmit: [{ hooks: [{ type: "command", command: "keylight step event prompt" }] }],
+    Stop: [{ hooks: [{ type: "command", command: "keylight step event turn-end" }] }],
+    PermissionRequest: [{ hooks: [{ type: "command", command: "keylight step event permission" }] }],
+    PostToolUse: [{ hooks: [{ type: "command", command: "keylight step event tool-end" }] }],
+    PostToolUseFailure: [{ hooks: [{ type: "command", command: "keylight step event tool-end" }] }],
+    Notification: [
+      {
+        matcher: "permission_prompt",
+        hooks: [{ type: "command", command: "keylight step event permission-prompt" }],
+      },
+    ],
   });
   const CODEX_HOOKS = [
     "-c",
@@ -298,7 +312,7 @@ describe("preparing a supervised session", () => {
         "--session-id",
         autonomous.id as string,
         "--settings",
-        CLAUDE_HOOKS,
+        CLAUDE_SETTINGS,
         "--plugin-dir",
         join(import.meta.dir, "../claude-tell-mod"),
         "--permission-mode",
@@ -307,8 +321,6 @@ describe("preparing a supervised session", () => {
         "opus",
         "--name",
         "demo · tdd",
-        "--add-dir",
-        "/s",
       ],
       env: { KEYLIGHT_HARNESS: "claude" },
       id: autonomous.id,
@@ -322,13 +334,11 @@ describe("preparing a supervised session", () => {
       "s1",
       "Go on.",
       "--settings",
-      CLAUDE_HOOKS,
+      CLAUDE_SETTINGS,
       "--plugin-dir",
       join(import.meta.dir, "../claude-tell-mod"),
       "--model",
       "opus",
-      "--add-dir",
-      "/s",
     ]);
     expect(resumed.label).toBe("claude · opus · interactive · resuming");
   });
@@ -420,7 +430,6 @@ const CLAUDE_OPTIONS = [
   "--model <model>",
   "--effort <level>",
   "-n, --name <name>",
-  "--add-dir <directories...>",
   "-r, --resume [value]",
   "--settings <file-or-json>",
   "--plugin-dir <path>",
@@ -457,7 +466,7 @@ describe.serial("check:harness", () => {
     expect(result.stderr).toBe("");
     expect(result.code).toBe(0);
     expect(result.stdout).toContain(
-      "ok    claude headless: -p --session-id --output-format --verbose --permission-mode",
+      "ok    claude headless: -p --session-id --output-format --verbose --settings --permission-mode",
     );
     expect(result.stdout).toContain("ok    codex headless: -m -c --approve-for-me --add-dir  (`codex exec --help`)");
     expect(result.stdout).toContain("ok    codex waking a supervisor: --thread --message  (`codex queue --help`)");
@@ -493,7 +502,7 @@ describe.serial("check:harness", () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(
       "FAIL  claude interactive, resumed: `claude --help` does not list --resume\n" +
-        "      claude --resume 00000000-0000-4000-8000-000000000000 --permission-mode PERMISSIONS",
+        '      claude --resume 00000000-0000-4000-8000-000000000000 --settings {"permissions":{"additionalDirectories":["/FOLDER"]}} --permission-mode PERMISSIONS',
     );
     expect(result.stderr).toContain(
       "FAIL  codex headless: `codex exec --help` does not list --approve-for-me\n      codex exec -m MODEL",

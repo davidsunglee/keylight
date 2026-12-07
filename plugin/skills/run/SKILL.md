@@ -90,7 +90,7 @@ Tell the person in a line or two what the report means for them, then act:
 - **A repeated tell report** with the same attempt, outcome and decision reference (if any) is the same notification. Keep one wait running as above and ask each question once.
 - **A step is held:** name the step and give `keylight step release <step>`. Run it on the person's word. The step can work and deliver while held.
 - **A step stalled:** its session stopped without delivering. They can carry it on in its pane, or say it is done.
-- **A session has not started:** its harness may be asking something in its pane, such as to trust the folder or keylight's hooks, or to add the task folder, or it may be slow to start. The person looks there and answers anything asked. The next report says when it starts.
+- **A session has not started:** its harness may be asking something in its pane, such as to trust the folder or keylight's hooks, or it may be slow to start. The person looks there and answers anything asked. The next report says when it starts.
 - **A confirmed permission prompt:** tell the person which pane to check. They answer it if the prompt is still open.
 - **A problem, or an open step with no runner:** say what happened and run `keylight step open --task <task>`, which resumes the step or opens the next. When the same failure comes back, leave it with the person.
 - **A stop before a step:** when the step could not start, as after a failed hand-off, treat it as a problem, above. When the person stopped there, ask whether to go on; `keylight step open --task <task>` does.

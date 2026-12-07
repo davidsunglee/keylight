@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { done, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
 import { PAIR, SUPERVISOR, supervised } from "./supervised-support";
-import { eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
+import { claudeGrant, eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
 
 const REOPENED =
   "keylight reopened this session for the person after its step was done. It is outside the run, so there is nothing to deliver. They ask:";
@@ -64,8 +64,7 @@ describe.serial("keylight step reopen", () => {
       "--resume",
       "r1",
       `${REOPENED}\n\nAdd the cache to the research`,
-      "--add-dir",
-      repo.folder("demo"),
+      ...claudeGrant(repo.folder("demo")),
     ]);
     expect(launch).toMatchObject({ cwd: repo.checkout, env: { KEYLIGHT_TASK: "demo", KEYLIGHT_STEP: "research" } });
     expect(launch.env).toMatchObject({ CLAUDE_CODE_SUBAGENT_MODEL: "haiku" });

@@ -341,18 +341,30 @@ function openingMessage(invocation: string, { parts }: Opening): string {
   return [invocation, ...parts].join("\n\n");
 }
 
-function claudeHooks(): string {
+function claudeHooks() {
   const hook = (kind: HookKind, matcher?: string) => [
     { ...(matcher && { matcher }), hooks: [{ type: "command", command: hookCommand(kind) }] },
   ];
   const hooks = Object.fromEntries(HOOK_KINDS.map((kind) => [HOOK_EVENTS[kind], hook(kind)]));
   // A tool call that fails, such as a command exiting nonzero, fires this in place of PostToolUse.
+  return {
+    ...hooks,
+    PostToolUseFailure: hook("tool-end"),
+    Notification: hook("permission-prompt", PERMISSION_NOTIFICATION),
+  };
+}
+
+/**
+ * The session's one settings object. It grants the task folder through
+ * settings because `--add-dir` makes Claude Code ask to trust a folder outside
+ * a temporary directory, which no permission mode answers. Claude Code keeps
+ * only the last `--settings` it is given, so the grant and the hooks travel
+ * together, and a resumed session needs the grant again.
+ */
+function claudeSettings({ folder, supervised }: SessionRequest): string {
   return JSON.stringify({
-    hooks: {
-      ...hooks,
-      PostToolUseFailure: hook("tool-end"),
-      Notification: hook("permission-prompt", PERMISSION_NOTIFICATION),
-    },
+    permissions: { additionalDirectories: [folder] },
+    ...(supervised && { hooks: claudeHooks() }),
   });
 }
 
@@ -367,17 +379,27 @@ const harnessEnv = ({ supervised, launch }: SessionRequest): Record<string, stri
 function claudeSessionFlags(request: SessionRequest): string[] {
   const { mode, launch, supervised } = request;
   const flags = isOneShot(request) ? ["--output-format", "stream-json", "--verbose"] : [];
-  if (supervised) flags.push("--settings", claudeHooks(), "--plugin-dir", CLAUDE_TELL_MOD);
+  flags.push("--settings", claudeSettings(request));
+  if (supervised) flags.push("--plugin-dir", CLAUDE_TELL_MOD);
   const permissions = launch.permissions ?? (mode === "headless" ? "auto" : undefined);
   if (permissions) flags.push("--permission-mode", permissions);
   return flags;
 }
 
+const isSettingsArg = (arg: string) => arg === "--settings" || arg.startsWith("--settings=");
+
+function claudeLaunchProblem({ launch, step }: SessionRequest): string | undefined {
+  const args = launch.args ?? [];
+  const end = args.indexOf("--");
+  if ((end === -1 ? args : args.slice(0, end)).some(isSettingsArg))
+    return `Claude Code argument --settings conflicts with keylight's own settings for "${step}". In the Keylight profile, remove it from args and put those settings in your Claude Code settings files.`;
+}
+
 function prepareClaude(request: SessionRequest): PreparedSession {
-  const { step, task, folder, launch, start, resume } = request;
+  const { step, task, launch, start, resume } = request;
   const oneShot = isOneShot(request);
   const id = resume?.id ?? crypto.randomUUID();
-  // The message comes first: --add-dir takes several values and would swallow it.
+  // The message comes first: a flag in the profile's args that takes several values would swallow it.
   const argv = start
     ? ["claude", ...(oneShot ? ["-p"] : []), openingMessage(`/${start.skill}`, start), "--session-id", id]
     : ["claude", "--resume", id, ...(resume.message ? [resume.message] : [])];
@@ -385,9 +407,16 @@ function prepareClaude(request: SessionRequest): PreparedSession {
   if (launch.model) argv.push("--model", launch.model);
   if (launch.effort) argv.push("--effort", launch.effort);
   if (start) argv.push("--name", `${task} · ${step}`);
-  argv.push(...(launch.args ?? []), "--add-dir", folder);
-  const subagents = subagentEnv(launch);
-  return { argv, env: { ...subagents, ...harnessEnv(request) }, id, label: sessionLabel(request), oneShot };
+  const launchProblem = claudeLaunchProblem(request);
+  if (!launchProblem) argv.push(...(launch.args ?? []));
+  return {
+    argv,
+    env: { ...subagentEnv(launch), ...harnessEnv(request) },
+    id,
+    label: sessionLabel(request),
+    oneShot,
+    ...(launchProblem && { launchProblem }),
+  };
 }
 
 /** The parts of a stream-json event this code reads. */
