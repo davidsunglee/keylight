@@ -84,19 +84,26 @@ function proposeName(description: string): { title: string; task: string } {
   }
 }
 
-/** The task `input` seeds. At a terminal, offers the proposed name for a description unless `askName` is false. */
-export async function seed(input: string, name: string | undefined, askName = true): Promise<Seed> {
+/**
+ * The task `input` seeds for `keylight task <command>`. At a terminal, start
+ * offers the proposed name for a description; seed never asks.
+ */
+export async function seed(
+  input: string,
+  name: string | undefined,
+  command: "start" | "seed" = "start",
+): Promise<Seed> {
   const id = ticketId(input);
   if (id) return seedFromIssue(await fetchTicket(id), name);
   const description = input.trim();
   if (!description)
     throw new TaskError(
-      `keylight task start needs a ticket or a description.\n${nextLine("keylight task start --help")}`,
+      `keylight task ${command} needs a ticket or a description.\n${nextLine(`keylight task ${command} --help`)}`,
     );
   if (name) return { task: name, title: description.split("\n")[0]!.slice(0, 80), body: description };
   const proposed = proposeName(description);
   let task = proposed.task;
-  if (askName && process.stdin.isTTY) {
+  if (command === "start" && process.stdin.isTTY) {
     const answer = ask("Task name?", [["Enter", task]], "another");
     if (answer) task = answer;
   }

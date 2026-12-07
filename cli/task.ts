@@ -15,6 +15,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -58,8 +59,7 @@ export function linkedTasks(repo: Repo): string[] {
     .sort();
 }
 
-export function currentTask(repo: Repo, named: string | undefined): string {
-  const linked = linkedTasks(repo);
+export function currentTask(repo: Repo, named: string | undefined, linked = linkedTasks(repo)): string {
   if (named) {
     if (linked.includes(named)) return named;
     throw new TaskError(`task "${named}" is not linked to this checkout.\n${nextLine(`keylight task link ${named}`)}`);
@@ -94,22 +94,22 @@ function listFiles(dir: string): string[] {
  * linked task and its folder: only this command lists them rather than refuse,
  * since it reads and never writes.
  */
-export function showTask(repo: Repo, config: Config, named: string | undefined) {
+export function showTask(repo: Repo, named: string | undefined) {
   const linked = linkedTasks(repo);
-  if (named || linked.length < 2) return printTask(repo, config, currentTask(repo, named));
+  if (named || linked.length < 2) return printTask(repo, currentTask(repo, named, linked));
   console.log("several tasks are linked to this checkout; name one with --task <task>");
-  for (const task of linked)
-    console.log(
-      `\ntask   ${task}\nlink   ${show(join(repo.checkout, LINK_DIR, task))}\nfolder ${taskFolder(repo, config, task)}`,
-    );
+  for (const task of linked) {
+    const link = join(repo.checkout, LINK_DIR, task);
+    console.log(`\ntask   ${task}\nlink   ${show(link)}\nfolder ${readlinkSync(link)}`);
+  }
 }
 
-function printTask(repo: Repo, config: Config, task: string) {
+function printTask(repo: Repo, task: string) {
   const link = join(repo.checkout, LINK_DIR, task);
   const files = listFiles(link);
   console.log(`task   ${task}`);
   console.log(`link   ${show(link)}`);
-  console.log(`folder ${join(config.root, repo.name, task)}`);
+  console.log(`folder ${readlinkSync(link)}`);
   console.log(files.length ? `files\n${files.map((f) => `  ${f}`).join("\n")}` : "files  (none yet)");
 }
 
@@ -184,7 +184,7 @@ export function linkTask(repo: Repo, config: Config, task: string | undefined) {
   if (!task) throw new TaskError(`keylight task link needs a task name.\n${nextLine("keylight task link --help")}`);
   const { isNew } = ensureTask(repo, config, task);
   console.log(isNew ? `Created task ${task}.` : `Linked existing task ${task}.`);
-  printTask(repo, config, task);
+  printTask(repo, task);
 }
 
 export interface StoredTask {

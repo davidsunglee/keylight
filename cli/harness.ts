@@ -316,8 +316,11 @@ export const LINEAR_TOOLS = {
 
 /**
  * A one-shot session that reads a ticket through the harness's Linear
- * connector, with every other tool refused. Claude Code's limit on a tool
- * result is raised far past its default, so a long ticket arrives whole.
+ * connector. Claude Code gets no built-in tools and is granted the two read
+ * tools, but still runs any tool the person's own settings already allow.
+ * Codex limits its Linear server to the two read tools and leaves its other
+ * servers as configured. Claude Code's limit on a tool result is raised far
+ * past its default, so a long ticket arrives whole.
  */
 export function linearCommand(
   harness: Launch["harness"],
@@ -836,7 +839,7 @@ export function currentSession(env: Record<string, string | undefined>) {
   for (const name of ["codex", "claude"] as const) {
     const harness = HARNESSES[name];
     const id = harness.sessionId(env);
-    if (id) return { harness, id, key: `${name}:${id}` };
+    if (id) return { name, harness, id, key: `${name}:${id}` };
   }
   return undefined;
 }
