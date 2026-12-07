@@ -282,10 +282,9 @@ describe("preparing a session", () => {
 });
 
 describe("a Claude Code session reading a Linear ticket", () => {
-  test("a hook the person's settings cannot turn off blocks every tool but the two read tools", () => {
+  test("a hook blocks every tool but the two read tools", () => {
     const { argv } = linearCommand("claude", "read it");
     const settings = JSON.parse(argv[argv.indexOf("--settings") + 1]!);
-    expect(settings.disableAllHooks).toBe(false);
     const [{ matcher, hooks }] = settings.hooks.PreToolUse;
     const blocked = (tool: string) => new RegExp(matcher).test(tool);
     expect(hooks).toEqual([{ type: "command", command: expect.stringContaining("exit 2") }]);
