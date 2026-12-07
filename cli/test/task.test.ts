@@ -126,9 +126,25 @@ describe.serial("keylight task", () => {
     expect((await keylight("task", "next", "TDD", "retry")).stderr).toBe(usage);
   });
 
-  test("with several tasks linked, one is chosen by --task or KEYLIGHT_TASK, the flag first", async () => {
+  test("with several tasks linked, show lists them, and one is chosen by --task or KEYLIGHT_TASK, the flag first", async () => {
     using repo = tempRepo({ tasks: ["alpha", "beta"] });
     expect(await keylight("task", "show")).toEqual({
+      code: 0,
+      stdout: [
+        "several tasks are linked to this checkout; name one with --task <task>",
+        "",
+        "task   alpha",
+        "link   .artifacts/tasks/alpha",
+        `folder ${repo.folder("alpha")}`,
+        "",
+        "task   beta",
+        "link   .artifacts/tasks/beta",
+        `folder ${repo.folder("beta")}`,
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+    expect(await keylight("task", "next", "decisions", "x")).toEqual({
       code: 1,
       stdout: "",
       stderr:

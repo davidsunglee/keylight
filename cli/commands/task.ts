@@ -198,9 +198,8 @@ const commands: Record<string, Command> = {
     summary: "the task linked to this checkout and its files",
     options: TASK,
     run: async ({ config, task }) => {
-      const { currentRepo, currentTask, printTask } = await import("../task");
-      const repo = currentRepo();
-      printTask(repo, config, currentTask(repo, task));
+      const { currentRepo, showTask } = await import("../task");
+      showTask(currentRepo(), config, task);
       return 0;
     },
   },
