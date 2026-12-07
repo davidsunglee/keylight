@@ -1,7 +1,7 @@
 // Seeding a task: from a Linear ticket, or from a description in plain words.
 //
-// A ticket is fetched by code. A description gets one small model call to
-// propose a title and a task name; pass --name to skip it.
+// A ticket is fetched by code. A description's first line is its title, and
+// one small model call proposes a task name; pass --name to skip it.
 
 import { TaskError } from "./errors";
 import { namingCommand } from "./harness";
