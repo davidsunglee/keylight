@@ -5,6 +5,7 @@
 
 import { TaskError } from "./errors";
 import { namingCommand } from "./harness";
+import { fetchTicket, type LinearIssue } from "./linear";
 import { ask, nextLine } from "./say";
 
 export interface Seed {
@@ -39,14 +40,6 @@ function ticketId(input: string): string | null {
   return LINEAR_URL.exec(text)?.[1]?.toUpperCase() ?? null;
 }
 
-interface LinearIssue {
-  identifier: string;
-  title: string;
-  description: string | null;
-  url: string;
-  comments: { nodes: { body: string; createdAt: string; user: { name: string } | null }[] };
-}
-
 function seedFromIssue(issue: LinearIssue, name?: string): Seed {
   const comments = issue.comments.nodes
     .slice()
@@ -62,29 +55,6 @@ function seedFromIssue(issue: LinearIssue, name?: string): Seed {
     ticket: issue.identifier,
     url: issue.url,
   };
-}
-
-async function fetchLinear(id: string): Promise<LinearIssue> {
-  const key = process.env.LINEAR_API_KEY;
-  if (!key) {
-    throw new TaskError(
-      `${id} looks like a Linear ticket, and LINEAR_API_KEY is not set. ` +
-        `Export a personal API key from Linear (Settings > Security & access), or describe the task in words.\n` +
-        nextLine('keylight task start "what to build"'),
-    );
-  }
-  const query = `query($id: String!) { issue(id: $id) { identifier title description url
-    comments(first: 50) { nodes { body createdAt user { name } } } } }`;
-  const res = await fetch("https://api.linear.app/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: key },
-    body: JSON.stringify({ query, variables: { id } }),
-  });
-  const payload = (await res.json()) as { data?: { issue: LinearIssue | null }; errors?: { message: string }[] };
-  const issue = payload.data?.issue;
-  if (!res.ok || !issue)
-    throw new TaskError(`Linear did not return ${id}: ${payload.errors?.[0]?.message ?? res.statusText}`);
-  return issue;
 }
 
 /** One small model call: a title and a task name for a description. Falls back to the first words. */
@@ -114,9 +84,10 @@ function proposeName(description: string): { title: string; task: string } {
   }
 }
 
-export async function seed(input: string, name: string | undefined): Promise<Seed> {
+/** The task `input` seeds. At a terminal, offers the proposed name for a description unless `askName` is false. */
+export async function seed(input: string, name: string | undefined, askName = true): Promise<Seed> {
   const id = ticketId(input);
-  if (id) return seedFromIssue(await fetchLinear(id), name);
+  if (id) return seedFromIssue(await fetchTicket(id), name);
   const description = input.trim();
   if (!description)
     throw new TaskError(
@@ -125,7 +96,7 @@ export async function seed(input: string, name: string | undefined): Promise<See
   if (name) return { task: name, title: description.split("\n")[0]!.slice(0, 80), body: description };
   const proposed = proposeName(description);
   let task = proposed.task;
-  if (process.stdin.isTTY) {
+  if (askName && process.stdin.isTTY) {
     const answer = ask("Task name?", [["Enter", task]], "another");
     if (answer) task = answer;
   }

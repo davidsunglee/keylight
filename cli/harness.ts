@@ -308,6 +308,63 @@ export function namingCommand(prompt: string): string[] {
   return ["claude", "-p", prompt, "--model", "haiku"];
 }
 
+/** The two read tools of the Linear connector keylight reads a ticket with, as each harness names them. */
+export const LINEAR_TOOLS = {
+  claude: { issue: "mcp__plugin_linear_linear__get_issue", comments: "mcp__plugin_linear_linear__list_comments" },
+  codex: { server: "linear", issue: "get_issue", comments: "list_comments" },
+};
+
+/**
+ * A one-shot session that reads a ticket through the harness's Linear
+ * connector, with every other tool refused. Claude Code's limit on a tool
+ * result is raised far past its default, so a long ticket arrives whole.
+ */
+export function linearCommand(
+  harness: Launch["harness"],
+  prompt: string,
+): { argv: string[]; env: Record<string, string> } {
+  if (harness === "claude") {
+    const { issue, comments } = LINEAR_TOOLS.claude;
+    return {
+      argv: [
+        "claude",
+        "-p",
+        prompt,
+        "--model",
+        "haiku",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--tools",
+        "",
+        "--permission-mode",
+        "dontAsk",
+        "--allowedTools",
+        `${issue} ${comments}`,
+      ],
+      env: { MAX_MCP_OUTPUT_TOKENS: "500000" },
+    };
+  }
+  const { server, issue, comments } = LINEAR_TOOLS.codex;
+  return {
+    argv: [
+      "codex",
+      "exec",
+      "--json",
+      "-s",
+      "read-only",
+      "-m",
+      "gpt-6-luna",
+      "-c",
+      'model_reasoning_effort="low"',
+      "-c",
+      `mcp_servers.${server}.enabled_tools=["${issue}","${comments}"]`,
+      prompt,
+    ],
+    env: {},
+  };
+}
+
 /**
  * Claude Code's own settings for sub-agents. The force flag makes the model
  * apply even when the session names another one on a dispatch, so the profile

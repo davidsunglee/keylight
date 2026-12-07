@@ -134,6 +134,10 @@ A step whose evidence was there and, for an interactive step, that the person co
 Claude Code or Codex, the program a session step's session runs in.
 _Avoid_: tool, agent CLI
 
+**Linear connector**:
+A harness's own connection to Linear, through which keylight reads a ticket in a one-shot session when `LINEAR_API_KEY` is not set or fails.
+_Avoid_: Linear MCP, Linear plugin
+
 **Session**:
 One harness conversation carrying out one step.
 

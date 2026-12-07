@@ -1,0 +1,2 @@
+{"type": "system", "subtype": "init", "cwd": "/repo", "session_id": "00000000-0000-4000-8000-00000000c1a0", "tools": [], "mcp_servers": [], "model": "claude-haiku-5-5", "permissionMode": "dontAsk"}
+{"type": "result", "subtype": "success", "is_error": false, "result": "I have no Linear tools.", "session_id": "00000000-0000-4000-8000-00000000c1a0"}
