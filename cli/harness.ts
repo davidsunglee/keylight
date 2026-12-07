@@ -317,6 +317,7 @@ export const LINEAR_TOOLS = {
 function linearReadOnlySettings(...readTools: string[]): string {
   const block = { type: "command", command: "echo 'keylight reads Linear only' >&2; exit 2" };
   return JSON.stringify({
+    disableAllHooks: false,
     hooks: { PreToolUse: [{ matcher: `^(?!(${readTools.join("|")})$)`, hooks: [block] }] },
   });
 }
@@ -325,10 +326,11 @@ function linearReadOnlySettings(...readTools: string[]): string {
  * A one-shot session that reads a ticket through the harness's Linear
  * connector. Claude Code gets no built-in tools, and a hook blocks every tool
  * but the two read tools, which outranks anything the person's own settings
- * allow. Codex runs read-only and limits its Linear server to the two read
- * tools; its other servers keep the person's own approvals. Claude Code's
- * limit on a tool result is raised far past its default, so a long ticket
- * arrives whole.
+ * allow. The same settings keep hooks on over the person's own settings, so
+ * only a managed policy can lift the block. Codex runs read-only and limits
+ * its Linear server to the two read tools; its other servers keep the
+ * person's own approvals. Claude Code's limit on a tool result is raised far
+ * past its default, so a long ticket arrives whole.
  */
 export function linearCommand(
   harness: Launch["harness"],

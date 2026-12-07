@@ -16,6 +16,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -153,6 +154,12 @@ export function ensureTask(
 ): { folder: string; isNew: boolean } {
   checkTaskName(task);
   const folder = taskFolder(repo, config, task);
+  const link = join(repo.checkout, LINK_DIR, task);
+  if (existsSync(link) && !(existsSync(folder) && realpathSync(link) === realpathSync(folder)))
+    throw new TaskError(
+      `${show(link)} links to ${readlinkSync(link)}, not to ${folder} under this artifact root. ` +
+        `Use the root it links into, or remove the link and run the command again.\n${nextLine(`rm ${show(link)}`)}`,
+    );
   const isNew = !existsSync(folder);
   mkdirSync(folder, { recursive: true });
   const file = join(folder, "task.md");
@@ -166,7 +173,6 @@ export function ensureTask(
     );
   }
 
-  const link = join(repo.checkout, LINK_DIR, task);
   if (!existsSync(link)) {
     // A dangling link left behind (the folder moved) is not replaced silently.
     if (lstatSync(link, { throwIfNoEntry: false }))

@@ -88,6 +88,21 @@ describe.serial("keylight task", () => {
     });
   });
 
+  test("link refuses a link into another artifact root and creates nothing under this one", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    const other = join(repo.outside, "other-root");
+
+    expect(await keylight("task", "link", "demo", "--root", other)).toEqual({
+      code: 1,
+      stdout: "",
+      stderr:
+        `keylight: .artifacts/tasks/demo links to ${repo.folder("demo")}, not to ${join(other, "demo-repo", "demo")} ` +
+        "under this artifact root. Use the root it links into, or remove the link and run the command again.\n" +
+        "Next:  rm .artifacts/tasks/demo\n",
+    });
+    expect(existsSync(other)).toBe(false);
+  });
+
   test("next gives the path after the highest numbered document, relative to the caller", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     expect((await keylight("task", "next", "research", "retry")).stdout).toBe(
