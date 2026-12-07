@@ -89,7 +89,22 @@ function listFiles(dir: string): string[] {
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
-export function printTask(repo: Repo, config: Config, task: string) {
+/**
+ * The named task with its files. With several linked and none named, each
+ * linked task and its folder: only this command lists them rather than refuse,
+ * since it reads and never writes.
+ */
+export function showTask(repo: Repo, config: Config, named: string | undefined) {
+  const linked = linkedTasks(repo);
+  if (named || linked.length < 2) return printTask(repo, config, currentTask(repo, named));
+  console.log("several tasks are linked to this checkout; name one with --task <task>");
+  for (const task of linked)
+    console.log(
+      `\ntask   ${task}\nlink   ${show(join(repo.checkout, LINK_DIR, task))}\nfolder ${taskFolder(repo, config, task)}`,
+    );
+}
+
+function printTask(repo: Repo, config: Config, task: string) {
   const link = join(repo.checkout, LINK_DIR, task);
   const files = listFiles(link);
   console.log(`task   ${task}`);
