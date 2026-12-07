@@ -15,7 +15,7 @@ import {
   writeRecord,
   writeWorkflows,
 } from "./run-support";
-import { atTerminal, fakeHarness, keylight, type TempRepo, tempRepo } from "./support";
+import { atTerminal, claudeGrant, fakeHarness, keylight, type TempRepo, tempRepo } from "./support";
 
 describe.serial("an interactive step at a terminal", () => {
   const PROCEED = ["Yes, proceed to the structure outline", "Yes, stop for now"];
@@ -74,11 +74,11 @@ describe.serial("an interactive step at a terminal", () => {
 
     const resumed = await keylight("task", "run");
     expect(banners(resumed.stdout)).toEqual(["▸ tdd  claude · interactive · resuming"]);
-    expect(harness.launches()[1]?.argv).toEqual(["--resume", id, "--add-dir", repo.folder("demo")]);
+    expect(harness.launches()[1]?.argv).toEqual(["--resume", id, ...claudeGrant(repo.folder("demo"))]);
     expect(readRecord(repo).step("tdd")?.status).toBe("open");
 
     await keylight("task", "run");
-    expect(harness.launches()[2]?.argv).toEqual(["--resume", id, "--add-dir", repo.folder("demo")]);
+    expect(harness.launches()[2]?.argv).toEqual(["--resume", id, ...claudeGrant(repo.folder("demo"))]);
     expect(readRecord(repo).step("tdd")).toMatchObject({ status: "done", session: { id: id } });
   });
 
@@ -256,8 +256,7 @@ describe.serial("a note for the next step", () => {
       "--resume",
       "outline-session",
       `${NOTE}Keep phases small`,
-      "--add-dir",
-      repo.folder("demo"),
+      ...claudeGrant(repo.folder("demo")),
     ]);
     expect(notesOf(repo)).toEqual({});
   });
@@ -301,8 +300,7 @@ describe.serial("a note for the next step", () => {
       "--resume",
       "tdd-session",
       `${NOTE}Mind the cache`,
-      "--add-dir",
-      repo.folder("demo"),
+      ...claudeGrant(repo.folder("demo")),
     ]);
   });
 });

@@ -440,7 +440,7 @@ describe.serial("interruptions", () => {
     await keylight("step", "open");
     await eventually(() => state(repo)?.is === "not-started", "the session to count as not started");
     expect(await wait()).toBe(
-      `${STEP} has not started in pane ${PANE}: no hook has reported from its session. Its harness may be asking there, such as to trust the folder or keylight's hooks, or to add the task folder, or may be slow to start. The wait reports when it starts.\n`,
+      `${STEP} has not started in pane ${PANE}: no hook has reported from its session. Its harness may be asking there, such as to trust the folder or keylight's hooks, or may be slow to start. The wait reports when it starts.\n`,
     );
     expect(
       await shows(rex, `${STEP} has not started: its harness may be asking something, or be slow to start`),

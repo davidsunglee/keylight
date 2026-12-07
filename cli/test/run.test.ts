@@ -19,7 +19,7 @@ import {
   writeRecord,
   writeWorkflows,
 } from "./run-support";
-import { atTerminal, FIXTURES, fakeHarness, git, keylight, scopedEnv, tempRepo } from "./support";
+import { atTerminal, claudeGrant, FIXTURES, fakeHarness, git, keylight, scopedEnv, tempRepo } from "./support";
 
 const SKILLS = join(import.meta.dir, "../../plugin/skills");
 const HEADLESS = join(FIXTURES, "claude-headless.jsonl");
@@ -78,21 +78,19 @@ describe.serial("keylight task run", () => {
       "--output-format",
       "stream-json",
       "--verbose",
+      ...claudeGrant(folder),
       "--permission-mode",
       "auto",
       "--name",
       "demo · research-questions",
-      "--add-dir",
-      folder,
     ]);
     expect(tdd.argv).toEqual([
       "/kl:create-tdd",
       "--session-id",
       valueAfter(tdd, "--session-id"),
+      ...claudeGrant(folder),
       "--name",
       "demo · tdd",
-      "--add-dir",
-      folder,
     ]);
     for (const launch of launches) {
       expect(launch.cwd).toBe(repo.checkout);
@@ -232,9 +230,8 @@ describe.serial("keylight task run", () => {
     const before = readFileSync(join(repo.folder("demo"), ".keylight.json"), "utf8");
 
     const result = await keylight("task", "run", "--dry-run", "--profile", "default");
-    // The plan prints shell words, so a temp path with a space or quote is quoted.
-    const path = repo.folder("demo");
-    const folder = /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
+    // The plan prints shell words.
+    const grant = `'${claudeGrant(repo.folder("demo"))[1]!.replaceAll("'", "'\\''")}'`;
     expect(result.code).toBe(0);
     expect(result.stderr).toBe("");
     expect(plain(result.stdout)).toBe(
@@ -245,11 +242,11 @@ describe.serial("keylight task run", () => {
         "",
         "▸ implement-outline  claude · interactive",
         "  in <task worktree>",
-        `  claude /kl:implement-outline --session-id ${result.stdout.match(/--session-id ([\w-]+)/)?.[1]} --name 'demo · implement-outline' --add-dir ${folder}`,
+        `  claude /kl:implement-outline --session-id ${result.stdout.match(/--session-id ([\w-]+)/)?.[1]} --settings ${grant} --name 'demo · implement-outline'`,
         "",
         "▸ pr  claude · headless",
         "  in <task worktree>",
-        `  claude -p '/kl:open-pr\n\n${UNATTENDED}' --session-id ${[...result.stdout.matchAll(/--session-id ([\w-]+)/g)][1]?.[1]} --output-format stream-json --verbose --permission-mode auto --name 'demo · pr' --add-dir ${folder}`,
+        `  claude -p '/kl:open-pr\n\n${UNATTENDED}' --session-id ${[...result.stdout.matchAll(/--session-id ([\w-]+)/g)][1]?.[1]} --output-format stream-json --verbose --settings ${grant} --permission-mode auto --name 'demo · pr'`,
         "",
       ].join("\n"),
     );
@@ -453,7 +450,7 @@ describe.serial("going back to a step", () => {
     const revisited = await keylight("task", "run", "--from", "tdd", "--until", "tdd");
     expect(revisited.code).toBe(0);
     expect(banners(revisited.stdout)).toEqual(["▸ tdd  claude · interactive · resuming"]);
-    expect(harness.launches()[0]?.argv).toEqual(["--resume", "tdd-session", "--add-dir", repo.folder("demo")]);
+    expect(harness.launches()[0]?.argv).toEqual(["--resume", "tdd-session", ...claudeGrant(repo.folder("demo"))]);
 
     const fresh = await keylight("task", "run", "--from", "tdd", "--until", "tdd", "--fresh");
     expect(banners(fresh.stdout)).toEqual(["▸ tdd  claude · interactive"]);
@@ -571,8 +568,6 @@ describe.serial("profiles", () => {
       "--name",
       "demo · research-questions",
       "--verbose-ish",
-      "--add-dir",
-      repo.folder("demo"),
     ]);
   });
 

@@ -244,8 +244,7 @@ is an ordinary session in its pane, which you can watch and type into.
 - **A step's session may ask something in its pane before it starts.** Codex
   can ask to trust the checkout, and asks to trust keylight's hooks ("Hooks need review") in a Codex step's pane
   until they are trusted. Claude Code may ask to trust a checkout it has not
-  seen, or to add the task folder, which keylight passes with `--add-dir`
-  ("Adding a new directory"). A session no hook has reported from 15 seconds
+  seen. A session no hook has reported from 15 seconds
   after its launch counts as not started, which is how a session at such a
   dialog, or one slow to start, shows. The wait reports the step again once
   its session starts.
