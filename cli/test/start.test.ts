@@ -1,11 +1,13 @@
-// Seeding a task through `keylight task start`: from a Linear ticket, with the
-// global fetch answering for Linear, or from a description, with a fake
-// `claude` answering the naming call.
+// Seeding a task through `keylight task start` and `keylight task seed`: from
+// a Linear ticket, with the global fetch answering for Linear's API and fake
+// `claude` and `codex` replaying recorded connector sessions, or from a
+// description, with a fake `claude` answering the naming call.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { atTerminal, fakeHarness, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
+import { linearCommand } from "../harness";
+import { atTerminal, FIXTURES, fakeHarness, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const taskFile = (repo: TempRepo, task: string) => readFileSync(join(repo.folder(task), "task.md"), "utf8");
@@ -15,8 +17,8 @@ interface Sent {
   init: RequestInit;
 }
 
-/** Answers every fetch with `reply` until disposed, and keeps what was sent. */
-function linear(reply: () => Response): Disposable & { sent: Sent[] } {
+/** Answers every fetch with `reply` until disposed, and keeps what was sent. Runs outside any harness session. */
+function linear(reply: () => Response, key: string | undefined = "lin_api_test"): Disposable & { sent: Sent[] } {
   const saved = globalThis.fetch;
   const sent: Sent[] = [];
   const fake = async (url: string | URL | Request, init: RequestInit = {}) => {
@@ -24,7 +26,7 @@ function linear(reply: () => Response): Disposable & { sent: Sent[] } {
     return reply();
   };
   globalThis.fetch = Object.assign(fake, { preconnect: saved.preconnect });
-  const env = scopedEnv({ LINEAR_API_KEY: "lin_api_test" });
+  const env = scopedEnv({ LINEAR_API_KEY: key, CODEX_THREAD_ID: undefined });
   return {
     sent,
     [Symbol.dispose]: () => {
@@ -44,8 +46,42 @@ const ISSUE = {
       { body: "Second, by nobody.", createdAt: "2026-02-02T10:00:00Z", user: null },
       { body: " First. ", createdAt: "2026-01-01T09:00:00Z", user: { name: "Ada" } },
     ],
+    pageInfo: { hasNextPage: false, endCursor: "c1" },
   },
 };
+
+const noComments = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+
+/** ISSUE's task.md, whichever route read it. */
+const issueTask = (task = "abc-123-fix-the-flaky-upload-test") =>
+  [
+    "---",
+    `task: ${task}`,
+    "repo: demo-repo",
+    `created: ${today()}`,
+    "ticket: ABC-123",
+    `url: ${ISSUE.url}`,
+    "---",
+    "",
+    "# ABC-123: Fix the flaky upload test!",
+    "",
+    `Ticket: [ABC-123](${ISSUE.url})`,
+    "",
+    "Uploads time out on CI.",
+    "",
+    "## Comments",
+    "",
+    "**Ada, 2026-01-01**",
+    "",
+    "First.",
+    "",
+    "**Someone, 2026-02-02**",
+    "",
+    "Second, by nobody.",
+    "",
+  ].join("\n");
+
+const recorded = (name: string) => join(FIXTURES, "linear", `${name}.jsonl`);
 
 describe.serial("keylight task start from a Linear ticket", () => {
   test("names the task after the ticket and writes its description and comments, oldest first", async () => {
@@ -57,34 +93,7 @@ describe.serial("keylight task start from a Linear ticket", () => {
       stdout: "Created task abc-123-fix-the-flaky-upload-test (design workflow).\n",
       stderr: "",
     });
-    expect(taskFile(repo, "abc-123-fix-the-flaky-upload-test")).toBe(
-      [
-        "---",
-        "task: abc-123-fix-the-flaky-upload-test",
-        "repo: demo-repo",
-        `created: ${today()}`,
-        "ticket: ABC-123",
-        `url: ${ISSUE.url}`,
-        "---",
-        "",
-        "# ABC-123: Fix the flaky upload test!",
-        "",
-        `Ticket: [ABC-123](${ISSUE.url})`,
-        "",
-        "Uploads time out on CI.",
-        "",
-        "## Comments",
-        "",
-        "**Ada, 2026-01-01**",
-        "",
-        "First.",
-        "",
-        "**Someone, 2026-02-02**",
-        "",
-        "Second, by nobody.",
-        "",
-      ].join("\n"),
-    );
+    expect(taskFile(repo, "abc-123-fix-the-flaky-upload-test")).toBe(issueTask());
 
     const [request] = api.sent;
     expect(request?.url).toBe("https://api.linear.app/graphql");
@@ -93,7 +102,7 @@ describe.serial("keylight task start from a Linear ticket", () => {
       headers: { "Content-Type": "application/json", Authorization: "lin_api_test" },
     });
     const body = JSON.parse(String(request?.init.body));
-    expect(body.variables).toEqual({ id: "ABC-123" });
+    expect(body.variables).toEqual({ id: "ABC-123", after: null });
     expect(body.query).toContain("issue(id: $id) { identifier title description url");
   });
 
@@ -101,7 +110,7 @@ describe.serial("keylight task start from a Linear ticket", () => {
     using repo = tempRepo();
     using api = linear(() =>
       Response.json({
-        data: { issue: { ...ISSUE, identifier: "ABC-42", description: null, comments: { nodes: [] } } },
+        data: { issue: { ...ISSUE, identifier: "ABC-42", description: null, comments: noComments } },
       }),
     );
 
@@ -114,7 +123,7 @@ describe.serial("keylight task start from a Linear ticket", () => {
       "--no-run",
     );
     expect(created.stdout).toBe("Created task mine (design workflow).\n");
-    expect(JSON.parse(String(api.sent[0]?.init.body)).variables).toEqual({ id: "ABC-42" });
+    expect(JSON.parse(String(api.sent[0]?.init.body)).variables).toEqual({ id: "ABC-42", after: null });
     expect(taskFile(repo, "mine")).toEndWith(
       "\n# ABC-42: Fix the flaky upload test!\n\n" +
         `Ticket: [ABC-42](${ISSUE.url})\n\n(The ticket has no description.)\n`,
@@ -134,20 +143,147 @@ describe.serial("keylight task start from a Linear ticket", () => {
     expect(taskFile(repo, "abc-123-internationalization-localization-configuration")).toContain("\nticket: ABC-123\n");
   });
 
-  test("a ticket Linear does not return is a task error with Linear's reason", async () => {
+  test("reads every page of comments", async () => {
+    using repo = tempRepo();
+    const pages = [
+      { nodes: [ISSUE.comments.nodes[0]], pageInfo: { hasNextPage: true, endCursor: "p1" } },
+      { nodes: [ISSUE.comments.nodes[1]], pageInfo: { hasNextPage: false, endCursor: "p2" } },
+    ];
+    using api = linear(() => Response.json({ data: { issue: { ...ISSUE, comments: pages.shift() } } }));
+    expect((await keylight("task", "start", "ABC-123", "--no-run")).code).toBe(0);
+    expect(api.sent.map(({ init }) => JSON.parse(String(init.body)).variables)).toEqual([
+      { id: "ABC-123", after: null },
+      { id: "ABC-123", after: "p1" },
+    ]);
+    expect(taskFile(repo, "abc-123-fix-the-flaky-upload-test")).toBe(issueTask());
+  });
+
+  test("a ticket Linear has no record of stops at the first route that says so", async () => {
     using _repo = tempRepo();
+    using harness = fakeHarness();
     {
-      using _api = linear(() => Response.json({ data: { issue: null }, errors: [{ message: "Entity not found" }] }));
+      using _api = linear(() =>
+        Response.json({ data: null, errors: [{ message: "Entity not found: Issue" }] }, { status: 400 }),
+      );
       expect(await keylight("task", "start", "ABC-9", "--no-run")).toEqual({
         code: 1,
         stdout: "",
-        stderr: "keylight: Linear did not return ABC-9: Entity not found\n",
+        stderr: "keylight: Linear has no ABC-9\n",
       });
     }
-    using _api = linear(() => Response.json({}, { status: 401, statusText: "Unauthorized" }));
-    expect((await keylight("task", "start", "ABC-9", "--no-run")).stderr).toBe(
-      "keylight: Linear did not return ABC-9: Unauthorized\n",
+    harness.plan({ naming: [{ replay: recorded("claude-missing") }] });
+    using _api = linear(() => Response.json({}), undefined);
+    expect((await keylight("task", "seed", "ABC-123")).stderr).toBe("keylight: Linear has no ABC-123\n");
+    expect(harness.launches().map(({ program }) => program)).toEqual(["claude"]);
+  });
+});
+
+describe.serial("a ticket without LINEAR_API_KEY", () => {
+  test("is read through the Claude Code connector, keylight reading the tool results themselves", async () => {
+    using repo = tempRepo();
+    using harness = fakeHarness();
+    using _api = linear(() => Response.json({}), undefined);
+    harness.plan({ naming: [{ replay: recorded("claude-ticket") }] });
+
+    expect((await keylight("task", "start", "ABC-123", "--no-run")).stdout).toBe(
+      "Created task abc-123-fix-the-flaky-upload-test (design workflow).\n",
     );
+    expect(taskFile(repo, "abc-123-fix-the-flaky-upload-test")).toBe(issueTask());
+    const [launch] = harness.launches();
+    expect(launch?.program).toBe("claude");
+    expect(launch?.argv.slice(2)).toEqual(linearCommand("claude", "").argv.slice(3));
+    expect(launch?.argv[1]).toContain('Call get_issue with id "ABC-123"');
+  });
+
+  test("inside Codex, Codex's connector is tried first", async () => {
+    using repo = tempRepo();
+    using harness = fakeHarness();
+    using _api = linear(() => Response.json({}), undefined);
+    using _codex = scopedEnv({ CODEX_THREAD_ID: "thread-1" });
+    harness.plan({ naming: [{ replay: recorded("codex-ticket") }] });
+
+    expect((await keylight("task", "start", "ABC-123", "--name", "mine", "--no-run")).code).toBe(0);
+    expect(taskFile(repo, "mine")).toBe(issueTask("mine"));
+    expect(harness.launches().map(({ program, argv }) => [program, argv[0]])).toEqual([["codex", "exec"]]);
+  });
+
+  test("a result cut short passes to the next route, and is never seeded", async () => {
+    using repo = tempRepo();
+    using harness = fakeHarness();
+    using _api = linear(() => Response.json({}), undefined);
+    harness.plan({ naming: [{ replay: recorded("claude-truncated") }, { replay: recorded("codex-ticket") }] });
+
+    expect((await keylight("task", "start", "ABC-123", "--no-run")).code).toBe(0);
+    expect(taskFile(repo, "abc-123-fix-the-flaky-upload-test")).toBe(issueTask());
+    expect(harness.launches().map(({ program }) => program)).toEqual(["claude", "codex"]);
+  });
+
+  test("when every route fails, gives each route's reason and a way on", async () => {
+    using _repo = tempRepo();
+    using harness = fakeHarness();
+    using _api = linear(() => Response.json({ errors: [{ message: "Authentication required" }] }, { status: 401 }));
+    harness.plan({
+      naming: [{ replay: recorded("claude-no-connector") }, { replay: recorded("codex-unfinished-comments") }],
+    });
+
+    expect(await keylight("task", "start", "ABC-123", "--no-run")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: [
+        "keylight: ABC-123: no way to read it from Linear.",
+        "  API: Authentication required",
+        "  Claude Code: no Linear connector (expected mcp__plugin_linear_linear__get_issue)",
+        "  Codex: the session did not read every comment",
+        'Next:  keylight task start "what to build"',
+        "",
+      ].join("\n"),
+    });
+    harness.plan({ naming: [{ replay: recorded("claude-truncated") }, { exit: 1 }] });
+    const failed = (await keylight("task", "seed", "ABC-123")).stderr;
+    expect(failed).toContain(
+      "  Claude Code: its get_issue result was cut short or unreadable: Error: result (19,024 characters across 1 line) exceeds maximum allowed tokens.",
+    );
+    expect(failed).toContain("  Codex: no Linear connector (expected mcp_servers.linear)\n");
+  });
+
+  test("names a harness that is not installed, and a network failure", async () => {
+    using repo = tempRepo();
+    using _api = linear(() => {
+      throw new Error("Unable to connect");
+    });
+    using _env = scopedEnv({ PATH: repo.outside });
+    expect((await keylight("task", "start", "ABC-123", "--no-run")).stderr).toBe(
+      [
+        "keylight: ABC-123: no way to read it from Linear.",
+        "  API: Unable to connect",
+        "  Claude Code: not installed",
+        "  Codex: not installed",
+        'Next:  keylight task start "what to build"',
+        "",
+      ].join("\n"),
+    );
+  });
+});
+
+describe.serial("keylight task seed", () => {
+  test("prints the task name and task.md a ticket would start, and creates nothing", async () => {
+    using repo = tempRepo();
+    using _api = linear(() => Response.json({ data: { issue: ISSUE } }));
+    expect(await keylight("task", "seed", "ABC-123")).toEqual({
+      code: 0,
+      stdout: `task  abc-123-fix-the-flaky-upload-test\n\n${issueTask()}`,
+      stderr: "",
+    });
+    expect(existsSync(repo.folder("abc-123-fix-the-flaky-upload-test"))).toBe(false);
+  });
+
+  test("never asks for a name for a description", async () => {
+    using _repo = tempRepo();
+    using harness = fakeHarness();
+    harness.plan({ naming: [{ stdout: '{"title": "Tidy", "slug": "tidy-readme"}' }] });
+    using terminal = atTerminal([]);
+    expect((await keylight("task", "seed", "Tidy the README")).stdout).toStartWith("task  tidy-readme\n\n---\n");
+    expect(terminal.questions).toEqual([]);
   });
 });
 

@@ -399,7 +399,7 @@ describe.serial("an interactive Codex session", () => {
 
 /** The permission modes each CLI names in its permission option's description. */
 const CHOICES: Record<string, string> = {
-  "--permission-mode <mode>": '(choices: "acceptEdits", "auto")',
+  "--permission-mode <mode>": '(choices: "acceptEdits", "auto", "dontAsk")',
 };
 
 /**
@@ -433,6 +433,8 @@ const CLAUDE_OPTIONS = [
   "-r, --resume [value]",
   "--settings <file-or-json>",
   "--plugin-dir <path>",
+  "--tools <tools...>",
+  "--allowedTools, --allowed-tools <tools...>",
 ];
 const CODEX_OPTIONS = [
   "-c, --config <key=value>",
@@ -441,6 +443,7 @@ const CODEX_OPTIONS = [
   "    --add-dir <DIR>",
   "-a, --ask-for-approval <APPROVAL_POLICY>",
   "    --approve-for-me",
+  "    --json",
 ];
 
 async function checkHarness(): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -476,7 +479,11 @@ describe.serial("check:harness", () => {
     expect(result.stdout).toContain(
       "ok    codex supervised pr step, default permissions: --approve-for-me -c --add-dir  (`codex --help`)",
     );
-    expect(result.stdout.trim().split("\n")).toHaveLength(25);
+    expect(result.stdout).toContain(
+      "ok    claude reading a Linear ticket: -p --model --output-format --verbose --tools --permission-mode --allowedTools dontAsk  (`claude --help`)",
+    );
+    expect(result.stdout).toContain("ok    codex reading a Linear ticket: --json -s -m -c  (`codex exec --help`)");
+    expect(result.stdout.trim().split("\n")).toHaveLength(27);
     expect(harness.launches()).toEqual([]);
   });
 

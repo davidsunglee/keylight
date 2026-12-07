@@ -60,7 +60,7 @@ describe.serial("start", () => {
     });
   });
 
-  test("start refuses a missing description, an invalid name, an unknown workflow or profile and a ticket without a key", async () => {
+  test("start refuses a missing description, an invalid name, an unknown workflow or profile and a ticket it cannot read", async () => {
     using repo = tempRepo();
     expect((await keylight("task", "start", "--no-run")).stderr).toBe(
       "keylight: keylight task start needs a ticket or a description.\nNext:  keylight task start --help\n",
@@ -79,9 +79,12 @@ describe.serial("start", () => {
       stderr: 'keylight: no profile named "nope". Known: default\n',
     });
     expect(existsSync(repo.folder("fix"))).toBe(false);
+    using _noHarness = scopedEnv({ PATH: repo.outside });
     const ticket = await keylight("task", "start", "ABC-123", "--no-run");
     expect(ticket.code).toBe(1);
-    expect(ticket.stderr).toStartWith("keylight: ABC-123 looks like a Linear ticket, and LINEAR_API_KEY is not set.");
+    expect(ticket.stderr).toStartWith(
+      "keylight: ABC-123: no way to read it from Linear.\n  API: LINEAR_API_KEY is not set\n",
+    );
     expect(ticket.stderr).toEndWith('\nNext:  keylight task start "what to build"\n');
   });
 

@@ -120,6 +120,13 @@ async function start(invocation: Invocation): Promise<number> {
   return continueWorkflow(config, settings, runOptions(invocation, seeded.task));
 }
 
+async function seedOnly({ positionals }: Invocation): Promise<number> {
+  const [{ seed, taskDescription }, { currentRepo }] = await Promise.all([import("../start"), import("../task")]);
+  const seeded = await seed(positionals.join(" "), undefined, false);
+  process.stdout.write(`task  ${seeded.task}\n\n${taskDescription(seeded, currentRepo().name)}`);
+  return 0;
+}
+
 async function run(invocation: Invocation): Promise<number> {
   const { config } = invocation;
   return continueWorkflow(config, await settingsIn(config), runOptions(invocation));
@@ -222,6 +229,12 @@ const commands: Record<string, Command> = {
       nextDocument(currentRepo(), task, positionals[0], positionals[1]);
       return 0;
     },
+  },
+  seed: {
+    summary: "print the task name and task.md a ticket or description would start, creating nothing",
+    args: '<ticket | "description">',
+    details: ["A ticket is read through LINEAR_API_KEY or, without it, a Claude Code or Codex Linear connector."],
+    run: seedOnly,
   },
   start: {
     summary: "create a task and run its workflow",

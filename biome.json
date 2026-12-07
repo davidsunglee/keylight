@@ -126,6 +126,7 @@
         "cli/reopen.ts",
         "cli/events.ts",
         "cli/start.ts",
+        "cli/linear.ts",
         "cli/harness.ts",
         "cli/wait.ts",
         "cli/facts.ts"

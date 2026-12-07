@@ -5,7 +5,14 @@
 // the runner launches with, for each mode keylight uses, with every option
 // keylight itself can emit set. No session starts.
 
-import { HARNESSES, namingCommand, queueCommand, type Resumption, type SessionRequest } from "../harness";
+import {
+  HARNESSES,
+  linearCommand,
+  namingCommand,
+  queueCommand,
+  type Resumption,
+  type SessionRequest,
+} from "../harness";
 import { reopenedSession } from "../reopen";
 import type { Launch, Step } from "../settings";
 
@@ -46,6 +53,12 @@ function sessionArgv(
 
 const COMMANDS: Command[] = [
   { mode: "claude naming", argv: namingCommand(MESSAGE) },
+  {
+    mode: "claude reading a Linear ticket",
+    argv: linearCommand("claude", MESSAGE).argv,
+    picked: { flag: "--permission-mode", value: "dontAsk" },
+  },
+  { mode: "codex reading a Linear ticket", argv: linearCommand("codex", MESSAGE).argv },
   { mode: "codex waking a supervisor", argv: queueCommand(SESSION, MESSAGE) },
   ...(["claude", "codex"] as const).flatMap((harness) => [
     { mode: `${harness} headless`, argv: sessionArgv(harness, "headless") },

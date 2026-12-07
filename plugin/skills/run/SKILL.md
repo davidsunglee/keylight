@@ -39,7 +39,9 @@ Open your first reply with what you understood, such as "Resuming `cor-310-page-
 
 Settle the name, the workflow and any carry-over in one exchange, which the person accepts or amends in their own words. Create nothing until they agree: the name becomes a task folder, a task worktree and a branch.
 
-- **Name:** as `TASKS.md` names a task. A second attempt at a ticket says what differs, such as `cor-310-page-offset-cursor`. For a ticket you have no way to read, propose the name keylight gives it, the ticket's id and the words of its title, by leaving out `--name`.
+First run `keylight task seed <ticket | "description">`. It prints the name keylight would give the task and the `task.md` it would write, and creates nothing. Base the proposal on what it shows.
+
+- **Name:** as `TASKS.md` names a task. A second attempt at a ticket says what differs, such as `cor-310-page-offset-cursor`.
 - **Workflow:** from `keylight workflow list`, recommend one and say why, from the task and each workflow's description. Show each of the others briefly too, with when it fits and its steps joined by `→`, one workflow to a short paragraph, so the person can choose differently.
 - **Carry-over,** only when the person asks for it: an earlier task's documents through a named kind, from before the worktree step. Work out which task and which document they mean, and ask when either is unclear.
 
@@ -49,7 +51,7 @@ Once they agree:
 keylight task start <ticket | "description"> --name <task> --workflow <workflow> --no-run [--carry <task> --through <kind>]
 ```
 
-Tell them what was carried over and which step the task opens at. Fetching a ticket needs `LINEAR_API_KEY`; when that fails, say why and offer to describe the task in words instead.
+Tell them what was carried over and which step the task opens at. keylight reads a ticket itself, through `LINEAR_API_KEY` or a Linear connector. When `task seed` or `task start` fails, relay its message and offer to describe the task in words instead.
 
 ## 2. Supervise it
 

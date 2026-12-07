@@ -87,7 +87,9 @@ order.
 | `research` | research-questions → research, and no branch or pull request |
 
 ```sh
-keylight task start COR-310                     # seed from a Linear ticket (needs LINEAR_API_KEY), then run
+keylight task start COR-310                     # seed from a Linear ticket, then run; the ticket is read through
+                                                # LINEAR_API_KEY or, without it, a Claude Code or Codex Linear connector
+keylight task seed COR-310                      # print the task name and task.md it would start, creating nothing
 keylight task start "what to build" --workflow direct
 keylight task start COR-310 --name cor-310-cursor --carry cor-310 --through research
                                                 # a separate task that starts with cor-310's research
