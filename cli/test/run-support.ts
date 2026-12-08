@@ -47,7 +47,10 @@ export function withSteps(record: TaskRecord, settings: Settings, task = "demo")
     steps,
     progress: step,
     step: (name) => recordedStep(lendSnapshot<StoredProgress>(record), name),
-    tellHistory: (name) => step(name).facts().tells,
+    tellHistory: (name) => {
+      steps().reconcile();
+      return step(name).facts().tells;
+    },
     openStep: (name, ...opening) => step(name).open(...opening),
     finishStep: (name) =>
       lendChange(record, (stored: SeededRecord) => {

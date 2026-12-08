@@ -249,6 +249,24 @@ describe("a hold", () => {
     expect(supervisor.release()).toBe(true);
     expect(demo.open().step("research")?.heldAt).toBeUndefined();
   });
+
+  test("and its release cache the state from a tell's turn the log ended before any runner reconciled it", () => {
+    using demo = task();
+    const runner = demo.open();
+    const target = supervisedStep(runner, "research");
+    const { occurrence } = target;
+    logObservation(demo.folder, "research", { event: "launch", prompted: true, pane: PANE, occurrence, launch: "a" });
+    acceptTell(runner, target, "Use the sample.");
+    const { ref } = claimSubmission(runner, target)!;
+    observe(demo.folder, target, "prompt", "the-turn", ref);
+    observe(demo.folder, target, "turn-end", "the-turn");
+    observe(demo.folder, target, "exit", "the-turn");
+    const supervisor = demo.open().progress("research");
+    expect(supervisor.hold(supervisor.holdTarget().token, true)).toBe(true);
+    expect(demo.open().step("research")?.state).toMatchObject({ is: "problem" });
+    expect(supervisor.release()).toBe(true);
+    expect(demo.open().step("research")?.state).toMatchObject({ is: "problem" });
+  });
 });
 
 describe("tells", () => {
@@ -305,11 +323,33 @@ describe("tells", () => {
     const hook = demo.open();
     observe(demo.folder, target, "prompt", "the-turn", ref);
     expect(hook.tellHistory("tdd")[0]).toMatchObject({ ref, turn: "the-turn", state: "turn started" });
+    record.reload();
     expect(record.progress("tdd").unendedLaunches()).toEqual([{ ...launch, turn: "the-turn" }]);
     observe(demo.folder, target, "turn-end", "the-turn");
     expect(record.tellHistory("tdd")[0]).toMatchObject({ ref, state: "turn ended" });
     expect(record.progress("tdd").unendedLaunches()).toEqual([]);
     expect(demo.open().steps().nextTellReport()).toMatchObject({ ref, outcome: "turn-ended" });
+  });
+
+  test("a tell resumes the exited session whose resent attempt's turn the log ended before any runner reconciled it", () => {
+    using demo = task();
+    const record = demo.open();
+    const { since } = record.takeRunner(PANE, () => null);
+    const sessionMode = { mode: "interactive" as const, confirm: true };
+    record.openStep("tdd", { harness: "claude", id: "abc" }, { pane: PANE, sessionMode });
+    const occurrence = record.step("tdd")!.occurrence!;
+    const target = { step: "tdd", occurrence, session: "abc", pane: PANE, since, launch: "a" };
+    logObservation(demo.folder, "tdd", { event: "launch", prompted: true, pane: PANE, occurrence, launch: "a" });
+    acceptTell(record, target, "Use the sample.");
+    const { ref } = claimSubmission(record, target)!;
+    const progress = record.progress("tdd");
+    progress.recordReceipt(ref, { receipt: "uncertain" });
+    progress.decideSubmission(ref, "resend");
+    observe(demo.folder, target, "prompt", "the-turn", ref);
+    logObservation(demo.folder, "tdd", { event: "delivery", session: "abc", occurrence, launch: "a" });
+    observe(demo.folder, target, "turn-end", "the-turn");
+    logObservation(demo.folder, "tdd", { event: "exit", code: 0, occurrence, launch: "a" });
+    expect(demo.open().progress("tdd").tellTarget()).toMatchObject({ via: "resume", session: "abc" });
   });
 
   test("a replacement cannot change the conversation of a waiting tell", () => {
@@ -337,6 +377,7 @@ describe("tells", () => {
     const progress = record.progress("tdd");
     progress.recordReceipt(ref, { receipt: "uncertain" });
     observe(demo.folder, target, "prompt", "the-turn", ref);
+    progress.unendedLaunches();
     expect(() => progress.decideSubmission(ref, action)).toThrow("has since started turn");
     expect(record.tellHistory("tdd")[0]).toMatchObject({ turn: "the-turn", state: "turn started" });
     expect(record.tellHistory("tdd")[0]?.decision).toBeUndefined();
@@ -476,6 +517,7 @@ describe("tells", () => {
 
     finish(replacement, "tdd");
     replacement.openStep("tdd", { harness: "codex", id: "thread" }, { pane: PANE });
+    record.reload();
     expect(() => acceptTell(record, target, words)).toThrow("tdd changed.");
     expect(claimSubmission(record, target)).toBeUndefined();
     expect(replacement.tellHistory("tdd")).toHaveLength(1);
@@ -586,6 +628,26 @@ describe("a step's questions", () => {
     expect(tdd.status()).toMatchObject({ is: "done", confirmed: "done" });
     expect(tdd.session()).toEqual({ harness: "claude", id: "abc" });
     expect(tdd.condition()).toBeNull();
+  });
+
+  test("answer from this process's snapshot, which a step concluded since leaves for the reader to notice", () => {
+    using demo = task();
+    const record = demo.open();
+    const target = supervisedStep(record, "tdd");
+    acceptTell(record, target, "Use the sample.");
+    const { ref } = claimSubmission(record, target)!;
+    observe(demo.folder, target, "prompt", "the-turn", ref);
+    observe(demo.folder, target, "turn-end", "the-turn");
+    const runner = demo.open();
+    writeFileSync(join(demo.folder, "revision"), "");
+    expect(runner.progress("tdd").answer("done")).toEqual({ deferred: false });
+    finish(runner, "tdd");
+
+    const tdd = record.progress("tdd");
+    expect(tdd.status()).toMatchObject({ is: "open" });
+    expect(tdd.condition()).toEqual({ key: "tdd:working", is: "working" });
+    expect(tdd.facts().tells[0]).toMatchObject({ ref, state: "uncertain" });
+    expect(record.changedSince()).toBe(true);
   });
 
   test("the next permission prompt is the earliest unreported one across opened steps, from its launch's occurrence", () => {

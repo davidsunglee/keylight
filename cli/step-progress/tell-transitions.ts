@@ -101,12 +101,14 @@ export function liveTell(
 
 /**
  * `keylight step tell`: where a tell to the open step would go, with the
- * token its acceptance hands back after the caller's readiness check. A step
- * whose session exited with its delivery awaiting confirmation, or withdrawn,
- * is resumed; any other reaches its live session. Refused once it is confirmed.
+ * token the caller passes to its acceptance once it has checked the target is
+ * ready. A step whose session exited with its delivery awaiting confirmation,
+ * or withdrawn, is resumed; any other reaches its live session. Refused once
+ * it is confirmed.
  */
 export function tellTarget(ctx: StepContext): TellRoute {
   const { name } = ctx;
+  ctx.reconcile();
   const current = ctx.current();
   if (current?.answer && current.answer.outcome !== "open") throw new TaskError(`${name} has already been confirmed.`);
   const configured = ctx.configured();
