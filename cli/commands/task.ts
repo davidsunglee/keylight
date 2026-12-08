@@ -60,8 +60,10 @@ async function carryOver(invocation: Invocation, settings: Settings, workflow: s
   const record = TaskRecord.open(folder);
   // A task with no record was never run: its documents were written for the workflow being started.
   const { steps } = resolveWorkflow(settings, record?.workflow ?? workflow, record?.profile ?? settings.profile);
-  const finishedAt = (name: string) =>
-    record?.isDone(name) ? taskSteps(record, { task: from, settings }).step(name).recorded()?.changedAt : undefined;
+  const finishedAt = (name: string) => {
+    const status = record && taskSteps(record, { task: from, settings }).step(name).status();
+    return status?.is === "done" ? status.changedAt : undefined;
+  };
   const source = { task: from, folder, steps: record ? withEarlierSteps(record, steps, settings, finishedAt) : steps };
   return { source, documents: carriedDocuments(source, through, settings) };
 }

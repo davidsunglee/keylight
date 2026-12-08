@@ -34,7 +34,7 @@ function hold(record: RecordWithSteps, name: string) {
 /** Accepts a tell for the live session `target`, as `keylight step tell` does once its harness is ready. */
 function acceptTell(record: RecordWithSteps, target: TellTarget, words: string) {
   const step = record.progress(target.step);
-  const route = step.tellRoute();
+  const route = step.tellTarget();
   if (route.via !== "live") throw new Error(`${target.step} would resume`);
   return step.acceptTell(route.token, words, target);
 }
@@ -42,7 +42,7 @@ function acceptTell(record: RecordWithSteps, target: TellTarget, words: string) 
 /** Claims the waiting tells for `target`, as the runner does once the session is idle. */
 function claimSubmission(record: RecordWithSteps, target: TellTarget) {
   const step = record.progress(target.step);
-  return step.claimSubmission(step.tellRoute().token, target);
+  return step.claimSubmission(step.tellTarget().token, target);
 }
 
 function conditionOf(repo: TempRepo, alive: (pane: string) => boolean) {
@@ -292,7 +292,7 @@ describe.serial("keylight task wait", () => {
     appendEvent(folder, "research", { event: "tool-end", request: "unrelated", occurrence });
     appendEvent(folder, "research", { event: "turn-end", background: 0, occurrence });
     appendEvent(folder, "research", { event: "launch", prompted: true, pane: "block:new", occurrence: "rerun" });
-    appendEvent(folder, "research", { event: "permission-prompt", id: "from the old opening", occurrence });
+    appendEvent(folder, "research", { event: "permission-prompt", id: "from the old occurrence", occurrence });
     record.finishStep("research");
     record.openStep("tdd", { harness: "claude" }, { pane: firstPane });
 
@@ -598,7 +598,7 @@ describe.serial("keylight task wait", () => {
     expect(conditionOf(repo, () => true)).toBeNull();
     const supervisor = { pane: SUPERVISOR };
     const during = record.steps().claimTellReport(supervisor, attempt.ref, "turn-ended")!;
-    expect(during.freshAnswer).toBe(false);
+    expect(during.freshAnswer).toBeUndefined();
     record.steps().finishTellReport(supervisor, during, false);
     writeFileSync(join(folder, "checked"), "");
     const refused = await answering;
@@ -609,9 +609,9 @@ describe.serial("keylight task wait", () => {
     const previous = { pane: SUPERVISOR, session: "codex:previous" };
     record.recordSupervisor(SUPERVISOR, () => null, previous.session);
     const claim = record.steps().claimTellReport(previous, attempt.ref, "turn-ended")!;
-    expect(claim.freshAnswer).toBe(true);
+    expect(claim.freshAnswer).toBe(`research:fresh-answer:${id}`);
     record.recordSupervisor(SUPERVISOR, () => null);
-    record.steps().finishTellReport(previous, claim, true, `research:fresh-answer:${id}`);
+    record.steps().finishTellReport(previous, claim, true);
     expect(record.steps().nextTellReport()).toBeUndefined();
     expect(record.supervisor?.told).toBeUndefined();
     expect((await keylight("task", "wait")).stdout).toContain(

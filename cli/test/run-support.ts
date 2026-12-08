@@ -2,9 +2,10 @@
 
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lendChange, TaskRecord } from "../record";
+import { lendChange, lendSnapshot, TaskRecord } from "../record";
 import { loadSettings, type Settings } from "../settings";
-import { type StepState, type StoredStep, type TaskStep, type TaskSteps, taskSteps } from "../step-progress";
+import { type StepState, type TaskStep, type TaskSteps, taskSteps } from "../step-progress";
+import { recordedStep, type StoredProgress, type StoredStep } from "../step-progress/stored";
 import type { Launch } from "./fakes/harness";
 import { keylight, type TempRepo } from "./support";
 
@@ -21,9 +22,10 @@ interface StepFixtures {
   /** The task's steps through the step progress module. */
   steps(): TaskSteps;
   progress(name: string): TaskStep;
-  /** The step as recorded, with its tells' progress. */
-  step(name: string): ReturnType<TaskStep["recorded"]>;
-  tellHistory(name: string): ReturnType<TaskStep["tellHistory"]>;
+  /** The step as this instance last read it from the record, with its tells' progress projected. */
+  step(name: string): ReturnType<typeof recordedStep>;
+  /** The step's tells, as `keylight task status` states them. */
+  tellHistory(name: string): ReturnType<TaskStep["facts"]>["tells"];
   /** Opens the step through the step progress module, as a run does. */
   openStep(name: string, ...opening: Parameters<TaskStep["open"]>): string | undefined;
   /** Seeds the step as done, with no evidence check: a test-only shortcut. */
@@ -44,8 +46,8 @@ export function withSteps(record: TaskRecord, settings: Settings, task = "demo")
   const fixtures: StepFixtures = {
     steps,
     progress: step,
-    step: (name) => step(name).recorded(),
-    tellHistory: (name) => step(name).tellHistory(),
+    step: (name) => recordedStep(lendSnapshot<StoredProgress>(record), name),
+    tellHistory: (name) => step(name).facts().tells,
     openStep: (name, ...opening) => step(name).open(...opening),
     finishStep: (name) =>
       lendChange(record, (stored: SeededRecord) => {

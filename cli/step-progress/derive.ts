@@ -15,7 +15,7 @@ export function scaled(ms: number): number {
   return ms * Number(process.env.KEYLIGHT_WAIT_SCALE || 1);
 }
 
-export interface Derived {
+export interface StepDerivation {
   state: StepState;
   /** An interactive delivery can still await confirmation underneath a permission picker. */
   awaitingConfirmation?: true;
@@ -191,7 +191,7 @@ function sessionEnd({ exit, finishedAt, idle }: Launched, step: Step) {
 
 /**
  * The step's state at `now` from its log and what the person said in the
- * record. An outstanding tell or fresh decision keeps the opening active.
+ * record. An outstanding tell or fresh decision keeps the occurrence active.
  * A clean exit hands back an interactive step. An autonomous step requires
  * delivery, an idle or exited session, and no hold.
  */
@@ -200,7 +200,7 @@ export function deriveStepState(
   step: Step,
   progress: StepProgress = {},
   now = Date.now(),
-): Derived {
+): StepDerivation {
   const { answer, occurrence } = progress;
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
   const latest = readLaunches(events, occurrence, sentBack, progress.withdrawnDelivery?.eventCount);
@@ -247,7 +247,7 @@ function stateFromLaunch(
   progress: StepProgress,
   now: number,
   withdrawn: boolean,
-): Derived {
+): StepDerivation {
   const { answer, heldAt } = progress;
   const { session } = latest;
   const { quitAt, endedAt, problem } = sessionEnd(latest, step);
@@ -256,11 +256,11 @@ function stateFromLaunch(
   const waitingExit = queuedExitProblem(latest, progress, withdrawn, problem);
   if (waitingExit) return { state: waitingExit, session };
   const request = latest.permissionPrompt;
-  const active: Derived = { state: request ? { is: "permission", request } : state, session };
+  const active: StepDerivation = { state: request ? { is: "permission", request } : state, session };
   if (state.is === "delivered") active.awaitingConfirmation = true;
   if (progress.pendingTells) return active;
   const ready = !problem && endedAt !== undefined && !asksPerson(step) && (latest.idle || quitAt !== undefined);
-  const waiting: Derived = ready ? { ...active, awaitingDecision: true } : active;
+  const waiting: StepDerivation = ready ? { ...active, awaitingDecision: true } : active;
   if (progress.checkingAnswer) return waiting;
   if (progress.freshAnswer) return active;
   if (answer && answer.outcome !== "open") return { state, session, conclude: answer.outcome };

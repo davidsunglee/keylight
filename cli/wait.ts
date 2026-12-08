@@ -12,13 +12,11 @@ import { currentPane, paneLivenessOnce } from "./rex";
 import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "./settings";
 import {
-  canAskForAnswer,
   openedStep,
   PASS_INTERVAL_MS,
-  permissionPromptReader,
-  type StepState,
+  type StepCondition,
   scaled,
-  stepEventReader,
+  type TaskStep,
   type TaskSteps,
   taskSteps,
 } from "./step-progress";
@@ -34,47 +32,39 @@ export interface Condition {
   permissionPrompt?: { step: string; id: string; pane?: string };
 }
 
+/** How the supervisor hears the open step's condition, with the command that carries it on. */
 function openStepCondition(
   task: string,
   { name, step }: ResolvedStep,
-  record: TaskRecord,
+  progress: TaskStep,
+  condition: StepCondition | null,
+  folder: string,
   settings: Settings,
   pane: string,
-) {
-  const recorded = taskSteps(record, { task, settings }).step(name).recorded();
-  const { state = { is: "working" }, heldAt, problemAt } = recorded ?? {};
-  const key = `${name}:${state.is}`;
-  if (state.is === "problem")
-    return {
-      key: problemAt ? `${key}:${problemAt}` : key,
-      line: `${name} stopped at a problem: ${state.problem}.`,
-      next: stepOpenCommand(task),
-    };
-  const canAsk = canAskForAnswer(recorded);
-  if (!canAsk && (state.is === "delivered" || state.is === "stalled")) return null;
-  if (state.is === "delivered") return deliveryCondition(task, name, step, state.at, record.folder, settings);
-  if (state.is === "permission") {
-    return {
-      key: `${key}:${state.request}`,
-      line: `${name} waits at a permission prompt in pane ${pane}.`,
-      permissionPrompt: { step: name, id: state.request, pane },
-    };
+): Condition | null {
+  if (!condition) return null;
+  const { key } = condition;
+  switch (condition.is) {
+    case "problem":
+      return { key, line: `${name} stopped at a problem: ${condition.problem}.`, next: stepOpenCommand(task) };
+    case "confirmation":
+      return { key, ...deliveryCondition(task, name, step, folder, settings) };
+    case "permission":
+      return {
+        key,
+        line: `${name} waits at a permission prompt in pane ${pane}.`,
+        permissionPrompt: { step: name, id: condition.request, pane },
+      };
+    case "fresh-answer":
+      return { key, line: `${name} awaits the person's fresh completion decision.`, next: stepAnswerCommand(task) };
   }
-  if (recorded?.freshAnswer && canAsk)
-    return {
-      key: freshAnswerKey(name, recorded.lastTell),
-      line: `${name} awaits the person's fresh completion decision.`,
-      next: stepAnswerCommand(task),
-    };
-  const hold = state.is === "held" ? `:${heldAt}${state.delivered ? ":delivered" : ""}` : "";
-  return { key: key + hold, ...sessionCondition(task, name, openedStep(step, recorded), state, pane) };
+  return { key, ...sessionCondition(task, name, openedStep(step, progress.session()), condition, pane) };
 }
 
-function deliveryCondition(task: string, name: string, step: Step, at: string, folder: string, settings: Settings) {
+function deliveryCondition(task: string, name: string, step: Step, folder: string, settings: Settings) {
   const kind = step.produces ?? step.phases;
   const document = kind ? findDocument(folder, kind, settings) : null;
   return {
-    key: `${name}:delivered:${at}`,
     line: `${name} is delivered and awaits the person's confirmation${document ? `: ${document}` : ""}.`,
     next: stepAnswerCommand(task),
   };
@@ -85,13 +75,13 @@ function sessionCondition(
   task: string,
   name: string,
   step: Step,
-  state: StepState,
+  condition: Extract<StepCondition, { is: "held" | "stalled" | "not-started" | "working" | "waiting" }>,
   pane: string,
 ): Omit<Condition, "key"> {
-  switch (state.is) {
+  switch (condition.is) {
     case "held":
       return {
-        line: `${name} is held in pane ${pane}${state.delivered ? " and has delivered" : ""}.`,
+        line: `${name} is held in pane ${pane}${condition.delivered ? " and has delivered" : ""}.`,
         next: stepReleaseCommand(task, name),
       };
     case "stalled":
@@ -131,14 +121,31 @@ export function taskCondition(
   const current = running ?? record.supervisedStep(workflow);
   if (!current)
     return { key: `finished:${record.workflow}`, line: `${task}: the ${record.workflow} workflow is finished.` };
-  const { name } = current;
-  const progress = taskSteps(record, { task, settings }).step(name).recorded();
-  const open = progress?.status === "open";
+  const progress = taskSteps(record, { task, settings, workflow }).step(current.name);
+  const status = progress.status();
+  const open = status.is === "open";
   if (open && running)
-    return progress.changedAt < running.since ? null : openStepCondition(task, current, record, settings, running.pane);
+    return status.changedAt < running.since
+      ? null
+      : openStepCondition(task, current, progress, progress.condition(), record.folder, settings, running.pane);
   if (runnerTaken(undefined, alive)(record.runner, record.retained)) return null;
+  return conditionWithoutRunner(task, current, progress, open, record, settings);
+}
+
+/** What a step no live runner drives needs: its problem, a runner, or what stopped the run before it. */
+function conditionWithoutRunner(
+  task: string,
+  current: ResolvedStep,
+  progress: TaskStep,
+  open: boolean,
+  record: TaskRecord,
+  settings: Settings,
+): Condition | null {
+  const { name } = current;
   const why = record.stopped;
-  if (open && progress.state?.is === "problem" && !why) return openStepCondition(task, current, record, settings, "");
+  const condition = open && !why ? progress.condition() : null;
+  if (condition?.is === "problem")
+    return openStepCondition(task, current, progress, condition, record.folder, settings, "");
   if (open && !why)
     return {
       key: `${name}:no-pane`,
@@ -217,15 +224,11 @@ function reportPermission(
   }
 }
 
-function freshAnswerKey(step: string, tell?: string) {
-  return `${step}:fresh-answer:${tell}`;
-}
-
 function reportTell(steps: TaskSteps, waiter: Waiter, attempt: NonNullable<ReturnType<TaskSteps["nextTellReport"]>>) {
   const { ref, step, tells, outcome } = attempt;
   const claim = steps.claimTellReport(waiter, ref, outcome);
   if (!claim) return null;
-  const fresh = claim.freshAnswer ? freshAnswerKey(step, tells.at(-1)) : undefined;
+  const fresh = claim.freshAnswer;
   let delivered = false;
   try {
     const lines = {
@@ -244,24 +247,19 @@ function reportTell(steps: TaskSteps, waiter: Waiter, attempt: NonNullable<Retur
     });
     return delivered ? 0 : 1;
   } finally {
-    steps.finishTellReport(waiter, claim, delivered, fresh);
+    steps.finishTellReport(waiter, claim, delivered);
   }
 }
 
 /** One look at the task: the exit status once something new was reported, or null to look again. */
-function reportNextCondition(
-  record: TaskRecord | null,
-  waiter: Waiter,
-  settings: Settings,
-  nextPrompt: ReturnType<typeof permissionPromptReader>,
-): number | null {
+function reportNextCondition(record: TaskRecord | null, waiter: Waiter, settings: Settings): number | null {
   const supervisor = record?.supervisor;
   if (!record || !supervisor || !record.supervises(waiter.pane, waiter.session))
     throw notSupervising(waiter, supervisor?.pane);
   const steps = taskSteps(record, { task: waiter.task, settings });
   const attempt = steps.nextTellReport();
   if (attempt) return reportTell(steps, waiter, attempt);
-  const prompt = nextPrompt(record.recordedSteps(), record.permissionReports);
+  const prompt = steps.nextPermissionPrompt(record.permissionReports);
   if (prompt) return reportPermission(record, waiter, prompt);
   const condition = taskCondition(waiter.task, record, record.resolved(settings), settings, paneLivenessOnce());
   // A runner that concludes its step and exits while Rex is asked would otherwise look like one that died.
@@ -291,15 +289,13 @@ export async function waitForTask(config: Config, settings: Settings, named: str
   const repo = currentRepo();
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
-  const read = stepEventReader(folder);
-  const nextPrompt = permissionPromptReader(read);
   try {
     let record = TaskRecord.open(folder);
     // A pane-only registration accepts a wait from any session in that pane.
     const session = record?.supervisor?.session === undefined ? undefined : currentSession(process.env)?.key;
     const waiter = { task, pane, session };
     for (;;) {
-      const reported = reportNextCondition(record, waiter, settings, nextPrompt);
+      const reported = reportNextCondition(record, waiter, settings);
       if (reported !== null) return reported;
       await Bun.sleep(scaled(PASS_INTERVAL_MS));
       if (!record?.reload()) record = null;

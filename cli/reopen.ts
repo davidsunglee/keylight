@@ -66,13 +66,16 @@ function launchOf(record: TaskRecord, settings: Settings, name: string, harness:
   return { harness, permissions };
 }
 
+/** Step `name`'s recorded session, and whether the step is open. */
+function recordedSession(record: TaskRecord | null, task: string, settings: Settings, name: string) {
+  if (!record) return {};
+  const step = taskSteps(record, { task, settings }).step(name);
+  return { session: step.session(), open: step.status().is === "open" };
+}
+
 function checkStartup(prepared: PreparedSession, cwd: string, vars: Record<string, string>) {
   const problem = sessionStartupProblem(prepared, { cwd, env: { ...process.env, ...vars } });
   if (problem) throw new TaskError(problem);
-}
-
-function recordedStep(record: TaskRecord | null, task: string, settings: Settings, name: string) {
-  return record ? taskSteps(record, { task, settings }).step(name).recorded() : undefined;
 }
 
 /**
@@ -93,8 +96,7 @@ export function reopenStep(
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
   const record = TaskRecord.open(folder);
-  const recorded = recordedStep(record, task, settings, name);
-  const session = recorded?.session;
+  const { session, open: stepOpen } = recordedSession(record, task, settings, name);
   const step = Object.hasOwn(settings.steps, name) ? settings.steps[name] : undefined;
   if (!record || !session?.id || !step) throw new TaskError(`${task} has no recorded session of "${name}" to reopen.`);
 
@@ -112,7 +114,7 @@ export function reopenStep(
     console.log(`${name}'s session is already open, in pane ${open}.`);
     return 0;
   }
-  if (recorded?.status === "open")
+  if (stepOpen)
     throw new TaskError(`${name} is open, and its runner resumes its session.\n${nextLine("keylight step open")}`);
   checkWorktree(record, name, step);
 

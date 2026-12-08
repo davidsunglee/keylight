@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HARNESSES, type HookKind } from "../harness";
+import { hasActiveTurn, interruptedTurns } from "../step-progress";
 import type { StepEvent } from "../step-progress/log";
 import { writeRecord, writeWorkflows } from "./run-support";
 import {
@@ -43,6 +44,25 @@ describe("the event log", () => {
     expect(read()).toBe(first);
     appendEvent(folder.path, "tdd", { event: "turn-end", session: "s1", background: 0 });
     expect(kinds(read())).toEqual(["delivery", "turn-end"]);
+  });
+
+  test("answers a hook whether its session's turn is active, and which tell turns it left unended", () => {
+    using folder = tempDir();
+    const launched = { occurrence: "o1", launch: "l1", session: "s1" };
+    const other = { ...launched, session: "s2" };
+    expect(hasActiveTurn(folder.path, "tdd", launched)).toBeUndefined();
+    appendEvent(folder.path, "tdd", { event: "prompt", by: "person", ...launched });
+    appendEvent(folder.path, "tdd", { event: "turn-end", background: 0, ...other });
+    expect(hasActiveTurn(folder.path, "tdd", launched)).toBe(true);
+    appendEvent(folder.path, "tdd", { event: "turn-end", background: 0, ...launched });
+    appendEvent(folder.path, "tdd", { event: "prompt", by: "person", ...other });
+    expect(hasActiveTurn(folder.path, "tdd", launched)).toBe(false);
+
+    for (const turn of ["t1", "t2"])
+      appendEvent(folder.path, "tdd", { event: "tell-start", ref: "r", turn, ...launched });
+    appendEvent(folder.path, "tdd", { event: "tell-start", ref: "r", turn: "t3", ...other });
+    appendEvent(folder.path, "tdd", { event: "tell-end", turn: "t1", outcome: "ok", ...launched });
+    expect(interruptedTurns(folder.path, "tdd", launched)).toEqual(["t2"]);
   });
 });
 

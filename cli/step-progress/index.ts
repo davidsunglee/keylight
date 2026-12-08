@@ -3,20 +3,14 @@
 
 export { NOT_STARTED_AFTER_MS, scaled } from "./derive";
 export {
-  eventReader,
   type HookObservation,
+  hasActiveTurn,
+  interruptedTurns,
   logObservation,
-  permissionPromptReader,
   type StillRunning,
-  stepEventReader,
 } from "./log";
-export {
-  type AnswerOutcome,
-  canAskForAnswer,
-  openedStep,
-  type StepState,
-  type StoredStep,
-} from "./stored";
+export type { StepCondition } from "./questions";
+export { type AnswerOutcome, openedStep, type RecordedSession, type StepState } from "./stored";
 export { type TaskStep, type TaskSteps, taskSteps } from "./task-steps";
 export { type LiveTell, matchSubmission } from "./tell-transitions";
 export type { TellReceipt, TellTarget } from "./tells";

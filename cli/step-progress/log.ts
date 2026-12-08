@@ -1,7 +1,7 @@
 // A step's event log: <task folder>/.keylight-events/<step>.jsonl, one short
 // JSON line per thing a supervised session's hooks, its delivery or its runner
-// observed. The runner and hold commands read the step's state, and the supervisor's wait
-// reads confirmed permission prompts. A line holds no prompt text or tool input.
+// observed. Only the step progress module reads it; a hook asks it which turn
+// is active or was interrupted. A line holds no prompt text or tool input.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -129,44 +129,35 @@ export function eventReader(folder: string, step: string): () => StepEvent[] {
   return () => read().events;
 }
 
-export interface PermissionPrompt {
-  step: string;
-  id: string;
-  at: string;
-  pane?: string;
+/** One session of one launch of an occurrence, as a hook names it from its environment and payload. */
+interface LaunchedSession {
+  occurrence?: string;
+  launch?: string;
+  session?: string;
 }
 
-function nextPermissionPrompt(events: StepEvent[], step: string, reported: string | undefined) {
-  const last = events.findIndex((event) => event.event === "permission-prompt" && event.id === reported);
-  let pane: string | undefined;
-  let occurrence: string | undefined;
-  for (const [index, event] of events.entries()) {
-    if (event.event === "launch") ({ pane, occurrence } = event);
-    if (index > last && event.event === "permission-prompt" && event.occurrence === occurrence)
-      return { step, id: event.id, at: event.at, pane };
+const fromSession = (event: StepEvent, { occurrence, launch, session }: LaunchedSession) =>
+  event.occurrence === occurrence && event.launch === launch && event.session === session;
+
+/**
+ * Whether the session's turn is active, for the tell-readiness hook: true
+ * after its last prompt, false after its last turn end, and undefined when
+ * the log holds neither. Read without the lock.
+ */
+export function hasActiveTurn(folder: string, step: string, launched: LaunchedSession): boolean | undefined {
+  const last = readEvents(folder, step).findLast(
+    (event) => fromSession(event, launched) && (event.event === "prompt" || event.event === "turn-end"),
+  );
+  return last && last.event === "prompt";
+}
+
+/** The tell turns the session started and has not ended, for the tell-gap hook. Read without the lock. */
+export function interruptedTurns(folder: string, step: string, launched: LaunchedSession): string[] {
+  const turns = new Set<string>();
+  for (const event of readEvents(folder, step)) {
+    if (!fromSession(event, launched)) continue;
+    if (event.event === "tell-start") turns.add(event.turn);
+    if (event.event === "tell-end") turns.delete(event.turn);
   }
-}
-
-export function stepEventReader(folder: string) {
-  const readers = new Map<string, ReturnType<typeof eventReader>>();
-  return (step: string) => {
-    let read = readers.get(step);
-    if (!read) {
-      read = eventReader(folder, step);
-      readers.set(step, read);
-    }
-    return read();
-  };
-}
-
-/** The next confirmed prompt in the task, even if its step has since moved on. */
-export function permissionPromptReader(read: ReturnType<typeof stepEventReader>) {
-  return (steps: string[], reported: Readonly<Record<string, string>>): PermissionPrompt | undefined => {
-    let earliest: PermissionPrompt | undefined;
-    for (const step of steps) {
-      const next = nextPermissionPrompt(read(step), step, reported[step]);
-      if (next && (!earliest || next.at < earliest.at)) earliest = next;
-    }
-    return earliest;
-  };
+  return [...turns];
 }

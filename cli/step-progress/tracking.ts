@@ -4,8 +4,8 @@
 // log, derives the step's state, caches it and says what the runner does next.
 
 import type { StepContext } from "./context";
-import { type Derived, deriveStepState } from "./derive";
-import { openedStep, recordedStep, type StepSession, type StepState, type StoredProgress } from "./stored";
+import { deriveStepState, type StepDerivation } from "./derive";
+import { recordedStep, type StepSession, type StepState, type StoredProgress } from "./stored";
 import { type LiveTell, liveTell } from "./tell-transitions";
 import { applyObservations, observedAttempts } from "./tells";
 import { type StepToken, see } from "./token";
@@ -14,7 +14,7 @@ import { recordDerivedState, recordSession } from "./transitions";
 /** How often the runner and `keylight task wait` look again. */
 export const PASS_INTERVAL_MS = 250;
 
-type Foreground = NonNullable<Derived["foreground"]>;
+type Foreground = NonNullable<StepDerivation["foreground"]>;
 
 /** What the runner does next, with the state it reports and the live launch whose prompt reached its pane. */
 export type RunnerAction = { state: StepState; foreground?: Foreground } & (
@@ -45,14 +45,14 @@ export type RunnerStart = { continuing: boolean } & (
 const sameState = (a: StepState | undefined, b: StepState) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Whether a delivery waits for a release or an answer, or the step concludes, so no session is needed. */
-const needsNoSession = (derived: Derived | undefined) =>
+const needsNoSession = (derived: StepDerivation | undefined) =>
   Boolean(derived?.conclude || derived?.state.is === "delivered" || derived?.awaitingDecision);
 
 /** After the session exited with nothing left for it: resume it, or launch the configured harness. */
 function afterExit(
   ctx: StepContext,
   current: ReturnType<typeof recordedStep>,
-  derived: Derived,
+  derived: StepDerivation,
   token: StepToken,
 ): RunnerAction {
   const base = { state: derived.state };
@@ -81,7 +81,7 @@ export function track(ctx: StepContext, { sessionRunning }: { sessionRunning: bo
   ctx.reconcile();
   const log = ctx.log();
   const current = recordedStep(ctx.progress(), ctx.name);
-  const derived = deriveStepState(log.events, openedStep(ctx.configured().step, current), current);
+  const derived = deriveStepState(log.events, ctx.opened(current), current);
   const token = see(ctx.name, current, ctx.record.runner, log);
   if (derived.session && !current?.session?.id) recordSession(ctx, derived.session, current?.occurrence);
   if (!sameState(current?.state, derived.state)) recordDerivedState(ctx, derived.state, token);
@@ -126,7 +126,7 @@ export function recover(ctx: StepContext, { fresh, resumeId }: { fresh: boolean;
   const previous = fresh ? undefined : recordedStep(ctx.progress(), ctx.name);
   const continuing = previous?.status === "open";
   if (!continuing) return { continuing, do: "launch" };
-  const replayed = deriveStepState(ctx.log().events, openedStep(ctx.configured().step, previous), previous);
+  const replayed = deriveStepState(ctx.log().events, ctx.opened(previous), previous);
   const stands = (() => {
     if (previous.queuedTell) return Boolean(replayed.cleanExit?.withdrawn);
     if (replayed.conclude && previous.answer && previous.answer.outcome !== "open") return true;

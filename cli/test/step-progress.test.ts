@@ -82,14 +82,14 @@ function finish(record: RecordWithSteps, name: string) {
 
 function acceptTell(record: RecordWithSteps, target: TellTarget, words: string) {
   const step = record.progress(target.step);
-  const route = step.tellRoute();
+  const route = step.tellTarget();
   if (route.via !== "live") throw new Error(`${target.step} would resume`);
   return step.acceptTell(route.token, words, target);
 }
 
 function claimSubmission(record: RecordWithSteps, target: TellTarget) {
   const step = record.progress(target.step);
-  return step.claimSubmission(step.tellRoute().token, target);
+  return step.claimSubmission(step.tellTarget().token, target);
 }
 
 /** What the harness observes of `target`'s turn `turn`: the tell's prompt, its end, or the session's exit. */
@@ -126,7 +126,7 @@ function interrupt(
     while (!existsSync(folder + "/checking")) Bun.sleepSync(5);
     const { tell, observation, reopen } = JSON.parse(act);
     const step = taskSteps(TaskRecord.open(folder), { task: "demo", settings: loadSettings(configDir) }).step(name);
-    if (tell) step.acceptTell(step.tellRoute().token, tell.words, tell.target);
+    if (tell) step.acceptTell(step.tellTarget().token, tell.words, tell.target);
     else if (reopen) step.open(reopen);
     else logObservation(folder, name, observation);
     writeFileSync(folder + (reopen ? "/failed" : "/checked"), "");
@@ -260,13 +260,13 @@ describe("tells", () => {
     acceptTell(record, target, "Use the sample.");
     const first = demo.open().progress("tdd");
     const second = demo.open().progress("tdd");
-    const [early, late] = [first.tellRoute().token, second.tellRoute().token];
+    const [early, late] = [first.tellTarget().token, second.tellTarget().token];
     const claimed = first.claimSubmission(early, target);
     expect(claimed?.message).toEndWith("\nUse the sample.");
     expect(second.claimSubmission(late, target)).toBeUndefined();
 
     acceptTell(record, target, "Then the empty case.");
-    const stale = second.tellRoute().token;
+    const stale = second.tellTarget().token;
     const { occurrence, launch } = target;
     logObservation(demo.folder, "tdd", { event: "prompt", by: "person", session: "thread", occurrence, launch });
     expect(second.claimSubmission(stale, target)).toBeUndefined();
@@ -299,11 +299,13 @@ describe("tells", () => {
     acceptTell(record, target, "Use the sample.");
     const { ref } = claimSubmission(record, target)!;
     record.progress("tdd").recordReceipt(ref, { receipt: "queued" });
-    expect(record.progress("tdd").unendedLaunches()).toEqual([{ launch: "a", directory, occurrence }]);
+    const launch = { launch: "a", directory, occurrence, session: "thread" };
+    expect(record.progress("tdd").unendedLaunches()).toEqual([launch]);
 
     const hook = demo.open();
     observe(demo.folder, target, "prompt", "the-turn", ref);
     expect(hook.tellHistory("tdd")[0]).toMatchObject({ ref, turn: "the-turn", state: "turn started" });
+    expect(record.progress("tdd").unendedLaunches()).toEqual([{ ...launch, turn: "the-turn" }]);
     observe(demo.folder, target, "turn-end", "the-turn");
     expect(record.tellHistory("tdd")[0]).toMatchObject({ ref, state: "turn ended" });
     expect(record.progress("tdd").unendedLaunches()).toEqual([]);
@@ -545,5 +547,73 @@ describe("a runner's steps", () => {
     expect(runner.progress("research").track({ sessionRunning: true }).do).toBe("wait");
     demo.open().retarget({ workflow: "one" }, loadSettings(demo.configDir));
     expect(runner.progress("research").track({ sessionRunning: true }).do).toBe("wait");
+  });
+});
+
+describe("a step's questions", () => {
+  test("answer from the record and the state its runner cached, not from the log", () => {
+    using demo = task();
+    const record = demo.open();
+    const research = record.progress("research");
+    expect(research.status()).toEqual({ is: "done", changedAt: expect.any(String) });
+    expect(research.session()).toBeUndefined();
+    expect(research.condition()).toBeNull();
+
+    const { since } = record.takeRunner(PANE, () => null);
+    const sessionMode = { mode: "interactive" as const, confirm: false };
+    const occurrence = record.openStep("research", { harness: "codex", id: "thread" }, { pane: PANE, sessionMode });
+    expect(research.status()).toMatchObject({ is: "open" });
+    expect(research.session()).toEqual({ harness: "codex", id: "thread", sessionMode });
+    expect(research.condition()).toEqual({ key: "research:working", is: "working" });
+    logObservation(demo.folder, "research", { event: "launch", prompted: true, pane: PANE, occurrence, launch: "a" });
+    logObservation(demo.folder, "research", { event: "delivery", session: "thread", occurrence, launch: "a" });
+    expect(research.condition()).toEqual({ key: "research:working", is: "working" });
+    expect(research.facts()).toEqual({ tells: [] });
+
+    const at = "2026-12-01T10:00:00.000Z";
+    record.recordState("research", { is: "delivered", at });
+    expect(research.condition()).toEqual({ key: `research:delivered:${at}`, is: "confirmation", deliveredAt: at });
+    expect(research.facts()).toEqual({ state: "delivered", tells: [] });
+    record.recordState("research", { is: "problem", problem: "it broke" });
+    expect(research.condition()).toEqual({ key: `research:problem:${since}`, is: "problem", problem: "it broke" });
+    expect(research.facts()).toEqual({ state: "problem", problem: "it broke", tells: [] });
+
+    const tdd = record.progress("tdd");
+    record.openStep("tdd", { harness: "claude", id: "abc" }, { sessionMode });
+    writeFileSync(join(demo.folder, "revision"), "");
+    expect(tdd.answer("done")).toEqual({ deferred: false });
+    finish(record, "tdd");
+    expect(tdd.status()).toMatchObject({ is: "done", confirmed: "done" });
+    expect(tdd.session()).toEqual({ harness: "claude", id: "abc" });
+    expect(tdd.condition()).toBeNull();
+  });
+
+  test("the next permission prompt is the earliest unreported one across opened steps, from its launch's occurrence", () => {
+    using demo = task();
+    const record = demo.open();
+    const steps = record.steps();
+    const launch = ({ step, occurrence }: TellTarget) =>
+      logObservation(demo.folder, step, { event: "launch", prompted: true, pane: PANE, occurrence, launch: "a" });
+    const prompt = (step: string, id: string, occurrence: string) => {
+      Bun.sleepSync(2);
+      logObservation(demo.folder, step, { event: "permission-prompt", id, occurrence, launch: "a" });
+    };
+    const research = supervisedStep(record, "research");
+    launch(research);
+    prompt("research", "r1", research.occurrence);
+    expect(steps.nextPermissionPrompt({})).toEqual({ step: "research", id: "r1", at: expect.any(String), pane: PANE });
+
+    record.finishStep("research");
+    const tdd = supervisedStep(record, "tdd");
+    launch(tdd);
+    prompt("tdd", "d1", tdd.occurrence);
+    prompt("research", "r2", research.occurrence);
+    expect(steps.nextPermissionPrompt({})).toMatchObject({ step: "research", id: "r1" });
+    expect(steps.nextPermissionPrompt({ research: "r1" })).toMatchObject({ step: "tdd", id: "d1" });
+    expect(steps.nextPermissionPrompt({ research: "r1", tdd: "d1" })).toMatchObject({ step: "research", id: "r2" });
+    expect(steps.nextPermissionPrompt({ research: "r2", tdd: "d1" })).toBeUndefined();
+
+    prompt("tdd", "stale", "an earlier occurrence");
+    expect(steps.nextPermissionPrompt({ research: "r2", tdd: "d1" })).toBeUndefined();
   });
 });

@@ -4,7 +4,7 @@
 import { replayClaudeReports } from "./claude-tell";
 import { HARNESSES, hookKinds, isHookKind, stepHarness } from "./harness";
 import { nativeProgramStatus } from "./rex";
-import { eventReader, logObservation, matchSubmission, type TaskStep } from "./step-progress";
+import { hasActiveTurn, interruptedTurns, logObservation, matchSubmission, type TaskStep } from "./step-progress";
 
 /**
  * Replays the report files Claude's tell mod left for the step's unended
@@ -13,7 +13,8 @@ import { eventReader, logObservation, matchSubmission, type TaskStep } from "./s
  */
 export function replayTellReports(folder: string, step: TaskStep) {
   for (const { launch, directory, occurrence } of step.unendedLaunches())
-    replayClaudeReports(launch, directory, folder, replayHook(folder, step.name, "claude", { launch, occurrence }));
+    if (directory)
+      replayClaudeReports(launch, directory, folder, replayHook(folder, step.name, "claude", { launch, occurrence }));
 }
 
 function foregroundReadiness(
@@ -31,57 +32,28 @@ function foregroundReadiness(
   return native.state === "working" ? "working" : "unknown";
 }
 
-function interruptedTurns(
-  folder: string,
-  step: string,
-  occurrence: string | undefined,
-  launch: string | undefined,
-  session: string | undefined,
-) {
-  const turns = new Set<string>();
-  for (const e of eventReader(folder, step)()) {
-    if (e.occurrence !== occurrence || e.launch !== launch || e.session !== session) continue;
-    if (e.event === "tell-start") turns.add(e.turn);
-    if (e.event === "tell-end") turns.delete(e.turn);
-  }
-  for (const turn of turns)
-    if (session) logObservation(folder, step, { event: "tell-gap", session, turn, launch, occurrence });
-  return [...turns];
-}
-
 /**
- * Every 5 s while a tell's turn is watched, replays the report files Claude's
- * tell mod left in the foreground launch's directory, and logs a gap once the
- * harness no longer sees the turn working. The runner's next pass reconciles.
+ * Every 5 s while the foreground launch has an unended submission attempt,
+ * replays the report files Claude's tell mod left in its directory, and logs
+ * a gap once the harness no longer sees the watched turn working. The last
+ * step's session stays open once it concludes, and a tell's turn in it can
+ * still end. The runner's next pass reconciles.
  */
 export function tellObservationMonitor(folder: string, step: TaskStep) {
   let nextCheck = Date.now() + 5000;
-  let opened: ReturnType<TaskStep["recorded"]>;
   return async (foreground?: { launch: string; pane: string; directory?: string }) => {
-    const current = step.recorded();
-    // The last step's session stays open once it concludes, and a tell's turn in it can still end.
-    if (current?.status === "open") opened = current;
-    const recorded = opened;
-    if (!foreground?.directory || Date.now() < nextCheck || !recorded?.lastTell) return;
+    if (!foreground?.directory || Date.now() < nextCheck) return;
+    const unended = step.unendedLaunches().find(({ launch }) => launch === foreground.launch);
+    if (!unended) return;
     nextCheck = Date.now() + 5000;
-    const runtime = recorded.session && HARNESSES[recorded.session.harness].tellRuntime;
-    if (!runtime || !recorded.session?.id || !recorded.occurrence) return;
-    const target = { ...foreground, session: recorded.session.id, occurrence: recorded.occurrence };
-    runtime.replay(
-      target.launch,
-      foreground.directory,
-      folder,
-      replayHook(folder, step.name, recorded.session.harness, target),
-    );
-    const watching = recorded.observedTurn;
-    if (watching?.launch === target.launch && !(await runtime.observesTurn(target, watching.turn)))
-      logObservation(folder, step.name, {
-        event: "tell-gap",
-        session: target.session,
-        occurrence: target.occurrence,
-        launch: target.launch,
-        turn: watching.turn,
-      });
+    const harness = step.session()?.harness;
+    const runtime = harness && HARNESSES[harness].tellRuntime;
+    if (!runtime) return;
+    const { session, occurrence, turn } = unended;
+    const target = { ...foreground, session, occurrence };
+    runtime.replay(target.launch, foreground.directory, folder, replayHook(folder, step.name, harness, target));
+    if (turn && !(await runtime.observesTurn(target, turn)))
+      logObservation(folder, step.name, { event: "tell-gap", session, occurrence, launch: target.launch, turn });
   };
 }
 
@@ -99,6 +71,15 @@ export function replayHook(
     KEYLIGHT_STEP_OCCURRENCE: occurrence,
   };
   return (kind: string, payload: string) => recordHook(kind, payload, env);
+}
+
+/** Logs a gap for each tell turn the session started and has not ended, and returns those turns. */
+function logInterruptedTurns(folder: string, step: string, launched: Parameters<typeof interruptedTurns>[2]) {
+  const turns = interruptedTurns(folder, step, launched);
+  const { session, launch, occurrence } = launched;
+  if (session)
+    for (const turn of turns) logObservation(folder, step, { event: "tell-gap", session, turn, launch, occurrence });
+  return turns;
 }
 
 /**
@@ -129,18 +110,10 @@ export function recordHook(
     pane?: string;
     foreground_turn?: string | null;
   };
+  const launched = { occurrence, launch, session: data.session_id };
   if (kind === "tell-readiness") {
-    const activeTurn = () => {
-      if (data.foreground_turn !== undefined) return data.foreground_turn !== null;
-      const last = eventReader(folder, step)().findLast(
-        (e) =>
-          e.launch === launch &&
-          e.occurrence === occurrence &&
-          e.session === data.session_id &&
-          (e.event === "prompt" || e.event === "turn-end"),
-      );
-      return last && last.event === "prompt";
-    };
+    const activeTurn = () =>
+      data.foreground_turn !== undefined ? data.foreground_turn !== null : hasActiveTurn(folder, step, launched);
     return { output: foregroundReadiness(data.pane, env.KEYLIGHT_TELL_REX_SERVER, activeTurn) };
   }
   if (kind === "tell-gap") {
@@ -148,7 +121,7 @@ export function recordHook(
       harness.tellRuntime?.replay(launch, env.KEYLIGHT_TELL_DIRECTORY, folder, (kind, payload) =>
         recordHook(kind, payload, env),
       );
-    return { output: JSON.stringify(interruptedTurns(folder, step, occurrence, launch, data.session_id)) };
+    return { output: JSON.stringify(logInterruptedTurns(folder, step, launched)) };
   }
   const observation = harness.readHook(kind, parsed, (session, message, promptId) =>
     matchSubmission(folder, step, { occurrence, launch, session, message, promptId }),
