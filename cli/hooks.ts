@@ -43,9 +43,11 @@ export function tellObservationMonitor(folder: string, step: TaskStep) {
   let nextCheck = Date.now() + 5000;
   return async (foreground?: { launch: string; pane: string; directory?: string }) => {
     if (!foreground?.directory || Date.now() < nextCheck) return;
-    const unended = step.unendedLaunches().find(({ launch }) => launch === foreground.launch);
-    if (!unended) return;
+    const launches = step.unendedLaunches();
+    if (!launches.length) return;
     nextCheck = Date.now() + 5000;
+    const unended = launches.find(({ launch }) => launch === foreground.launch);
+    if (!unended) return;
     const harness = step.session()?.harness;
     const runtime = harness && HARNESSES[harness].tellRuntime;
     if (!runtime) return;

@@ -488,6 +488,7 @@ async function keepSession({ ctx, name }: SessionRun, live: LiveSession, checkTe
       await live.child.end();
       break;
     }
+    ctx.steps.reconcile();
     await checkTell();
   }
   ctx.record.releaseRetained(pane);
