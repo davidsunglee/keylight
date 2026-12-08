@@ -5,16 +5,17 @@
 import { TaskError } from "../errors";
 import { missingEvidence, stepCwd } from "../evidence";
 import { lendChange, lendSnapshot, type RecordedRun, type TaskRecord } from "../record";
-import type { ResolvedStep, Settings, Step } from "../settings";
+import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "../settings";
 import { type LogRead, logReader } from "./log";
 import { type StepWithTellProgress, type StoredProgress, stepIn } from "./stored";
 import { applyObservations, isTellObservation, observedAttempts } from "./tells";
 
-/** The task a step belongs to, with the settings its caller last gave. */
+/** The task a step belongs to, with the settings its caller last gave and the workflow they resolve. */
 export interface StepOwner {
   readonly record: TaskRecord;
   readonly task: string;
   readonly settings: Settings;
+  workflow(): ResolvedWorkflow;
 }
 
 export class StepContext {
@@ -60,7 +61,7 @@ export class StepContext {
   }
 
   configured(): ResolvedStep {
-    const workflow = this.record.resolved(this.settings);
+    const workflow = this.owner.workflow();
     const step = workflow.steps.find((candidate) => candidate.name === this.name);
     if (!step) throw new TaskError(`"${this.name}" is not a step of the ${workflow.workflow} workflow.`);
     return step;

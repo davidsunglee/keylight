@@ -28,7 +28,7 @@ interface StepFixtures {
   openStep(name: string, ...opening: Parameters<TaskStep["open"]>): string | undefined;
   /** Seeds the step as done, with no evidence check: a test-only shortcut. */
   finishStep(name: string): void;
-  /** Seeds the open step's cached state, as if its runner had derived it: a test-only shortcut. */
+  /** Caches the open step's state, as if its runner had derived it. */
   recordState(name: string, state: StepState): void;
 }
 
@@ -57,12 +57,9 @@ export function withSteps(record: TaskRecord, settings: Settings, task = "demo")
           ...(answer && { answer }),
         };
       }),
-    recordState: (name, state) =>
-      lendChange(record, (stored: SeededRecord, run) => {
-        const recorded = stored.steps[name];
-        const problemAt = state.is === "problem" ? (run.runner?.since ?? recorded?.problemAt ?? now()) : undefined;
-        stored.steps[name] = { status: "open", changedAt: now(), ...recorded, state, problemAt };
-      }),
+    recordState: (name, state) => {
+      if (!step(name).recordState(state)) throw new Error(`${name} is not open`);
+    },
   };
   return Object.assign(record, fixtures);
 }

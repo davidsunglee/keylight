@@ -51,8 +51,8 @@ describe("TaskRecord", () => {
   test("the file groups each step's session and the task worktree", () => {
     using folder = tempDir();
     const record = create(folder.path);
-    record.openStep("tdd", { harness: "codex" });
-    record.progress("tdd").recordSession("abc");
+    const occurrence = record.openStep("tdd", { harness: "codex" });
+    record.progress("tdd").recordSession("abc", occurrence);
     record.recordTaskWorktree({ path: "/worktree", baseCommit: "123" }, settings);
     record.keepNote("pr", "Mention the migration");
 

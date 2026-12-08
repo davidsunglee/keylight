@@ -3,7 +3,7 @@
 // step's configuration, its log reader and what has been reconciled.
 
 import { lendSnapshot, type TaskRecord } from "../record";
-import type { Settings } from "../settings";
+import type { ResolvedWorkflow, Settings } from "../settings";
 import { StepContext, type StepOwner } from "./context";
 import { type AnswerOutcome, recordedStep, type StepSession, type StepState, type StoredProgress } from "./stored";
 import {
@@ -58,8 +58,8 @@ export class TaskStep {
     return open(this.ctx, session, options);
   }
 
-  recordSession(id: string) {
-    recordSession(this.ctx, id);
+  recordSession(id: string, occurrence: string | undefined) {
+    recordSession(this.ctx, id, occurrence);
   }
 
   /** Caches the open step's state; false when the step is not open. */
@@ -77,8 +77,8 @@ export class TaskStep {
     return recover(this.ctx, start);
   }
 
-  checkEvidence() {
-    return checkEvidence(this.ctx);
+  checkEvidence(occurrence: string | undefined) {
+    return checkEvidence(this.ctx, occurrence);
   }
 
   finish(token: StepToken) {
@@ -157,12 +157,33 @@ export class TaskStep {
 /** The steps of one task, over one task record. */
 export class TaskSteps implements StepOwner {
   private readonly handles = new Map<string, TaskStep>();
+  private resolved?: ResolvedWorkflow;
 
   constructor(
     readonly record: TaskRecord,
     readonly task: string,
-    public settings: Settings,
+    private given: Settings,
   ) {}
+
+  get settings() {
+    return this.given;
+  }
+
+  /**
+   * The task's workflow as resolved once for the settings given, so another
+   * process retargeting the record leaves a run's steps configured as it began.
+   */
+  workflow(): ResolvedWorkflow {
+    this.resolved ??= this.record.resolved(this.given);
+    return this.resolved;
+  }
+
+  /** Takes the settings a caller gives, with the workflow it resolved from them, if it has one. */
+  configure(settings: Settings, workflow: ResolvedWorkflow | undefined) {
+    if (settings === this.given && !workflow) return;
+    this.given = settings;
+    this.resolved = workflow;
+  }
 
   /** The same handle each time. Reads nothing. */
   step(name: string): TaskStep {
@@ -201,12 +222,15 @@ const tasks = new WeakMap<TaskRecord, TaskSteps>();
 
 /**
  * The steps of the task `record` holds, the same object for the same record,
- * resolved by the settings given last: a long run reads its settings again.
- * Reads nothing.
+ * configured by the settings and workflow given last: a long run reads its
+ * settings again. Reads nothing.
  */
-export function taskSteps(record: TaskRecord, { task, settings }: { task: string; settings: Settings }): TaskSteps {
+export function taskSteps(
+  record: TaskRecord,
+  { task, settings, workflow }: { task: string; settings: Settings; workflow?: ResolvedWorkflow },
+): TaskSteps {
   const steps = tasks.get(record) ?? new TaskSteps(record, task, settings);
-  steps.settings = settings;
+  steps.configure(settings, workflow);
   tasks.set(record, steps);
   return steps;
 }

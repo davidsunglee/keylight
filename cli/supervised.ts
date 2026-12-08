@@ -639,7 +639,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
     start.do === "wait"
       ? undefined
       : start.do === "resume"
-        ? run.resumption(start.session, SENT_BACK, run.notes)
+        ? run.prepareResumed(start.session, run.resumedMessage(start.session, SENT_BACK, run.notes))
         : run.session();
   const startupProblem = first && sessionStartupProblem(first, run);
   if (startupProblem) return { problem: startupProblem };
@@ -654,7 +654,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const live = first && launchSession(run, first, occurrence, resumed);
   // Past the launch, which throws when its program cannot be spawned, so a step that never starts leaves it open.
   if (record.retained) record.takeOverRetained();
-  return trackSession(run, live, occurrence);
+  return trackSession(run, live);
 }
 
 function commitConclusion(run: SessionRun, token: StepToken): Outcome | undefined {
@@ -674,12 +674,12 @@ function resumeWithTells(
   const progress = ctx.steps.step(name);
   const launch = crypto.randomUUID();
   replayTellReports(ctx.folder, progress);
-  const after = run.resumption(id, REVISE, notes).message;
+  const after = run.resumedMessage(id, REVISE, notes);
   const claimed = progress.claimResumeSubmission(token, { launch, after });
   if (!claimed) return;
   let live: LiveSession;
   try {
-    const next = run.resumption(id, [claimed.marked, REVISE].join("\n\n"), notes);
+    const next = run.prepareResumed(id, claimed.message);
     const problem = sessionStartupProblem(next, run);
     if (problem) throw new TaskError(problem);
     live = launchSession(run, next, occurrence, true, notes, launch);
@@ -700,29 +700,28 @@ function resumeWithTells(
 function launchAfterExit(
   run: SessionRun,
   action: Extract<RunnerAction, { do: "resume" | "launch" }>,
-  occurrence: string | undefined,
 ): LiveSession | { problem: string } | undefined {
   const { name, step, ctx } = run;
   if (action.do === "launch") {
     const next = run.session();
     const problem = sessionStartupProblem(next, run);
     if (problem) return { problem };
-    ctx.steps.step(name).open({ harness: run.launch.harness, id: next.id }, { continuing: true });
+    const occurrence = ctx.steps.step(name).open({ harness: run.launch.harness, id: next.id }, { continuing: true });
     return launchSession(run, next, occurrence, false, run.notes);
   }
+  const { session, occurrence } = action;
   const notes = ctx.record.notes(name);
-  if (action.carrying === "tells") return resumeWithTells(run, action.token, action.session, occurrence, notes);
-  const next = run.resumption(action.session, action.carrying === "nothing" ? "" : SENT_BACK, notes);
+  if (action.carrying === "tells") return resumeWithTells(run, action.token, session, occurrence, notes);
+  const next = run.prepareResumed(
+    session,
+    run.resumedMessage(session, action.carrying === "nothing" ? "" : SENT_BACK, notes),
+  );
   const problem = sessionStartupProblem(next, run);
   if (problem) return { problem };
   return launchSession(run, next, occurrence, step.mode === "headless", notes);
 }
 
-async function trackSession(
-  run: SessionRun,
-  live: LiveSession | undefined,
-  occurrence: string | undefined,
-): Promise<Outcome> {
+async function trackSession(run: SessionRun, live: LiveSession | undefined): Promise<Outcome> {
   const progress = run.ctx.steps.step(run.name);
   const report = statusReporter(run);
   const checkTell = tellObservationMonitor(run.ctx.folder, progress);
@@ -747,7 +746,7 @@ async function trackSession(
         continue;
       }
       default: {
-        const next = launchAfterExit(run, action, occurrence);
+        const next = launchAfterExit(run, action);
         if (next && "problem" in next) return next;
         live = next;
       }

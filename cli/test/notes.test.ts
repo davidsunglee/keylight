@@ -3,7 +3,7 @@
 // session they reach, so a note kept meanwhile waits for the next one.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TaskRecord } from "../record";
 import { loadSettings } from "../settings";
@@ -141,6 +141,8 @@ describe.serial("keylight step note", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeRecord(repo, { ...done("research-questions", "research"), tdd: { status: "open" } });
     const refused = async (...argv: string[]) => (await keylight("step", "note", ...argv)).stderr;
+    const written = () => statSync(join(repo.folder("demo"), ".keylight.json")).ino;
+    const before = written();
 
     expect(await refused("x", "--step", "nope")).toBe(
       'keylight: "nope" is not a step of the design workflow (research-questions, research, tdd, structure-outline, worktree, implement-outline, pr).\n',
@@ -159,6 +161,7 @@ describe.serial("keylight step note", () => {
       'keylight: keylight step note takes the note as one quoted argument.\nNext:  keylight step note "TEXT"\n',
     );
     expect(notesOf(repo)).toEqual({});
+    expect(written()).toBe(before);
 
     writeRecord(
       repo,

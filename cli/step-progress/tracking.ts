@@ -21,8 +21,14 @@ export type RunnerAction = { state: StepState; foreground?: Foreground } & (
   | { do: "wait" }
   | { do: "submit-tell"; token: StepToken; live: LiveTell }
   | { do: "conclude"; token: StepToken }
-  /** Resume the recorded session, with the waiting tells as its first message, the person's sending back, or nothing. */
-  | { do: "resume"; token: StepToken; session: string; carrying: "tells" | "sent-back" | "nothing" }
+  /** Resume the recorded session in the occurrence read, with the waiting tells as its first message, the person's sending back, or nothing. */
+  | {
+      do: "resume";
+      token: StepToken;
+      session: string;
+      occurrence?: string;
+      carrying: "tells" | "sent-back" | "nothing";
+    }
   /** A new session of the configured harness for the same occurrence. */
   | { do: "launch" }
   | { do: "stop"; problem: string }
@@ -58,10 +64,11 @@ function afterExit(
   if (derived.cleanExit?.withdrawn && current?.queuedTell) {
     if (!id || !current.occurrence)
       return { ...base, do: "stop", problem: "the recorded conversation cannot be resumed with this harness" };
-    return { ...base, do: "resume", token, session: id, carrying: "tells" };
+    return { ...base, do: "resume", token, session: id, occurrence: current.occurrence, carrying: "tells" };
   }
   if (!id) return { ...base, do: "launch" };
-  return { ...base, do: "resume", token, session: id, carrying: current?.queuedTell ? "nothing" : "sent-back" };
+  const carrying = current?.queuedTell ? "nothing" : "sent-back";
+  return { ...base, do: "resume", token, session: id, occurrence: current?.occurrence, carrying };
 }
 
 /**
@@ -76,7 +83,7 @@ export function track(ctx: StepContext, { sessionRunning }: { sessionRunning: bo
   const current = recordedStep(ctx.progress(), ctx.name);
   const derived = deriveStepState(log.events, openedStep(ctx.configured().step, current), current);
   const token = see(ctx.name, current, ctx.record.runner, log);
-  if (derived.session && !current?.session?.id) recordSession(ctx, derived.session);
+  if (derived.session && !current?.session?.id) recordSession(ctx, derived.session, current?.occurrence);
   if (!sameState(current?.state, derived.state)) recordDerivedState(ctx, derived.state, token);
   const base = { state: derived.state, ...(derived.foreground && { foreground: derived.foreground }) };
   const queued = current?.queuedTell && !current.activeAttempt;
