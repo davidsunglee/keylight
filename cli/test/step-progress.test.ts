@@ -14,7 +14,13 @@ import { tempDir } from "./support";
 
 type Observation = Parameters<typeof logObservation>[2];
 
-const WORKFLOW = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [research, tdd] }\n";
+const WORKFLOW = [
+  "default: two",
+  "workflows:",
+  "  two: { description: A test workflow., steps: [research, tdd] }",
+  "  one: { description: A shorter workflow., steps: [tdd] }",
+  "",
+].join("\n");
 
 /** A check that marks its start and passes once `checked` appears, so another process can act in between. */
 const MARKED_CHECK = [
@@ -61,6 +67,14 @@ function supervisedStep(record: RecordWithSteps, name: string): TellTarget {
   const { since } = record.takeRunner(PANE, () => null);
   record.openStep(name, { harness: "codex", id: "thread" }, { pane: PANE });
   return { step: name, occurrence: record.step(name)!.occurrence!, session: "thread", pane: PANE, since, launch: "a" };
+}
+
+/** Finishes `name` as a manual run does, through its evidence check, whose evidence the test has put in place. */
+function finish(record: RecordWithSteps, name: string) {
+  const step = record.progress(name);
+  const checked = step.checkEvidence(record.step(name)?.occurrence);
+  if ("problem" in checked) throw new Error(checked.problem);
+  expect(step.finish(checked.token)).toBe(true);
 }
 
 function acceptTell(record: RecordWithSteps, target: TellTarget, words: string) {
@@ -121,24 +135,27 @@ describe("a step's completion", () => {
   test("a manual finish stands only while the step is as its evidence check read it", () => {
     using demo = task();
     const record = demo.open();
-    record.openStep("tdd", { harness: "claude", id: "s" });
+    const first = record.openStep("tdd", { harness: "claude", id: "s" });
     const progress = record.progress("tdd");
-    expect(progress.checkEvidence()).toEqual({ problem: "its check did not pass: revision is missing" });
+    expect(progress.checkEvidence(first)).toEqual({ problem: "its check did not pass: revision is missing" });
     writeFileSync(join(demo.folder, "revision"), "");
 
-    const checked = progress.checkEvidence();
+    const checked = progress.checkEvidence(first);
     if ("problem" in checked) throw new Error(checked.problem);
     const other = demo.open();
     logObservation(demo.folder, "tdd", { event: "prompt", by: "person", session: "s" });
     expect(progress.finish(checked.token)).toBe(false);
     expect(other.step("tdd")?.status).toBe("open");
 
-    const again = progress.checkEvidence();
+    const again = progress.checkEvidence(first);
     if ("problem" in again) throw new Error(again.problem);
-    other.openStep("tdd", { harness: "claude", id: "s" });
+    const replacement = other.openStep("tdd", { harness: "claude", id: "s" });
     expect(progress.finish(again.token)).toBe(false);
 
-    const current = progress.checkEvidence();
+    progress.recordSession("s2", first);
+    expect(progress.checkEvidence(first)).toEqual({ problem: "it changed while its session ran" });
+    expect(demo.open().step("tdd")?.session?.id).toBe("s");
+    const current = progress.checkEvidence(replacement);
     if ("problem" in current) throw new Error(current.problem);
     expect(progress.finish(current.token)).toBe(true);
     expect(demo.open().step("tdd")).toMatchObject({ status: "done", session: { id: "s" } });
@@ -193,7 +210,8 @@ describe("a hold", () => {
     supervisedStep(runner, "research");
     const supervisor = demo.open().progress("research");
     const stale = supervisor.holdTarget();
-    runner.finishStep("research");
+    writeFileSync(join(demo.folder, "checked"), "");
+    finish(runner, "research");
     expect(() => supervisor.hold(stale.token, true)).toThrow("no longer the targeted open step");
     runner.openStep("research", { harness: "codex", id: "thread" }, { pane: PANE });
     expect(() => supervisor.hold(stale.token, true)).toThrow("no longer the targeted open step");
@@ -437,7 +455,7 @@ describe("tells", () => {
     expect(replacement.progress("tdd").answer("done-stop")).toEqual({ deferred: false });
     expect(() => acceptTell(record, target, words)).toThrow("already been confirmed");
 
-    replacement.finishStep("tdd");
+    finish(replacement, "tdd");
     replacement.openStep("tdd", { harness: "codex", id: "thread" }, { pane: PANE });
     expect(() => acceptTell(record, target, words)).toThrow("tdd changed.");
     expect(claimSubmission(record, target)).toBeUndefined();
@@ -499,5 +517,16 @@ describe("a runner starting on a step another runner left", () => {
     expect(demo.open().tellHistory("tdd")[0]).toMatchObject({ ref, turn: "the-turn" });
     const stored = JSON.parse(readFileSync(join(demo.folder, ".keylight.json"), "utf8"));
     expect(stored.tellAttempts[0]).toMatchObject({ ref, lostLaunch: true });
+  });
+});
+
+describe("a runner's steps", () => {
+  test("keep the workflow they began with when another process retargets the record", () => {
+    using demo = task();
+    const runner = demo.open();
+    supervisedStep(runner, "research");
+    expect(runner.progress("research").track({ sessionRunning: true }).do).toBe("wait");
+    demo.open().retarget({ workflow: "one" }, loadSettings(demo.configDir));
+    expect(runner.progress("research").track({ sessionRunning: true }).do).toBe("wait");
   });
 });

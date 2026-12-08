@@ -152,9 +152,12 @@ export interface SessionRun {
   /** The run's next step, if any. */
   next: string | undefined;
   ctx: RunContext;
-  /** The step's recorded session prepared for resuming, with `message` first and then the `notes` it takes. */
-  resumption(id: string, message: string, notes: string[]): PreparedSession & { message: string };
-  conclude(): Outcome;
+  /** The first message of a resumed session: `message`, then the `notes` it takes, then what the run adds. */
+  resumedMessage(id: string, message: string, notes: string[]): string;
+  /** The step's recorded session prepared for resuming with exactly `message` as its first message. */
+  prepareResumed(id: string, message: string): PreparedSession;
+  /** Concludes the occurrence the session ran in, once the session has ended. */
+  conclude(occurrence: string | undefined): Outcome;
 }
 
 /** What differs between a manual run and a supervised one. The loop and its steps never ask which it is. */
@@ -305,16 +308,22 @@ function printDryRun(cwd: string, session: PreparedSession) {
   console.log(`  ${prefix}${shellQuote(session.argv)}`);
 }
 
-function concludeStep(name: string, step: Step, ctx: RunContext, next: string | undefined): Outcome {
+function concludeStep(
+  name: string,
+  step: Step,
+  ctx: RunContext,
+  next: string | undefined,
+  occurrence: string | undefined,
+): Outcome {
   const progress = ctx.steps.step(name);
-  const checked = progress.checkEvidence();
+  const checked = progress.checkEvidence(occurrence);
   if ("problem" in checked) return { problem: checked.problem };
   const noteFor = next && noteTarget(name, ctx);
   const answer: Answer = asksPerson(step) ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" };
   // Left as started, so the next run resumes this session instead of moving on.
   if (answer.outcome === "open") return "open";
-  if (answer.note && noteFor) ctx.record.keepNote(noteFor, answer.note);
   if (!progress.finish(checked.token)) return { problem: "it changed while it was being confirmed" };
+  if (answer.note && noteFor) ctx.record.keepNote(noteFor, answer.note);
   // Stopping after the run's last step is where the run ends anyway.
   return answer.outcome === "done-stop" && !next ? "done" : answer.outcome;
 }
@@ -336,10 +345,10 @@ const manualRun: RunMode = {
     const startupProblem = sessionStartupProblem(session, io);
     if (startupProblem) return { problem: startupProblem };
     const progress = ctx.steps.step(name);
-    progress.open({ harness: launch.harness, id: session.id }, { taken: notes });
+    const occurrence = progress.open({ harness: launch.harness, id: session.id }, { taken: notes });
     const result = await HARNESSES[launch.harness].run(session, { ...io, log: () => logFile(ctx, name) });
-    if (result.id) progress.recordSession(result.id);
-    return result.problem ?? conclude();
+    if (result.id) progress.recordSession(result.id, occurrence);
+    return result.problem ?? conclude(occurrence);
   },
   afterStep: async () => "continue",
   stopped() {},
@@ -374,6 +383,12 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
     return "done";
   }
   const env = stepEnv(ctx, name);
+  const resumedMessage = (id: string, message: string, notes: string[]) => {
+    const first = [message, notesMessage(notes)].filter(Boolean).join("\n\n");
+    return mode.request({ ...target, resume: { id, message: first } }, step).resume?.message ?? "";
+  };
+  const prepareResumed = (id: string, message: string) =>
+    HARNESSES[launch.harness].prepare({ ...target, resume: { id, message } });
   return mode.runSession({
     name,
     step,
@@ -386,17 +401,9 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
     env,
     next: run.next,
     ctx,
-    resumption: (id, message, notes) => {
-      const resumed = mode.request(
-        {
-          ...target,
-          resume: { id, message: [message, notesMessage(notes)].filter(Boolean).join("\n\n") },
-        },
-        step,
-      );
-      return { ...HARNESSES[launch.harness].prepare(resumed), message: resumed.resume!.message ?? "" };
-    },
-    conclude: () => concludeStep(name, step, ctx, run.next),
+    resumedMessage,
+    prepareResumed,
+    conclude: (occurrence) => concludeStep(name, step, ctx, run.next, occurrence),
   });
 }
 
@@ -410,8 +417,9 @@ function runContext(config: Config, settings: Settings, options: RunOptions): Ru
     settings,
     { dryRun: options.dryRun },
   );
-  const steps = taskSteps(record, { task, settings });
-  return { repo, task, folder, config, settings, workflow: record.resolved(settings), record, steps };
+  const workflow = record.resolved(settings);
+  const steps = taskSteps(record, { task, settings, workflow });
+  return { repo, task, folder, config, settings, workflow, record, steps };
 }
 
 interface StepRange {

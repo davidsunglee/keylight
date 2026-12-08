@@ -77,16 +77,12 @@ export function open(
   });
 }
 
-/** The id of the session `open` started, once its harness reports it. */
-export function recordSession(ctx: StepContext, id: string) {
+/** The id of the session `open` started, once its harness reports it, while `occurrence` is still open. */
+export function recordSession(ctx: StepContext, id: string, occurrence: string | undefined) {
   ctx.change((stored) => {
     const step = stored.steps[ctx.name];
-    stored.steps[ctx.name] = {
-      ...step,
-      status: "open",
-      changedAt: now(),
-      ...(step?.session && { session: { ...step.session, id } }),
-    };
+    if (step?.status !== "open" || step.occurrence !== occurrence) return false;
+    stored.steps[ctx.name] = { ...step, changedAt: now(), ...(step.session && { session: { ...step.session, id } }) };
   });
 }
 
@@ -113,10 +109,18 @@ export function recordDerivedState(ctx: StepContext, state: StepState, token: St
   });
 }
 
-/** The evidence check for a manual run, before the person is asked. Finish with the token it returns. */
-export function checkEvidence(ctx: StepContext): { problem: string } | { token: StepToken } {
+/**
+ * The evidence check for a manual run's `occurrence`, before the person is
+ * asked. Finish with the token it returns.
+ */
+export function checkEvidence(
+  ctx: StepContext,
+  occurrence: string | undefined,
+): { problem: string } | { token: StepToken } {
   ctx.record.reload();
   const current = ctx.current();
+  if (current?.status !== "open" || current.occurrence !== occurrence)
+    return { problem: "it changed while its session ran" };
   const token = see(ctx.name, current, ctx.record.runner, ctx.log());
   const problem = ctx.missingEvidence(openedStep(ctx.configured().step, current));
   return problem ? { problem } : { token };

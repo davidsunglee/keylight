@@ -413,7 +413,7 @@ describe.serial("keylight task wait", () => {
       const { pane, since } = record.runner!;
       const occurrence = record.step(step)!.occurrence!;
       const target = { step, pane: pane!, since, occurrence, launch: "first", session };
-      record.progress(step).recordSession(session);
+      record.progress(step).recordSession(session, occurrence);
       const words = ["Check the fixture.", "Also cover the empty case."];
       const ids = words.map((text) => acceptTell(record, target, text));
       const { ref } = claimSubmission(record, target)!;
@@ -489,7 +489,7 @@ describe.serial("keylight task wait", () => {
     const record = supervisedTask(repo, rex);
     const runner = record.runner!;
     const pane = runner.pane!;
-    record.progress("research").recordSession("step-thread");
+    record.progress("research").recordSession("step-thread", record.step("research")!.occurrence);
     const target = {
       step: "research",
       occurrence: record.step("research")!.occurrence!,
@@ -572,7 +572,7 @@ describe.serial("keylight task wait", () => {
     const name = "research";
     const pane = record.runner!.pane!;
     const session = "thread";
-    record.progress(name).recordSession(session);
+    record.progress(name).recordSession(session, record.step(name)!.occurrence);
     const target = {
       step: name,
       occurrence: record.step(name)!.occurrence!,

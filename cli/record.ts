@@ -585,12 +585,13 @@ export class TaskRecord {
    * say why no note was kept.
    */
   keepNoteUnlessOpened(step: string, note: string): RecordedStep["status"] | undefined {
-    return this.change((stored) => {
-      const status = stored.steps[step]?.status;
-      if (status) return status;
+    let status: RecordedStep["status"] | undefined;
+    this.change((stored) => {
+      status = stored.steps[step]?.status;
+      if (status) return false;
       stored.notes = { ...stored.notes, [step]: [...notesIn(stored, step), note] };
-      return undefined;
     });
+    return status;
   }
 
   /** Records the pane `step`'s session has been reopened in. Nothing else about the task changes. */
