@@ -7,7 +7,6 @@ import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeClaudeTellDirectory, openClaudeTellDirectory } from "../claude-tell";
-import { eventReader, replayHook } from "../events";
 import {
   HARNESSES,
   LINEAR_TOOLS,
@@ -17,7 +16,9 @@ import {
   type SessionRequest,
   stepHarness,
 } from "../harness";
+import { replayHook } from "../hooks";
 import type { Launch, Step } from "../settings";
+import { eventReader } from "../step-progress";
 import { fakeHarness, scopedEnv, tempDir } from "./support";
 
 const CHECK = join(import.meta.dir, "check-harness.ts");

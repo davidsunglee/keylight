@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, eventReader } from "../events";
+import { appendEvent, eventReader } from "../step-progress";
 import { readRecord, stepRecords, valueAfter, writeRecord } from "./run-support";
 import { delivers, PAIR, SUPERVISOR, supervised } from "./supervised-support";
 import { atTerminal, eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";

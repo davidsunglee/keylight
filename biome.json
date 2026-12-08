@@ -85,7 +85,11 @@
                   },
                   {
                     "group": ["./harness"],
-                    "message": "Only the runner, its event log, task seeding, reopening a session, the wait and the status reach a harness."
+                    "message": "Only the runner, its hook handling, task seeding, reopening a session, the wait and the status reach a harness."
+                  },
+                  {
+                    "group": ["./step-progress/**", "../step-progress/**"],
+                    "message": "Reach the step progress module through its entrance only."
                   }
                 ]
               }
@@ -109,7 +113,11 @@
                   },
                   {
                     "group": ["./harness", "../harness"],
-                    "message": "Only the runner, its event log, task seeding, reopening a session, the wait and the status reach a harness."
+                    "message": "Only the runner, its hook handling, task seeding, reopening a session, the wait and the status reach a harness."
+                  },
+                  {
+                    "group": ["./step-progress/**", "../step-progress/**"],
+                    "message": "Reach the step progress module through its entrance only."
                   }
                 ]
               }
@@ -124,7 +132,7 @@
         "cli/supervised.ts",
         "cli/tell.ts",
         "cli/reopen.ts",
-        "cli/events.ts",
+        "cli/hooks.ts",
         "cli/start.ts",
         "cli/linear.ts",
         "cli/harness.ts",
@@ -141,6 +149,10 @@
                   {
                     "group": ["../viewer/**"],
                     "message": "Only the command tables and the viewer process reach the viewer."
+                  },
+                  {
+                    "group": ["./step-progress/**", "../step-progress/**"],
+                    "message": "Reach the step progress module through its entrance only."
                   }
                 ]
               }
@@ -170,7 +182,7 @@
       }
     },
     {
-      "includes": ["cli/record.ts", "cli/step-progress.ts", "cli/settings.ts", "cli/documents.ts"],
+      "includes": ["cli/record.ts", "cli/record-lock.ts", "cli/settings.ts", "cli/documents.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -184,13 +196,38 @@
                       "!../core/**",
                       "./*",
                       "!./record",
+                      "!./record-lock",
                       "!./step-progress",
                       "!./settings",
                       "!./documents",
                       "!./config",
                       "!./errors"
                     ],
-                    "message": "The task record, settings and documents depend only on each other, config, errors and core, so every entry point can share them."
+                    "message": "The task record, its lock, settings and documents depend only on each other, the step progress module's entrance, config, errors and core, so every entry point can share them."
+                  },
+                  {
+                    "group": ["./step-progress/**", "../step-progress/**"],
+                    "message": "Reach the step progress module through its entrance only."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["cli/step-progress/*.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../harness", "../rex", "../hooks", "../../viewer/**"],
+                    "message": "The step progress module never calls a harness or Rex."
                   }
                 ]
               }

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { withRecordLock } from "../../core/record-lock";
 import { ConfigError, TaskError } from "../errors";
 import { TaskRecord } from "../record";
+import { withRecordLock } from "../record-lock";
 import { loadSettings } from "../settings";
 import { tempDir } from "./support";
 
@@ -132,7 +132,7 @@ describe("TaskRecord", () => {
     using folder = tempDir();
     TaskRecord.create(folder.path, TARGET, settings);
     const script = `
-      const { withRecordLock } = await import(${JSON.stringify(join(import.meta.dir, "../../core/record-lock.ts"))});
+      const { withRecordLock } = await import(${JSON.stringify(join(import.meta.dir, "../record-lock.ts"))});
       withRecordLock(process.argv[1], () => {
         console.log("locked");
         Bun.sleepSync(60_000);

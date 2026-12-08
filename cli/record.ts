@@ -6,20 +6,31 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { withRecordLock } from "../core/record-lock";
+import { findDocument } from "./documents";
+import { ConfigError, TaskError } from "./errors";
+import { withRecordLock } from "./record-lock";
+import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings, type Step } from "./settings";
 import {
+  type AnswerOutcome,
   acknowledgeTellReport,
   applyObservations,
   attemptWords,
+  canAskForAnswer,
   checkResumeTurn,
   claimWaitingTells,
   decideAttempt,
   isTellObservation,
   nextTellReport,
+  type Opening,
   observeAttempt,
   observedAttempts,
+  openedStep,
   openOccurrence,
   resumeDigest,
+  type StepRecord,
+  type StepSession,
+  type StepState,
+  sameAnswer,
   type TellAttempt,
   type TellDecision,
   type TellHistory,
@@ -31,20 +42,6 @@ import {
   tellProgress,
   tellReport,
   tellStatus,
-} from "../core/tells";
-import { findDocument } from "./documents";
-import { ConfigError, TaskError } from "./errors";
-import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings, type Step } from "./settings";
-
-import {
-  type AnswerOutcome,
-  canAskForAnswer,
-  type Opening,
-  openedStep,
-  type StepRecord,
-  type StepSession,
-  type StepState,
-  sameAnswer,
   type WithdrawnDelivery,
 } from "./step-progress";
 
@@ -52,7 +49,6 @@ export {
   type AnswerOutcome,
   canAskForAnswer,
   openedStep,
-  type StepProgress,
   type StepRecord,
   type StepSession,
   type StepState,

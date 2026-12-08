@@ -8,7 +8,6 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FileSink } from "bun";
-import type { TellReceipt, TellTarget } from "../core/tells";
 import {
   CLAUDE_TELL_MOD,
   closeClaudeTellDirectory,
@@ -19,6 +18,7 @@ import {
 } from "./claude-tell";
 import { nativeProgramStatus } from "./rex";
 import type { Launch, Step } from "./settings";
+import type { HookObservation, StillRunning, TellReceipt, TellTarget } from "./step-progress";
 
 /** A new session's opening message: the skill to run, then the rest of the message in parts. */
 export interface Opening {
@@ -91,28 +91,6 @@ export type HookKind =
   | "tell-readiness"
   | "tell-start"
   | "tell-end";
-
-/** The background work a turn end lists: how much, and the sub-agents among it by id. */
-interface StillRunning {
-  background: number;
-  agents?: string[];
-}
-
-/** What a hook reports, in keylight's terms: the harness's payload read once, where it arrives. */
-export type HookObservation =
-  | { event: "tell-prompt"; session: string; ref: string; promptId: string }
-  | { event: "tell-drop"; session: string; ref: string; outcome: string }
-  | { event: "tell-gap"; session: string; turn: string }
-  | { event: "tell-start"; session: string; ref: string; turn: string; promptId?: string }
-  | { event: "tell-end"; session: string; turn: string; outcome: string }
-  /** A prompt reached the session: one the person typed, or one the harness wrote, such as a sub-agent's return. */
-  | { event: "prompt"; session?: string; by: "person" | "harness"; promptId?: string; turn?: string; ref?: string }
-  /** The session's turn ended, with this much background work still running, `agents` naming its sub-agents. */
-  | ({ event: "turn-end"; session?: string; turn?: string } & StillRunning)
-  /** A permission request appeared, or a tool call finished: `request` names the call, `agent` its sub-agent. */
-  | { event: "permission" | "tool-end"; session?: string; agent?: string; request: string }
-  /** The harness confirmed a human permission prompt. The id distinguishes repeated prompts. */
-  | { event: "permission-prompt"; session?: string; id: string };
 
 type TellReadiness = "idle" | "working" | "permission" | "question" | "unknown" | "unavailable";
 

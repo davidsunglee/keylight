@@ -7,8 +7,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eventReader, recordHook } from "../events";
+import { recordHook } from "../hooks";
 import { splitPane } from "../rex";
+import { eventReader } from "../step-progress";
 import type { Move } from "./fakes/harness";
 import { readRecord, statusFacts, stepRecords, writeRecord, writeWorkflows } from "./run-support";
 import { PAIR, SUPERVISOR, stillPending, supervised } from "./supervised-support";

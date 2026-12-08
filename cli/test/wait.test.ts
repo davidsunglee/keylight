@@ -4,9 +4,9 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, eventReader } from "../events";
 import type { StepState, TaskRecord } from "../record";
 import { loadSettings } from "../settings";
+import { appendEvent, eventReader } from "../step-progress";
 import { taskCondition } from "../wait";
 import { done, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
 import { stillPending } from "./supervised-support";

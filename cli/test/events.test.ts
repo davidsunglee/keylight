@@ -4,10 +4,10 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, eventReader, type StepEvent } from "../events";
 import { HARNESSES, type HookKind } from "../harness";
+import { appendEvent, eventReader, type StepEvent } from "../step-progress";
 import { writeRecord, writeWorkflows } from "./run-support";
-import { FIXTURES, keylight, pipedStdin, scopedEnv, tempDir, tempRepo } from "./support";
+import { FIXTURES, fakeRex, keylight, pipedStdin, scopedEnv, tempDir, tempRepo } from "./support";
 
 const kinds = (events: StepEvent[]) => events.map(({ event }) => event);
 
@@ -83,6 +83,26 @@ describe("keylight step event", () => {
       code: 1,
       stderr: "keylight: keylight step event is run by the hooks of a supervised step's session\n",
     });
+  });
+
+  test("a readiness check whose payload names no foreground turn reads the session's last prompt or turn end", async () => {
+    using folder = tempDir();
+    using _session = session(folder.path);
+    using _launch = scopedEnv({ KEYLIGHT_STEP_OCCURRENCE: "o1", KEYLIGHT_STEP_LAUNCH: "l1" });
+    using rex = fakeRex(folder.path);
+    const pane = rex.standIn();
+    rex.programStatus(pane, { app: "claude-code", state: "working" });
+    const readiness = async () => {
+      using _stdin = pipedStdin(JSON.stringify({ session_id: "s1", pane }));
+      return (await keylight("step", "event", "tell-readiness")).stdout;
+    };
+    expect(await readiness()).toBe("working\n");
+    const observed = { occurrence: "o1", launch: "l1", session: "s1" };
+    appendEvent(folder.path, "tdd", { event: "prompt", by: "person", ...observed });
+    appendEvent(folder.path, "tdd", { event: "prompt", by: "person", ...observed, session: "s2" });
+    expect(await readiness()).toBe("working\n");
+    appendEvent(folder.path, "tdd", { event: "turn-end", background: 0, ...observed });
+    expect(await readiness()).toBe("idle\n");
   });
 
   test("both harnesses name the session in session_id", () => {

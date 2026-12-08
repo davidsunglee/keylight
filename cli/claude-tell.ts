@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
-import type { TellReceipt, TellTarget } from "../core/tells";
+import type { TellReceipt, TellTarget } from "./step-progress";
 
 export const CLAUDE_TELL_MOD = join(import.meta.dir, "claude-tell-mod");
 
