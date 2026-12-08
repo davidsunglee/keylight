@@ -109,6 +109,13 @@ export function recordDerivedState(ctx: StepContext, state: StepState, token: St
   });
 }
 
+/** The step as the record now holds it, while `occurrence` is still its open one. */
+function stillOpen(ctx: StepContext, occurrence: string | undefined) {
+  ctx.record.reload();
+  const current = ctx.current();
+  return current?.status === "open" && current.occurrence === occurrence ? current : undefined;
+}
+
 /**
  * The evidence check for a manual run's `occurrence`, before the person is
  * asked. Finish with the token it returns.
@@ -117,13 +124,12 @@ export function checkEvidence(
   ctx: StepContext,
   occurrence: string | undefined,
 ): { problem: string } | { token: StepToken } {
-  ctx.record.reload();
-  const current = ctx.current();
-  if (current?.status !== "open" || current.occurrence !== occurrence)
-    return { problem: "it changed while its session ran" };
+  const current = stillOpen(ctx, occurrence);
+  if (!current) return { problem: "it changed while its session ran" };
   const token = see(ctx.name, current, ctx.record.runner, ctx.log());
   const problem = ctx.missingEvidence(openedStep(ctx.configured().step, current));
-  return problem ? { problem } : { token };
+  if (!problem) return { token };
+  return stillOpen(ctx, occurrence) ? { problem } : { problem: "it changed while its evidence was checked" };
 }
 
 function concludeIfCurrent(ctx: StepContext, token: StepToken, problem: string | null) {

@@ -74,7 +74,7 @@ async function acceptStepTell(
   const resolved = workflow.steps.find((candidate) => candidate.name === name);
   if (!resolved) throw new TaskError(`"${name}" is not a step of the ${workflow.workflow} workflow.`);
   if (!resolved.step.skill) throw new TaskError(`${name} is a code step and opens no session.`);
-  const step = record && taskSteps(record, { task, settings }).step(name);
+  const step = record && taskSteps(record, { task, settings, workflow }).step(name);
   const done = record?.isDone(name) ?? documentedSteps(folder, workflow, settings).includes(name);
   if (done) {
     if (!step?.recorded()?.session?.id) throw new TaskError(`${name} is done and has no recorded session to reopen.`);
