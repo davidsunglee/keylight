@@ -19,12 +19,10 @@ Commands here and in the host branches use `$SKILL`: this skill's directory, the
 
 ## Invoking host
 
-Before launching the first reviewer process, read the first matching host branch:
+Before launching the first reviewer process, read the host branch for the harness this session runs in:
 
-- When `test -n "${HUMANLAYER_SESSION_ID:-}"` succeeds, read [`BOUNDED-BASH-HOST.md`](BOUNDED-BASH-HOST.md).
-- Otherwise, from native Codex when the shell tool returns a resumable `session_id`, read [`CODEX-HOST.md`](CODEX-HOST.md).
-- Otherwise, from native Claude Code when Bash offers `run_in_background`, read [`CLAUDE-CODE-HOST.md`](CLAUDE-CODE-HOST.md).
-- Otherwise, when Bash has no resumable session handle, read [`BOUNDED-BASH-HOST.md`](BOUNDED-BASH-HOST.md). CodeLayer uses this branch even when its model is Codex.
+- Codex: [`CODEX-HOST.md`](CODEX-HOST.md)
+- Claude Code: [`CLAUDE-CODE-HOST.md`](CLAUDE-CODE-HOST.md)
 
 The selected branch governs process launch, waiting, and remediator dispatch for the whole loop. Return here after each host-specific action.
 

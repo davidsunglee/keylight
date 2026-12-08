@@ -1,4 +1,4 @@
-# Invoking the loop from native Claude Code
+# Invoking the loop from Claude Code
 
 Host branch for [`SKILL.md`](SKILL.md). Use these mechanics for the reviewer process and remediator dispatch; the main skill owns the loop's semantics and gates.
 
