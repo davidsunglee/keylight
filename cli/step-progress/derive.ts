@@ -1,6 +1,7 @@
 // What an open step's supervised session has done, worked out from its event
-// log. The runner keeps no state of its own: a runner that replaces another
-// reads the same log and reaches the same conclusion.
+// log and the step's entry in the task record. The runner keeps no state of its
+// own: a runner that replaces another reads the same log and record and reaches
+// the same conclusion.
 
 import { asksPerson, type Step } from "../settings";
 import type { StepEvent } from "./log";

@@ -1,6 +1,6 @@
 // The runner's tracking pass over an open step's supervised session. The runner
-// keeps no state of its own: a runner that replaces another reads the same log
-// and reaches the same conclusion.
+// keeps no state of its own: a runner that replaces another reads the same event
+// log and task record and reaches the same conclusion.
 
 import type { tellObservationMonitor } from "./hooks";
 import type { StepState, TaskRecord } from "./record";
