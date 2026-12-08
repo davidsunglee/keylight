@@ -26,7 +26,7 @@ The launcher uses Bun and the Codex configuration API to disable and verify inhe
 
 ## The pinned model
 
-Every round carries `-m gpt-6.2-sol -c model_reasoning_effort=high` on the command line. The pin is the point: `codex exec` otherwise inherits `~/.codex/config.toml`, which is shared with interactive Codex sessions and gets retuned for whatever they are doing. A review's depth is a property of the review, not of whatever the last session left in the config.
+Every round carries `-m gpt-6.1-sol -c model_reasoning_effort=high` on the command line. The pin is the point: `codex exec` otherwise inherits `~/.codex/config.toml`, which is shared with interactive Codex sessions and gets retuned for whatever they are doing. A review's depth is a property of the review, not of whatever the last session left in the config.
 
 Both flags are load-bearing. `high` is where the two axes find defects a cheaper effort walks past, and reviews compare across rounds — a round run at a different model or effort is not comparable to the one before it, so residuals and non-convergence stop meaning anything.
 
@@ -35,7 +35,7 @@ Keep the pin on both the round-1 command and the resume command. Each shell call
 `-c model_reasoning_effort=low` is for smoke-testing the plumbing, never for a round that reports findings. Confirm what actually ran by reading the header Codex prints to `codex.log`:
 
 ```
-model: gpt-6.2-sol
+model: gpt-6.1-sol
 reasoning effort: high
 ```
 

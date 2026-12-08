@@ -62,7 +62,7 @@ Round 1:
 
 ```bash
 sh "$SKILL/scripts/reviewer.sh" "$WORKTREE" \
-  -m gpt-6.2-sol -c model_reasoning_effort=high \
+  -m gpt-6.1-sol -c model_reasoning_effort=high \
   --output-schema "$SKILL/findings-schema.json" \
   -o "$ROUND/findings.json" \
   "Run the code-review skill.
@@ -77,7 +77,7 @@ Rounds 2+, against the id recorded last round:
 
 ```bash
 sh "$SKILL/scripts/reviewer.sh" "$WORKTREE" \
-  -m gpt-6.2-sol -c model_reasoning_effort=high \
+  -m gpt-6.1-sol -c model_reasoning_effort=high \
   --output-schema "$SKILL/findings-schema.json" \
   -o "$ROUND/findings.json" \
   resume "$THREAD_ID" \
