@@ -123,7 +123,8 @@ A step that has begun and is not finished; its session can be resumed or its evi
 _Avoid_: started, unfinished
 
 **Step occurrence**:
-One opening of a step. It keeps the same identity when the runner or session is replaced. Rerunning a completed step or starting it afresh creates another occurrence.
+One time a step opens. It keeps the same identity when the runner or session is replaced. Rerunning a completed step or starting it afresh creates another occurrence.
+_Avoid_: opening
 
 **Done step**:
 A step whose evidence was there and, for an interactive step, that the person confirmed complete.

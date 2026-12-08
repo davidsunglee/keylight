@@ -35,7 +35,6 @@ import { nextLine, shellQuote, stepAnswerCommand, stepOpenCommand, stepReleaseCo
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import {
   type AnswerOutcome,
-  eventReader,
   logObservation,
   NOT_STARTED_AFTER_MS,
   openedStep,
@@ -43,7 +42,6 @@ import {
   type RunnerAction,
   type StepState,
   type StepToken,
-  type StoredStep,
   scaled,
   type TaskStep,
   taskSteps,
@@ -67,9 +65,9 @@ const CLAIM_ABANDONED_MS = 30_000;
 
 /**
  * Whether a pane the record names is live, Rex asked about `seen` before the
- * record's lock is taken: a Rex call can outlast the age at which a lock
- * counts as abandoned. A pane recorded after `seen` was read has just taken
- * its place, so is live.
+ * record's lock is taken: every other writer of the task waits while the lock
+ * is held, so no call to Rex runs under it. A pane recorded after `seen` was
+ * read has just taken its place, so is live.
  */
 function paneLiveness(seen: string | undefined): (pane: string) => boolean {
   const seenAlive = seen !== undefined && isPaneAlive(seen);
@@ -331,7 +329,7 @@ function findOpenStep(config: Config, settings: Settings, named: string | undefi
       ? workflow && record?.supervisedStep(workflow)
       : workflow?.steps.find((s) => s.name === target);
   const progress = record && step && taskSteps(record, { task, settings, workflow }).step(step.name);
-  if (!record || !workflow || !step || !progress || progress.recorded()?.status !== "open")
+  if (!record || !workflow || !step || !progress || progress.status().is !== "open")
     throw new TaskError(`${task} has no open step${target ? ` named ${target}` : " to answer"}.`);
   return { task, folder, record, workflow, step, progress };
 }
@@ -376,7 +374,7 @@ export function setStepHold(
 ): number {
   const open = findOpenStep(config, settings, named, target);
   const { task, record, step, progress } = open;
-  const active = openedStep(step.step, progress.recorded());
+  const active = openedStep(step.step, progress.session());
   if (active.mode !== "headless") {
     const refusal = `${target} is interactive. Holds apply to autonomous steps.`;
     const canAnswer = asksPerson(active) && record.supervisedStep(open.workflow)?.name === target;
@@ -575,14 +573,14 @@ function openNextPane(ctx: RunContext, next: string, until: string, focus: boole
 function endedByPerson(ctx: RunContext, ended: string): boolean {
   const { steps } = ctx.workflow;
   const concluded = steps.slice(0, steps.findIndex(({ name }) => name === ended) + 1).flatMap(({ name, step }) => {
-    const record = step.skill ? ctx.steps.step(name).recorded() : undefined;
-    return record?.status === "done" ? [record] : [];
+    const status = step.skill ? ctx.steps.step(name).status() : undefined;
+    return status?.is === "done" ? [status] : [];
   });
-  const last = concluded.reduce<StoredStep | undefined>(
-    (latest, record) => (latest && latest.changedAt > record.changedAt ? latest : record),
+  const last = concluded.reduce<(typeof concluded)[number] | undefined>(
+    (latest, status) => (latest && latest.changedAt > status.changedAt ? latest : status),
     undefined,
   );
-  return last?.answer?.outcome === "done";
+  return last?.confirmed === "done";
 }
 
 const title = ({ ctx, name }: SessionRun) => `${ctx.task} · ${name}`;
@@ -625,9 +623,9 @@ async function runSession(run: SessionRun): Promise<Outcome> {
   const { name, launch, ctx, step } = run;
   const { record } = ctx;
   const progress = ctx.steps.step(name);
-  const previousLaunch = eventReader(ctx.folder, name)().findLast((event) => event.event === "launch");
-  const previousSession = progress.recorded()?.session;
-  if (previousLaunch?.launch && previousLaunch.directory && previousSession)
+  const previousLaunch = progress.lastLaunch();
+  const previousSession = progress.session();
+  if (previousLaunch?.directory && previousSession)
     HARNESSES[previousSession.harness].tellRuntime?.close(
       previousLaunch.launch,
       previousLaunch.directory,

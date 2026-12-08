@@ -77,11 +77,11 @@ async function acceptStepTell(
   const step = record && taskSteps(record, { task, settings, workflow }).step(name);
   const done = record?.isDone(name) ?? documentedSteps(folder, workflow, settings).includes(name);
   if (done) {
-    if (!step?.recorded()?.session?.id) throw new TaskError(`${name} is done and has no recorded session to reopen.`);
+    if (!step?.session()?.id) throw new TaskError(`${name} is done and has no recorded session to reopen.`);
     const command = stepReopenCommand(task, name);
     throw new TaskError(`${name} is done.\n${nextLine(command)}`);
   }
-  if (!record || !step || step.recorded()?.status !== "open") {
+  if (!record || !step || step.status().is !== "open") {
     const command = shellQuote(["keylight", "step", "note", "--task", task, `--step=${name}`, "TEXT"]);
     throw new TaskError(`${name} has not opened.\n${nextLine(command)}`);
   }
@@ -112,7 +112,7 @@ function checkResume(record: TaskRecord, task: string, name: string, step: Step,
 }
 
 async function acceptTell(record: TaskRecord, step: TaskStep, task: string, words: string) {
-  const route = step.tellRoute();
+  const route = step.tellTarget();
   if (route.via === "resume") {
     checkResume(record, task, step.name, route.step, route.launch, route.session);
     return { id: step.acceptTell(route.token, words), exited: true };

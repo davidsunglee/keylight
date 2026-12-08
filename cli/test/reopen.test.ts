@@ -5,9 +5,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { lendChange, TaskRecord } from "../record";
 import { done, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
 import { PAIR, SUPERVISOR, supervised } from "./supervised-support";
-import { claudeGrant, eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
+import { appendEvent, claudeGrant, eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
 
 const REOPENED =
   "keylight reopened this session for the person after its step was done. It is outside the run, so there is nothing to deliver. They ask:";
@@ -84,6 +85,32 @@ describe.serial("keylight step reopen", () => {
         "keylight: research's session is already open, in pane block:fake-1, so the request was not passed on: say it there.\n",
     });
     expect(rex.splits()).toHaveLength(1);
+  }, 30_000);
+
+  test("leaves a done step's tells as recorded, even where its log has since settled them", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using _fixture = supervised(repo);
+    researched(repo);
+    const folder = repo.folder("demo");
+    const at = new Date().toISOString();
+    const attempt = { ref: "a1", step: "research", occurrence: "o1", launch: "l1", session: "r1", tells: ["t1"] };
+    lendChange(TaskRecord.open(folder)!, (record: { tells?: object[]; tellAttempts?: object[] }) => {
+      record.tells = [{ id: "t1", at, text: "Add the cache.", step: "research", occurrence: "o1" }];
+      record.tellAttempts = [{ ...attempt, receipt: "queued", turn: "turn-1" }];
+    });
+    appendEvent(folder, "research", {
+      event: "tell-end",
+      session: "r1",
+      turn: "turn-1",
+      outcome: "ok",
+      occurrence: "o1",
+      launch: "l1",
+    });
+    const before = stored(repo);
+
+    expect((await keylight("step", "reopen", "research")).code).toBe(0);
+    expect(stored(repo)).toEqual({ ...before, reopened: { research: "block:fake-1" } });
+    expect((await statusFacts()).steps[1].tells[0]).toMatchObject({ ref: "a1", state: "turn ended" });
   }, 30_000);
 
   test("with a step running, opens below its pane, in the recorded harness when the profile names another", async () => {

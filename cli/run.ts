@@ -36,7 +36,7 @@ import {
   SKILLS_DIR,
   type Step,
 } from "./settings";
-import { type AnswerOutcome, type StoredStep, type TaskSteps, taskSteps } from "./step-progress";
+import { type AnswerOutcome, type RecordedSession, type TaskSteps, taskSteps } from "./step-progress";
 import { supervisedRun } from "./supervised";
 import { currentRepo, currentTask, LINK_DIR, type Repo, taskFolder } from "./task";
 import { setupWorktree } from "./worktree";
@@ -169,7 +169,8 @@ export interface RunMode {
   recovery: string;
   /** Whether a step's open session is resumed, rather than a new one started. */
   resumes(step: Step): boolean;
-  openedStep(configured: Step, previous: StoredStep | undefined): Step;
+  /** The step as this mode runs it, given the session it is recorded in. */
+  openedStep(configured: Step, session: RecordedSession | undefined): Step;
   /** The request with what this mode tells a session on top of the step's own message. */
   request(request: SessionRequest, step: Step): SessionRequest;
   /** From the session's launch until the step is concluded or left open. */
@@ -268,11 +269,12 @@ function resumedSession(
   entry: EntryMode,
   mode: RunMode,
 ) {
-  const previous = ctx.steps.step(name).recorded();
+  const progress = ctx.steps.step(name);
+  const session = progress.session();
   // Going back to a finished step means resuming its session: a new one would write a second document.
-  const open = previous?.status === "open" || entry === "revisit";
-  const resumes = mode.resumes(step) && open && entry !== "fresh" && previous?.session?.harness === launch.harness;
-  return resumes ? previous.session?.id : undefined;
+  const open = progress.status().is === "open" || entry === "revisit";
+  const resumes = mode.resumes(step) && open && entry !== "fresh" && session?.harness === launch.harness;
+  return resumes ? session.id : undefined;
 }
 
 function sessionRequest(
@@ -362,7 +364,7 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
 
   // For the notes kept since the record was last read, such as from the supervisor.
   ctx.record.reload();
-  const step = mode.openedStep(configured.step, run.entry === "fresh" ? undefined : ctx.steps.step(name).recorded());
+  const step = mode.openedStep(configured.step, run.entry === "fresh" ? undefined : ctx.steps.step(name).session());
   const resolved = { ...configured, step };
   const missing = step.in === "worktree" && !run.dryRun ? worktreeProblem(ctx.record) : null;
   if (missing) return missing;
@@ -443,8 +445,8 @@ function stepRange(ctx: RunContext, options: RunOptions): StepRange | null {
   }
   const end = options.until ? steps.indexOf(options.until) : steps.length - 1;
   const unfinished = ctx.record.nextStep(ctx.workflow);
-  const opening = options.supervised ? ctx.record.supervisedStep(ctx.workflow) : unfinished;
-  const next = opening && steps.indexOf(opening.name) <= end ? opening : unfinished;
+  const toOpen = options.supervised ? ctx.record.supervisedStep(ctx.workflow) : unfinished;
+  const next = toOpen && steps.indexOf(toOpen.name) <= end ? toOpen : unfinished;
   const first = options.from ?? next?.name;
   if (first === undefined) return null;
   const start = steps.indexOf(first);

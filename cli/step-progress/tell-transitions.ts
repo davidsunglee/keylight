@@ -7,12 +7,12 @@ import { TaskError } from "../errors";
 import { lendChange, lendSnapshot, processIsAlive, type RecordedRun, TaskRecord } from "../record";
 import type { Launch, Step } from "../settings";
 import type { StepContext } from "./context";
-import { type Derived, deriveStepState } from "./derive";
+import { deriveStepState, type StepDerivation } from "./derive";
 import { eventReader, type StepEvent } from "./log";
+import { freshAnswerKey } from "./questions";
 import {
   canAskForAnswer,
   now,
-  openedStep,
   type StepWithTellProgress,
   type StoredProgress,
   stepIn,
@@ -58,7 +58,8 @@ export interface SupervisorIdentity {
 export interface ClaimedTellReport {
   ref: string;
   outcome: TellOutcome;
-  freshAnswer: boolean;
+  /** The condition key of the fresh completion decision the report asks for, if it asks for one. */
+  freshAnswer?: string;
   choice?: { ref: string; words: string[] };
 }
 
@@ -77,7 +78,11 @@ function matchesTarget(stored: StoredProgress, run: RecordedRun, target: Accepta
 }
 
 /** The live session a tell would reach, from the step as read and what its log showed. */
-export function liveTell(ctx: StepContext, current: StepWithTellProgress | undefined, derived: Derived): LiveTell {
+export function liveTell(
+  ctx: StepContext,
+  current: StepWithTellProgress | undefined,
+  derived: StepDerivation,
+): LiveTell {
   const { name } = ctx;
   const runner = ctx.record.runner;
   const pane = runner?.pane;
@@ -95,17 +100,18 @@ export function liveTell(ctx: StepContext, current: StepWithTellProgress | undef
 }
 
 /**
- * `keylight step tell`: where a tell to the open step would go. A step whose
- * session exited with its delivery awaiting confirmation, or withdrawn, is
- * resumed; any other reaches its live session. Refused once it is confirmed.
+ * `keylight step tell`: where a tell to the open step would go, with the
+ * token its acceptance hands back after the caller's readiness check. A step
+ * whose session exited with its delivery awaiting confirmation, or withdrawn,
+ * is resumed; any other reaches its live session. Refused once it is confirmed.
  */
-export function tellRoute(ctx: StepContext): TellRoute {
+export function tellTarget(ctx: StepContext): TellRoute {
   const { name } = ctx;
   const current = ctx.current();
   if (current?.answer && current.answer.outcome !== "open") throw new TaskError(`${name} has already been confirmed.`);
   const configured = ctx.configured();
   const log = ctx.log();
-  const step = openedStep(configured.step, current);
+  const step = ctx.opened(current);
   const derived = deriveStepState(log.events, step, current);
   const runner = ctx.record.runner;
   const exited = derived.cleanExit;
@@ -134,7 +140,7 @@ function stillReady(
 ): boolean | WithdrawnDelivery {
   const seen = seenIn(token);
   const log = ctx.log();
-  const step = openedStep(ctx.configured().step, current);
+  const step = ctx.opened(current);
   if (seen.exited) {
     if (!logUnchanged(token, log)) return false;
     const latest = deriveStepState(log.events, step, current);
@@ -266,25 +272,6 @@ export function decideSubmission(ctx: StepContext, ref: string, action: TellDeci
   return result.message!;
 }
 
-/** The launches whose report files can still settle an unended submission attempt, for the harness side to replay. */
-export function unendedLaunches(ctx: StepContext) {
-  const events = ctx.log().events;
-  const launches = new Map<string, { launch: string; directory: string; occurrence: string }>();
-  for (const attempt of ctx.progress().tellAttempts ?? []) {
-    if (attempt.step !== ctx.name || attempt.endedAt || launches.has(attempt.launch)) continue;
-    const launch = events.findLast(
-      (e) => e.event === "launch" && e.occurrence === attempt.occurrence && e.launch === attempt.launch,
-    );
-    if (launch?.event === "launch" && launch.directory)
-      launches.set(attempt.launch, {
-        launch: attempt.launch,
-        directory: launch.directory,
-        occurrence: attempt.occurrence,
-      });
-  }
-  return [...launches.values()];
-}
-
 /** Claims a report for this wait, without keeping the record locked while it wakes the supervisor. */
 export function claimTellReport(
   record: TaskRecord,
@@ -299,15 +286,15 @@ export function claimTellReport(
     const report = attempt && tellReport(stored, attempt);
     if (!attempt || report?.outcome !== outcome) return false;
     const current = stepIn(stored, attempt.step);
-    const freshAnswer = Boolean(
+    const asksFreshAnswer =
       current?.freshAnswer &&
-        current.occurrence === attempt.occurrence &&
-        canAskForAnswer(current) &&
-        current.lastTell === attempt.tells.at(-1),
-    );
+      current.occurrence === attempt.occurrence &&
+      canAskForAnswer(current) &&
+      current.lastTell === attempt.tells.at(-1);
     stored.tellReporter = process.pid;
     const choice = report.decisionRef && { ref: report.decisionRef, words: attemptWords(stored, attempt) };
-    claimed = { ref, outcome, freshAnswer, ...(choice && { choice }) };
+    const freshAnswer = asksFreshAnswer ? freshAnswerKey(attempt.step, current.lastTell) : undefined;
+    claimed = { ref, outcome, ...(freshAnswer && { freshAnswer }), ...(choice && { choice }) };
   });
   return claimed;
 }
@@ -316,9 +303,8 @@ export function claimTellReport(
 export function finishTellReport(
   record: TaskRecord,
   { pane, session }: SupervisorIdentity,
-  { ref, outcome, choice }: ClaimedTellReport,
+  { ref, outcome, choice, freshAnswer }: ClaimedTellReport,
   delivered: boolean,
-  freshCondition?: string,
 ) {
   lendChange(record, (stored: StoredProgress, run) => {
     if (stored.tellReporter !== process.pid) return false;
@@ -329,7 +315,7 @@ export function finishTellReport(
     const decision = attempt && choice && { step: attempt.step, told: toldDecision(attempt, outcome) };
     run.toldSupervisor(pane, session, {
       ...(decision && { decision }),
-      ...(freshCondition && { condition: freshCondition }),
+      ...(freshAnswer && { condition: freshAnswer }),
     });
   });
 }

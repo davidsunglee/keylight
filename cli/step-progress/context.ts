@@ -7,7 +7,14 @@ import { missingEvidence, stepCwd } from "../evidence";
 import { lendChange, lendSnapshot, type RecordedRun, type TaskRecord } from "../record";
 import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "../settings";
 import { type LogRead, logReader } from "./log";
-import { type StepWithTellProgress, type StoredProgress, stepIn } from "./stored";
+import {
+  openedStep,
+  recordedSession,
+  type StepWithTellProgress,
+  type StoredProgress,
+  type StoredStep,
+  stepIn,
+} from "./stored";
 import { applyObservations, isTellObservation, observedAttempts } from "./tells";
 
 /** The task a step belongs to, with the settings its caller last gave and the workflow they resolve. */
@@ -65,6 +72,11 @@ export class StepContext {
     const step = workflow.steps.find((candidate) => candidate.name === this.name);
     if (!step) throw new TaskError(`"${this.name}" is not a step of the ${workflow.workflow} workflow.`);
     return step;
+  }
+
+  /** The step as configured, with the session mode `step` opened with while it is open. */
+  opened(step: StoredStep | undefined): Step {
+    return openedStep(this.configured().step, recordedSession(step));
   }
 
   /** What the step should have left behind and has not, or null when it is all there. ADR 0004. */

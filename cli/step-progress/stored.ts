@@ -96,10 +96,21 @@ export function canAskForAnswer(progress?: StepProgress): boolean {
   );
 }
 
-/** The step as configured, with the session mode it opened with while it is open. */
-export function openedStep(step: Step, record: StoredStep | undefined): Step {
-  const session = record?.status === "open" ? record.sessionMode : undefined;
-  return session ? { ...step, mode: session.mode, confirm: session.confirm } : step;
+/** The step's recorded session, with the session mode it opened with while the step is open. */
+export interface RecordedSession extends StepSession {
+  sessionMode?: StoredStep["sessionMode"];
+}
+
+export function recordedSession(step: StoredStep | undefined): RecordedSession | undefined {
+  if (!step?.session) return undefined;
+  const sessionMode = step.status === "open" ? step.sessionMode : undefined;
+  return { ...step.session, ...(sessionMode && { sessionMode }) };
+}
+
+/** The step as configured, with the session mode its open session opened with. */
+export function openedStep(step: Step, session: Pick<RecordedSession, "sessionMode"> | undefined): Step {
+  const opened = session?.sessionMode;
+  return opened ? { ...step, mode: opened.mode, confirm: opened.confirm } : step;
 }
 
 /** Step `name` with its tells' progress. An answer check whose process has gone no longer counts. */

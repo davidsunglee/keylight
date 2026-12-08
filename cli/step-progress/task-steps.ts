@@ -5,7 +5,17 @@
 import { lendSnapshot, type TaskRecord } from "../record";
 import type { ResolvedWorkflow, Settings } from "../settings";
 import { StepContext, type StepOwner } from "./context";
-import { type AnswerOutcome, recordedStep, type StepSession, type StepState, type StoredProgress } from "./stored";
+import {
+  lastLaunch,
+  type PermissionPrompt,
+  permissionPromptIn,
+  stepCondition,
+  stepFacts,
+  stepSession,
+  stepStatus,
+  unendedLaunches,
+} from "./questions";
+import type { AnswerOutcome, StepSession, StepState, StoredProgress } from "./stored";
 import {
   acceptTell,
   type ClaimedTellReport,
@@ -17,17 +27,9 @@ import {
   finishTellReport,
   recordReceipt,
   type SupervisorIdentity,
-  tellRoute,
-  unendedLaunches,
+  tellTarget,
 } from "./tell-transitions";
-import {
-  nextTellReport,
-  type TellDecision,
-  type TellOutcome,
-  type TellReceipt,
-  type TellTarget,
-  tellStatus,
-} from "./tells";
+import { nextTellReport, type TellDecision, type TellOutcome, type TellReceipt, type TellTarget } from "./tells";
 import type { StepToken } from "./token";
 import { recover, track } from "./tracking";
 import {
@@ -109,8 +111,9 @@ export class TaskStep {
     return deliver(this.ctx, by);
   }
 
-  tellRoute() {
-    return tellRoute(this.ctx);
+  /** Where a tell would go now, with the token to accept it by once the caller has checked the target is ready. */
+  tellTarget() {
+    return tellTarget(this.ctx);
   }
 
   acceptTell(token: StepToken, words: string, ready?: TellTarget) {
@@ -137,25 +140,37 @@ export class TaskStep {
     return decideSubmission(this.ctx, ref, action);
   }
 
+  /** Whether the step is absent, open or done, as this process last read the record. */
+  status() {
+    return stepStatus(this.ctx);
+  }
+
+  /** The step's recorded session, with the session mode it opened with while open. */
+  session() {
+    return stepSession(this.ctx);
+  }
+
+  lastLaunch() {
+    return lastLaunch(this.ctx);
+  }
+
+  /** What the supervisor needs to hear about the open step, from the state its runner cached. */
+  condition() {
+    return stepCondition(this.ctx);
+  }
+
+  facts() {
+    return stepFacts(this.ctx);
+  }
+
   unendedLaunches() {
     return unendedLaunches(this.ctx);
-  }
-
-  /** The step as recorded, with its tells' progress, its submission attempts reconciled first. */
-  recorded() {
-    this.ctx.reconcile();
-    return recordedStep(this.ctx.progress(), this.ctx.name);
-  }
-
-  /** Each tell for the step and how its latest submission attempt went. */
-  tellHistory() {
-    this.ctx.reconcile();
-    return tellStatus(this.ctx.progress(), this.ctx.name);
   }
 }
 
 /** The steps of one task, over one task record. */
 export class TaskSteps implements StepOwner {
+  private readonly contexts = new Map<string, StepContext>();
   private readonly handles = new Map<string, TaskStep>();
   private resolved?: ResolvedWorkflow;
 
@@ -185,11 +200,20 @@ export class TaskSteps implements StepOwner {
     this.resolved = workflow;
   }
 
+  private context(name: string): StepContext {
+    let ctx = this.contexts.get(name);
+    if (!ctx) {
+      ctx = new StepContext(this, name);
+      this.contexts.set(name, ctx);
+    }
+    return ctx;
+  }
+
   /** The same handle each time. Reads nothing. */
   step(name: string): TaskStep {
     let handle = this.handles.get(name);
     if (!handle) {
-      handle = new TaskStep(new StepContext(this, name));
+      handle = new TaskStep(this.context(name));
       this.handles.set(name, handle);
     }
     return handle;
@@ -200,21 +224,30 @@ export class TaskSteps implements StepOwner {
     const steps = new Set<string>();
     for (const attempt of lendSnapshot<StoredProgress>(this.record).tellAttempts ?? [])
       if (!attempt.endedAt) steps.add(attempt.step);
-    for (const name of steps) this.step(name).recorded();
+    for (const name of steps) this.context(name).reconcile();
     return nextTellReport(lendSnapshot<StoredProgress>(this.record));
+  }
+
+  /**
+   * The earliest confirmed permission prompt across the steps the record has
+   * opened that follows the one `reported` names for its step, even if its
+   * step has since moved on.
+   */
+  nextPermissionPrompt(reported: Readonly<Record<string, string>>): PermissionPrompt | undefined {
+    let earliest: PermissionPrompt | undefined;
+    for (const name of this.record.recordedSteps()) {
+      const next = permissionPromptIn(this.context(name).log().events, name, reported[name]);
+      if (next && (!earliest || next.at < earliest.at)) earliest = next;
+    }
+    return earliest;
   }
 
   claimTellReport(supervisor: SupervisorIdentity, ref: string, outcome: TellOutcome) {
     return claimTellReport(this.record, supervisor, ref, outcome);
   }
 
-  finishTellReport(
-    supervisor: SupervisorIdentity,
-    claimed: ClaimedTellReport,
-    delivered: boolean,
-    freshCondition?: string,
-  ) {
-    finishTellReport(this.record, supervisor, claimed, delivered, freshCondition);
+  finishTellReport(supervisor: SupervisorIdentity, claimed: ClaimedTellReport, delivered: boolean) {
+    finishTellReport(this.record, supervisor, claimed, delivered);
   }
 }
 

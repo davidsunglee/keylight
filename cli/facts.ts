@@ -35,7 +35,7 @@ interface StepFacts {
   launch?: string;
   /** The notes kept for the step that no session has taken, oldest first, a done step's included. */
   notes?: string[];
-  tells?: ReturnType<TaskStep["tellHistory"]>;
+  tells?: ReturnType<TaskStep["facts"]>["tells"];
   freshAnswer?: true;
 }
 
@@ -94,19 +94,18 @@ function stepFacts(
   problems: Set<string>,
 ) {
   const { name, step } = resolved;
-  const recorded = progress.recorded();
-  const facts: StepFacts = { step: name, status: recorded?.status ?? "not started" };
-  const state = recorded?.status === "open" ? recorded.state : undefined;
-  if (state) facts.state = state.is;
-  if (state?.is === "problem") facts.problem = state.problem;
+  const status = progress.status();
+  const { state, problem, freshAnswer, tells } = progress.facts();
+  const facts: StepFacts = { step: name, status: status.is === "absent" ? "not started" : status.is };
+  if (state) facts.state = state;
+  if (problem) facts.problem = problem;
   if (pane) facts.pane = paneFacts(pane, alive);
-  if (recorded) Object.assign(facts, documentFacts(step, record.folder, settings));
+  if (status.is !== "absent") Object.assign(facts, documentFacts(step, record.folder, settings));
   else facts.launch = launchLabel(resolved, record.folder, problems);
   const notes = record.notes(name);
   if (notes.length) facts.notes = notes;
-  const tells = progress.tellHistory();
   if (tells.length) facts.tells = tells;
-  if (recorded?.freshAnswer) facts.freshAnswer = true;
+  if (freshAnswer) facts.freshAnswer = true;
   return facts;
 }
 
@@ -145,7 +144,7 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
   const condition = unknown ? null : found;
   const running = record.runningStep(workflow);
   const problems = new Set<string>();
-  const progress = taskSteps(record, { task, settings });
+  const progress = taskSteps(record, { task, settings, workflow });
   const steps = workflow.steps.map((resolved) => {
     const pane = running?.name === resolved.name ? running.pane : undefined;
     return stepFacts(resolved, progress.step(resolved.name), pane, record, settings, alive, problems);

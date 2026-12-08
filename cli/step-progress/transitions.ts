@@ -12,7 +12,6 @@ import {
   type AnswerOutcome,
   concluded,
   now,
-  openedStep,
   type StepSession,
   type StepState,
   type StoredProgress,
@@ -127,7 +126,7 @@ export function checkEvidence(
   const current = stillOpen(ctx, occurrence);
   if (!current) return { problem: "it changed while its session ran" };
   const token = see(ctx.name, current, ctx.record.runner, ctx.log());
-  const problem = ctx.missingEvidence(openedStep(ctx.configured().step, current));
+  const problem = ctx.missingEvidence(ctx.opened(current));
   if (!problem) return { token };
   return stillOpen(ctx, occurrence) ? { problem } : { problem: "it changed while its evidence was checked" };
 }
@@ -158,7 +157,7 @@ export function finish(ctx: StepContext, token: StepToken): boolean {
  * problem is reported only while the conclusion still stands.
  */
 export function conclude(ctx: StepContext, token: StepToken) {
-  const problem = ctx.missingEvidence(openedStep(ctx.configured().step, ctx.current()));
+  const problem = ctx.missingEvidence(ctx.opened(ctx.current()));
   return concludeIfCurrent(ctx, token, problem);
 }
 
@@ -242,12 +241,11 @@ export function holdTarget(ctx: StepContext): { token: StepToken; pane?: string 
 /** Sets or clears the hold on the targeted occurrence of a headless step and records the state that results. */
 function changeHold(ctx: StepContext, occurrence: string | undefined, held: (run: RecordedRun) => boolean) {
   const { name } = ctx;
-  const configured = ctx.configured().step;
   return ctx.change((stored, run) => {
     const step = stored.steps[name];
     if (step?.status !== "open" || step.occurrence !== occurrence)
       throw new TaskError(`${name} is no longer the targeted open step.`);
-    const active = openedStep(configured, step);
+    const active = ctx.opened(step);
     if (active.mode !== "headless") throw new TaskError(`${name} is interactive.`);
     const hold = held(run);
     if (Boolean(step.heldAt) === hold) return false;
@@ -285,7 +283,7 @@ export function deliver(
   { session, occurrence, launch }: { session?: string; occurrence?: string; launch?: string },
 ) {
   const current = ctx.current();
-  const step = openedStep(ctx.configured().step, current?.occurrence === occurrence ? current : undefined);
+  const step = ctx.opened(current?.occurrence === occurrence ? current : undefined);
   const problem = ctx.missingEvidence(step);
   if (problem) return { problem };
   logObservation(ctx.folder, ctx.name, { event: "delivery", session, occurrence, launch });
