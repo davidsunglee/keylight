@@ -17,7 +17,6 @@
 import { join } from "node:path";
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { appendEvent, eventReader, recordHook, replayHook, tellAttemptReader, tellObservationMonitor } from "./events";
 import { missingEvidence, stepCwd } from "./evidence";
 import {
   currentSession,
@@ -29,6 +28,7 @@ import {
   startSession,
   stepHarness,
 } from "./harness";
+import { recordHook, replayHook, tellAttemptReader, tellObservationMonitor } from "./hooks";
 import {
   type AnswerOutcome,
   openedStep,
@@ -43,17 +43,10 @@ import { currentPane, isPaneAlive, type ProgramStatus, reportStatus, splitPane }
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
 import { nextLine, shellQuote, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
+import { appendEvent, type Derived, deriveStepState, eventReader, NOT_STARTED_AFTER_MS, scaled } from "./step-progress";
 import { currentRepo, currentTask, taskFolder } from "./task";
 import { submitWaitingTell } from "./tell";
-import {
-  type Derived,
-  deriveStepState,
-  NOT_STARTED_AFTER_MS,
-  PASS_INTERVAL_MS,
-  scaled,
-  type Tracked,
-  trackStep,
-} from "./track";
+import { PASS_INTERVAL_MS, type Tracked, trackStep } from "./track";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
 

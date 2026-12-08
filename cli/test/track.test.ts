@@ -2,10 +2,10 @@
 // at a given moment: the clock is an input, so each wait's boundary is exact.
 
 import { describe, expect, test } from "bun:test";
-import type { Observation, StepEvent } from "../events";
-import type { StepProgress } from "../record";
 import type { Step } from "../settings";
-import { deriveStepState } from "../track";
+import { deriveStepState } from "../step-progress/derive";
+import type { Observation, StepEvent } from "../step-progress/log";
+import type { StepProgress } from "../step-progress/stored";
 import { scopedEnv } from "./support";
 
 // The runner's waits, unscaled, stated apart from its own so a change to either fails here.

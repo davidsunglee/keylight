@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, eventReader, recordHook } from "../events";
+import { recordHook } from "../hooks";
+import { appendEvent, eventReader } from "../step-progress";
 import { loadClaudeMod } from "./claude-mod-support";
 import { readRecord, statusFacts, stepRecords, writeRecord } from "./run-support";
 import { delivers, PAIR, supervised } from "./supervised-support";

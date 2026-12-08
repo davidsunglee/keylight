@@ -1,5 +1,5 @@
-import type { tellProgress } from "../core/tells";
-import type { Launch, Step } from "./settings";
+import type { Launch, Step } from "../settings";
+import type { tellProgress } from "./tells";
 
 export interface StepSession {
   harness: Launch["harness"];

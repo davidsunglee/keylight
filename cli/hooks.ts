@@ -1,104 +1,18 @@
-// A step's event log: <task folder>/.keylight-events/<step>.jsonl, one short
-// JSON line per thing a supervised session's hooks, its delivery or its runner
-// observed. The runner and hold commands read the step's state, and the supervisor's wait
-// reads confirmed permission prompts. A line holds no prompt text or tool input.
+// Hook handling: `keylight step event`, the replay of a harness's report files
+// into the step's event log, and the runner's watch on a tell's turn.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { withRecordLock } from "../core/record-lock";
-import { type TellAttempt, tellReference } from "../core/tells";
 import { replayClaudeReports } from "./claude-tell";
-import { HARNESSES, type HookObservation, hookKinds, isHookKind, stepHarness } from "./harness";
+import { HARNESSES, hookKinds, isHookKind, stepHarness } from "./harness";
 import { TaskRecord } from "./record";
 import { nativeProgramStatus } from "./rex";
-
-export type Observation = { occurrence?: string; launch?: string } & (
-  | {
-      event: "launch";
-      session?: string;
-      pane?: string;
-      directory?: string;
-      /** The runner starts the session with a message. */
-      prompted: boolean;
-      resumed?: true;
-    }
-  | HookObservation
-  /** The session ran `keylight step deliver` with its evidence present. */
-  | { event: "delivery"; session?: string }
-  /** The session's harness exited. */
-  | { event: "exit"; session?: string; code: number }
-);
-
-export type StepEvent = Observation & { at: string };
-
-const EVENTS_DIR = ".keylight-events";
-
-const logFile = (folder: string, step: string) => join(folder, EVENTS_DIR, `${step}.jsonl`);
-
-function recordedOutcome(folder: string, step: string, outcome: Observation) {
-  if (outcome.event !== "tell-end" && outcome.event !== "tell-drop") return false;
-  return readEvents(folder, step).some((e) => {
-    if (e.occurrence !== outcome.occurrence || e.launch !== outcome.launch || e.session !== outcome.session)
-      return false;
-    if (e.event === "tell-end" && outcome.event === e.event) return outcome.turn === e.turn;
-    return e.event === "tell-drop" && outcome.event === e.event && outcome.ref === e.ref;
-  });
-}
-
-export function appendEvent(folder: string, step: string, observation: Observation) {
-  // A prompt and automatic completion must agree on which arrived first.
-  withRecordLock(folder, () => appendLockedEvent(folder, step, observation));
-}
-
-function appendLockedEvent(folder: string, step: string, observation: Observation) {
-  if (recordedOutcome(folder, step, observation)) return;
-  mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
-  appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
-}
-
-function parseLine(line: string): StepEvent | null {
-  try {
-    const event = JSON.parse(line) as StepEvent | null;
-    return typeof event?.event === "string" && typeof event.at === "string" ? event : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The step's events, oldest first. A line cut short or otherwise unreadable is skipped. */
-function readEvents(folder: string, step: string): StepEvent[] {
-  const file = logFile(folder, step);
-  if (!existsSync(file)) return [];
-  const events = readFileSync(file, "utf8")
-    .split("\n")
-    .map(parseLine)
-    .filter((event) => event !== null);
-  // Claude's classic prompt precedes the transcript row that identifies its author.
-  const prompts = new Map<string, Extract<StepEvent, { event: "prompt" }>>();
-  for (const e of events) {
-    if (e.event === "prompt" && e.promptId) prompts.set(e.promptId, e);
-    if ((e.event !== "tell-prompt" && e.event !== "tell-start") || !e.promptId) continue;
-    const prompt = prompts.get(e.promptId);
-    if (prompt && prompt.occurrence === e.occurrence && prompt.launch === e.launch && prompt.session === e.session)
-      prompt.by = "harness";
-  }
-  return events;
-}
-
-/**
- * The step's events as `readEvents` gives them, read again only when the log's
- * size has changed: a long step logs thousands of lines, and most passes find
- * nothing new.
- */
-export function eventReader(folder: string, step: string): () => StepEvent[] {
-  let size = -1;
-  let events: StepEvent[] = [];
-  return () => {
-    const now = existsSync(logFile(folder, step)) ? statSync(logFile(folder, step)).size : 0;
-    if (now !== size) [size, events] = [now, readEvents(folder, step)];
-    return events;
-  };
-}
+import {
+  appendEvent,
+  appendLockedEvent,
+  eventReader,
+  type StepEvent,
+  type TellAttempt,
+  tellReference,
+} from "./step-progress";
 
 /** Reads under the decision or claim's record lock, including reports still in the original launch directory. */
 export function tellAttemptReader(folder: string, step: string, read = eventReader(folder, step)) {
@@ -116,48 +30,6 @@ export function tellAttemptReader(folder: string, step: string, read = eventRead
         );
     }
     return read();
-  };
-}
-
-export interface PermissionPrompt {
-  step: string;
-  id: string;
-  at: string;
-  pane?: string;
-}
-
-function nextPermissionPrompt(events: StepEvent[], step: string, reported: string | undefined) {
-  const last = events.findIndex((event) => event.event === "permission-prompt" && event.id === reported);
-  let pane: string | undefined;
-  let occurrence: string | undefined;
-  for (const [index, event] of events.entries()) {
-    if (event.event === "launch") ({ pane, occurrence } = event);
-    if (index > last && event.event === "permission-prompt" && event.occurrence === occurrence)
-      return { step, id: event.id, at: event.at, pane };
-  }
-}
-
-export function stepEventReader(folder: string) {
-  const readers = new Map<string, ReturnType<typeof eventReader>>();
-  return (step: string) => {
-    let read = readers.get(step);
-    if (!read) {
-      read = eventReader(folder, step);
-      readers.set(step, read);
-    }
-    return read();
-  };
-}
-
-/** The next confirmed prompt in the task, even if its step has since moved on. */
-export function permissionPromptReader(read: ReturnType<typeof stepEventReader>) {
-  return (steps: string[], reported: Readonly<Record<string, string>>): PermissionPrompt | undefined => {
-    let earliest: PermissionPrompt | undefined;
-    for (const step of steps) {
-      const next = nextPermissionPrompt(read(step), step, reported[step]);
-      if (next && (!earliest || next.at < earliest.at)) earliest = next;
-    }
-    return earliest;
   };
 }
 

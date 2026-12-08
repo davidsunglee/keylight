@@ -9,11 +9,11 @@ import { splitFrontmatter } from "../core/frontmatter";
 import type { Config } from "./config";
 import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
-import { stepEventReader } from "./events";
 import { HARNESSES } from "./harness";
 import { documentedSteps, TaskRecord } from "./record";
 import { paneLivenessOnce } from "./rex";
 import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings, type Step } from "./settings";
+import { stepEventReader } from "./step-progress";
 import { currentRepo, currentTask, type StoredTask, storedTasks, taskFolder } from "./task";
 import { taskCondition } from "./wait";
 

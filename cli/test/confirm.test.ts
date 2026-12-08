@@ -6,7 +6,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eventReader, recordHook } from "../events";
+import { recordHook } from "../hooks";
+import { eventReader } from "../step-progress";
 import { loadClaudeMod } from "./claude-mod-support";
 import type { Move } from "./fakes/harness";
 import { done, readRecord, statusFacts, stepRecords, valueAfter, writeRecord, writeWorkflows } from "./run-support";

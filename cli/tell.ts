@@ -1,15 +1,16 @@
 import type { Config } from "./config";
 import { TaskError } from "./errors";
-import { eventReader, type StepEvent, tellAttemptReader } from "./events";
 import { stepCwd, stepEnv, worktreeProblem } from "./evidence";
 import { HARNESSES, sessionStartupProblem } from "./harness";
+import { tellAttemptReader } from "./hooks";
 import { documentedSteps, openedStep, TaskRecord } from "./record";
 import { isPaneAlive } from "./rex";
 import type { SessionRun } from "./run";
 import { nextLine, shellQuote, stepOpenCommand } from "./say";
 import { type Launch, type ResolvedStep, resolveWorkflow, type Settings, type Step } from "./settings";
+import { deriveStepState, eventReader, type StepEvent } from "./step-progress";
 import { currentRepo, currentTask, taskFolder } from "./task";
-import { deriveStepState, type Tracked } from "./track";
+import type { Tracked } from "./track";
 
 function changedTellTarget(
   event: StepEvent,

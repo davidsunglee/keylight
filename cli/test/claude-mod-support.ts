@@ -2,7 +2,7 @@
 // Reloaded instances share only the filesystem and the foreground session.
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { recordHook } from "../events";
+import { recordHook } from "../hooks";
 import type { Launch } from "./fakes/harness";
 
 interface Script {

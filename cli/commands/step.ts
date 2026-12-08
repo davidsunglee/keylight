@@ -159,7 +159,7 @@ ${nextLine("keylight step tell --help")}`,
       args: "<kind>",
       details: ["Reads the harness's hook payload on standard input."],
       run: async ({ positionals }) => {
-        const { recordHook } = await import("../events");
+        const { recordHook } = await import("../hooks");
         const result = recordHook(positionals[0] ?? "", await Bun.stdin.text(), process.env);
         if (typeof result === "string") throw new TaskError(result);
         if (result) console.log(result.output);

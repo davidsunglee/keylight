@@ -6,15 +6,15 @@
 import type { Config } from "./config";
 import { findDocument } from "./documents";
 import { TaskError } from "./errors";
-import { permissionPromptReader, stepEventReader } from "./events";
 import { currentSession } from "./harness";
 import { canAskForAnswer, openedStep, type StepState, TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
 import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "./settings";
+import { permissionPromptReader, scaled, stepEventReader } from "./step-progress";
 import { runnerTaken } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
-import { PASS_INTERVAL_MS, scaled } from "./track";
+import { PASS_INTERVAL_MS } from "./track";
 
 export interface Condition {
   /** Names the condition: what the record keeps once it is reported. */
