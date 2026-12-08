@@ -7,12 +7,20 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordHook } from "../hooks";
-import { eventReader } from "../step-progress";
 import { loadClaudeMod } from "./claude-mod-support";
 import type { Move } from "./fakes/harness";
 import { done, readRecord, statusFacts, stepRecords, valueAfter, writeRecord, writeWorkflows } from "./run-support";
 import { delivers, stillPending, supervised } from "./supervised-support";
-import { atTerminal, eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";
+import {
+  atTerminal,
+  eventReader,
+  eventually,
+  keylight,
+  scopedEnv,
+  spawnKeylight,
+  type TempRepo,
+  tempRepo,
+} from "./support";
 
 const TWO = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [tdd, structure-outline] }\n";
 const AWAITS = "tdd is delivered and awaits the person's confirmation: 03-tdd-demo.md.\n";

@@ -48,13 +48,21 @@ async function carryOver(invocation: Invocation, settings: Settings, workflow: s
       `--carry TASK and --through KIND go together: the task to carry documents from, and the last kind to carry.\n${nextLine("keylight task start --help")}`,
     );
   }
-  const [{ carriedDocuments }, { TaskRecord }, { resolveWorkflow }, { currentRepo, storedTaskFolder }] =
-    await Promise.all([import("../documents"), import("../record"), import("../settings"), import("../task")]);
+  const [{ carriedDocuments }, { TaskRecord }, { resolveWorkflow }, { taskSteps }, { currentRepo, storedTaskFolder }] =
+    await Promise.all([
+      import("../documents"),
+      import("../record"),
+      import("../settings"),
+      import("../step-progress"),
+      import("../task"),
+    ]);
   const folder = storedTaskFolder(currentRepo(), invocation.config, from);
   const record = TaskRecord.open(folder);
   // A task with no record was never run: its documents were written for the workflow being started.
   const { steps } = resolveWorkflow(settings, record?.workflow ?? workflow, record?.profile ?? settings.profile);
-  const source = { task: from, folder, steps: record ? withEarlierSteps(record, steps, settings) : steps };
+  const finishedAt = (name: string) =>
+    record?.isDone(name) ? taskSteps(record, { task: from, settings }).step(name).recorded()?.changedAt : undefined;
+  const source = { task: from, folder, steps: record ? withEarlierSteps(record, steps, settings, finishedAt) : steps };
   return { source, documents: carriedDocuments(source, through, settings) };
 }
 
@@ -63,9 +71,13 @@ async function carryOver(invocation: Invocation, settings: Settings, workflow: s
  * workflow placed where it finished it: before the first step not finished
  * by then.
  */
-function withEarlierSteps(record: TaskRecord, steps: ResolvedStep[], settings: Settings): CarrySource["steps"] {
+function withEarlierSteps(
+  record: TaskRecord,
+  steps: ResolvedStep[],
+  settings: Settings,
+  finishedAt: (name: string) => string | undefined,
+): CarrySource["steps"] {
   const placed: CarrySource["steps"] = [...steps];
-  const finishedAt = (name: string) => (record.isDone(name) ? record.step(name)?.changedAt : undefined);
   for (const name of record.doneSteps()) {
     const step = settings.steps[name];
     if (!step || steps.some((own) => own.name === name)) continue;

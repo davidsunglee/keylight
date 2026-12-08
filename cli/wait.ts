@@ -7,14 +7,23 @@ import type { Config } from "./config";
 import { findDocument } from "./documents";
 import { TaskError } from "./errors";
 import { currentSession } from "./harness";
-import { canAskForAnswer, openedStep, type StepState, TaskRecord } from "./record";
+import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
 import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "./settings";
-import { permissionPromptReader, scaled, stepEventReader } from "./step-progress";
+import {
+  canAskForAnswer,
+  openedStep,
+  PASS_INTERVAL_MS,
+  permissionPromptReader,
+  type StepState,
+  scaled,
+  stepEventReader,
+  type TaskSteps,
+  taskSteps,
+} from "./step-progress";
 import { runnerTaken } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
-import { PASS_INTERVAL_MS } from "./track";
 
 export interface Condition {
   /** Names the condition: what the record keeps once it is reported. */
@@ -32,8 +41,8 @@ function openStepCondition(
   settings: Settings,
   pane: string,
 ) {
-  const opening = record.step(name);
-  const { state = { is: "working" }, heldAt, problemAt } = opening ?? {};
+  const recorded = taskSteps(record, { task, settings }).step(name).recorded();
+  const { state = { is: "working" }, heldAt, problemAt } = recorded ?? {};
   const key = `${name}:${state.is}`;
   if (state.is === "problem")
     return {
@@ -41,7 +50,7 @@ function openStepCondition(
       line: `${name} stopped at a problem: ${state.problem}.`,
       next: stepOpenCommand(task),
     };
-  const canAsk = canAskForAnswer(opening);
+  const canAsk = canAskForAnswer(recorded);
   if (!canAsk && (state.is === "delivered" || state.is === "stalled")) return null;
   if (state.is === "delivered") return deliveryCondition(task, name, step, state.at, record.folder, settings);
   if (state.is === "permission") {
@@ -51,14 +60,14 @@ function openStepCondition(
       permissionPrompt: { step: name, id: state.request, pane },
     };
   }
-  if (opening?.freshAnswer && canAsk)
+  if (recorded?.freshAnswer && canAsk)
     return {
-      key: freshAnswerKey(name, opening.lastTell),
+      key: freshAnswerKey(name, recorded.lastTell),
       line: `${name} awaits the person's fresh completion decision.`,
       next: stepAnswerCommand(task),
     };
   const hold = state.is === "held" ? `:${heldAt}${state.delivered ? ":delivered" : ""}` : "";
-  return { key: key + hold, ...sessionCondition(task, name, openedStep(step, opening), state, pane) };
+  return { key: key + hold, ...sessionCondition(task, name, openedStep(step, recorded), state, pane) };
 }
 
 function deliveryCondition(task: string, name: string, step: Step, at: string, folder: string, settings: Settings) {
@@ -123,7 +132,7 @@ export function taskCondition(
   if (!current)
     return { key: `finished:${record.workflow}`, line: `${task}: the ${record.workflow} workflow is finished.` };
   const { name } = current;
-  const progress = record.step(name);
+  const progress = taskSteps(record, { task, settings }).step(name).recorded();
   const open = progress?.status === "open";
   if (open && running)
     return progress.changedAt < running.since ? null : openStepCondition(task, current, record, settings, running.pane);
@@ -212,9 +221,9 @@ function freshAnswerKey(step: string, tell?: string) {
   return `${step}:fresh-answer:${tell}`;
 }
 
-function reportTell(record: TaskRecord, waiter: Waiter, attempt: NonNullable<TaskRecord["nextTellReport"]>) {
+function reportTell(steps: TaskSteps, waiter: Waiter, attempt: NonNullable<ReturnType<TaskSteps["nextTellReport"]>>) {
   const { ref, step, tells, outcome } = attempt;
-  const claim = record.claimTellReport(waiter.pane, ref, outcome, waiter.session);
+  const claim = steps.claimTellReport(waiter, ref, outcome);
   if (!claim) return null;
   const fresh = claim.freshAnswer ? freshAnswerKey(step, tells.at(-1)) : undefined;
   let delivered = false;
@@ -235,7 +244,7 @@ function reportTell(record: TaskRecord, waiter: Waiter, attempt: NonNullable<Tas
     });
     return delivered ? 0 : 1;
   } finally {
-    record.finishTellReport(waiter.pane, claim, delivered, waiter.session, fresh);
+    steps.finishTellReport(waiter, claim, delivered, fresh);
   }
 }
 
@@ -249,8 +258,9 @@ function reportNextCondition(
   const supervisor = record?.supervisor;
   if (!record || !supervisor || !record.supervises(waiter.pane, waiter.session))
     throw notSupervising(waiter, supervisor?.pane);
-  const attempt = record.nextTellReport;
-  if (attempt) return reportTell(record, waiter, attempt);
+  const steps = taskSteps(record, { task: waiter.task, settings });
+  const attempt = steps.nextTellReport();
+  if (attempt) return reportTell(steps, waiter, attempt);
   const prompt = nextPrompt(record.recordedSteps(), record.permissionReports);
   if (prompt) return reportPermission(record, waiter, prompt);
   const condition = taskCondition(waiter.task, record, record.resolved(settings), settings, paneLivenessOnce());
@@ -289,7 +299,6 @@ export async function waitForTask(config: Config, settings: Settings, named: str
     const session = record?.supervisor?.session === undefined ? undefined : currentSession(process.env)?.key;
     const waiter = { task, pane, session };
     for (;;) {
-      record?.reconcileOutstandingTells(read);
       const reported = reportNextCondition(record, waiter, settings, nextPrompt);
       if (reported !== null) return reported;
       await Bun.sleep(scaled(PASS_INTERVAL_MS));

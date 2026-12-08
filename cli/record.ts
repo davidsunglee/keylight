@@ -9,60 +9,9 @@ import { join } from "node:path";
 import { findDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
 import { withRecordLock } from "./record-lock";
-import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings, type Step } from "./settings";
-import {
-  type AnswerOutcome,
-  acknowledgeTellReport,
-  applyObservations,
-  attemptWords,
-  canAskForAnswer,
-  checkResumeTurn,
-  claimWaitingTells,
-  decideAttempt,
-  isTellObservation,
-  nextTellReport,
-  type Opening,
-  observeAttempt,
-  observedAttempts,
-  openedStep,
-  openOccurrence,
-  resumeDigest,
-  type StepRecord,
-  type StepSession,
-  type StepState,
-  sameAnswer,
-  type TellAttempt,
-  type TellDecision,
-  type TellHistory,
-  type TellObservation,
-  type TellOutcome,
-  type TellReceipt,
-  type TellTarget,
-  tellMessage,
-  tellProgress,
-  tellReport,
-  tellStatus,
-  type WithdrawnDelivery,
-} from "./step-progress";
-
-export {
-  type AnswerOutcome,
-  canAskForAnswer,
-  openedStep,
-  type StepRecord,
-  type StepSession,
-  type StepState,
-  sameAnswer,
-} from "./step-progress";
+import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 
 const RECORD_FILE = ".keylight.json";
-
-interface ClaimedTellReport {
-  ref: string;
-  outcome: TellOutcome;
-  freshAnswer: boolean;
-  choice?: { ref: string; words: string[] };
-}
 
 /** The pane whose supervised runner drives the task, or, without a pane, one being opened since `since`. */
 export interface Runner {
@@ -91,18 +40,25 @@ export interface TaskWorktree {
   baseCommit: string;
 }
 
-interface Stored extends TellHistory {
+/** The fields of a step the task record reads. The step progress module owns the rest of the entry. */
+interface RecordedStep {
+  status: "open" | "done";
+  changedAt: string;
+  occurrence?: string;
+}
+
+/** The task record's typing of .keylight.json. Fields it does not name pass through each change untouched. */
+interface StoredTask {
   workflow: string;
   profile: string;
   checkout: string;
   taskWorktree?: TaskWorktree;
-  steps: Record<string, StepRecord>;
+  steps: Record<string, RecordedStep>;
   /** Each step's notes in the order given; a record written before notes accumulated holds one as a string. */
   notes?: Record<string, string[] | string>;
   runner?: Runner;
   lastSupervisedStep?: { name: string; occurrence?: string };
   supervisor?: Supervisor;
-  tellReporter?: number;
   /** The last confirmed permission prompt reported for each step, in its event log. */
   permissionReports?: Record<string, string>;
   /** The wait process delivering a permission alert to the supervisor. */
@@ -127,13 +83,13 @@ interface OpenOptions {
   dryRun?: boolean;
 }
 
-function readStored(folder: string): Stored | null {
+function readStored(folder: string): StoredTask | null {
   const file = join(folder, RECORD_FILE);
-  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Stored) : null;
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as StoredTask) : null;
 }
 
 /** Written beside the record and renamed over it, so a reader never sees half a file. */
-function writeStored(folder: string, stored: Stored) {
+function writeStored(folder: string, stored: StoredTask) {
   const file = join(folder, RECORD_FILE);
   const temporary = `${file}.${process.pid}.tmp`;
   writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`);
@@ -142,14 +98,14 @@ function writeStored(folder: string, stored: Stored) {
 
 const now = () => new Date().toISOString();
 
-function openSupervisedStep(stored: Stored): string | undefined {
+function openSupervisedStep(stored: StoredTask): string | undefined {
   const last = stored.lastSupervisedStep;
   if (!last?.name) return undefined;
   const step = stored.steps[last.name];
   return step?.status === "open" && step.occurrence === last.occurrence ? last.name : undefined;
 }
 
-function processIsAlive(pid: number | undefined): boolean {
+export function processIsAlive(pid: number | undefined): boolean {
   if (!pid) return false;
   try {
     process.kill(pid, 0);
@@ -175,44 +131,13 @@ function sameRecipient(
   return session === undefined ? isSupervisor(supervisor, pane, session) : supervisor?.session === session;
 }
 
-function notesIn(stored: Stored, step: string): string[] {
+function notesIn(stored: StoredTask, step: string): string[] {
   const notes = stored.notes?.[step];
   return typeof notes === "string" ? [notes] : [...(notes ?? [])];
 }
 
-function openingIn(stored: Stored, name: string): Opening | undefined {
-  let step = stored.steps[name];
-  if (step?.checkingAnswer && !processIsAlive(step.checkingAnswer)) step = { ...step, checkingAnswer: undefined };
-  if (step?.status !== "open" || !stored.tells?.length || !step.occurrence) return step;
-  return { ...step, ...tellProgress(stored, step.occurrence) };
-}
-
-function targetedOpening(stored: Stored, name: string, occurrence?: string) {
-  const current = openingIn(stored, name);
-  if (current?.status !== "open" || current.occurrence !== occurrence)
-    throw new TaskError(`${name} is no longer the targeted open step.`);
-  return current;
-}
-
-type AcceptanceTarget =
-  | TellTarget
-  | (Pick<TellTarget, "step" | "occurrence" | "session" | "launch"> & { pane?: never });
-
-function matchesTarget(stored: Stored, target: AcceptanceTarget) {
-  const step = stored.steps[target.step];
-  return (
-    openSupervisedStep(stored) === target.step &&
-    step?.occurrence === target.occurrence &&
-    step.session?.id === target.session &&
-    (!target.pane ||
-      (stored.runner?.step === target.step &&
-        stored.runner.pane === target.pane &&
-        stored.runner.since === target.since))
-  );
-}
-
 /** Removes from `step`'s notes those a session has taken, leaving any kept since they were read. */
-function dropTaken(stored: Stored, step: string, taken: string[]) {
+function dropTaken(stored: StoredTask, step: string, taken: string[]) {
   const waiting = notesIn(stored, step);
   for (const note of taken) {
     const at = waiting.indexOf(note);
@@ -223,9 +148,59 @@ function dropTaken(stored: Stored, step: string, taken: string[]) {
   stored.notes = Object.keys(notes).length ? notes : undefined;
 }
 
-function forgetReopened(stored: Stored, step: string) {
+function forgetReopened(stored: StoredTask, step: string) {
   const { [step]: _forgotten, ...others } = stored.reopened ?? {};
   stored.reopened = Object.keys(others).length ? others : undefined;
+}
+
+/** What the supervisor was told about a tell: the decision it was asked for, and the condition it now knows. */
+interface ToldSupervisor {
+  decision?: { step: string; told: string };
+  condition?: string;
+}
+
+/**
+ * The run a step belongs to, as the task record holds it on disk while one
+ * change has the lock. The step progress module changes a step through it
+ * wherever that changes the run too.
+ */
+export interface RecordedRun {
+  /** Absent in a manual run. */
+  readonly runner: Runner | undefined;
+  /** The step the runner last opened, while that occurrence is still open. */
+  openSupervisedStep(): string | undefined;
+  supervises(pane: string, session: string | undefined): boolean;
+  /** A step opened: the runner in `pane` moves onto it, the notes its session took go and any stop clears. */
+  stepOpened(
+    name: string,
+    occurrence: string | undefined,
+    by: { pane?: string; taken: string[]; newSession: boolean },
+  ): void;
+  /** Records what was told to the supervisor, while the same session still supervises. */
+  toldSupervisor(pane: string, session: string | undefined, told: ToldSupervisor): void;
+}
+
+function recordedRun(stored: StoredTask): RecordedRun {
+  return {
+    runner: stored.runner,
+    openSupervisedStep: () => openSupervisedStep(stored),
+    supervises: (pane, session) => isSupervisor(stored.supervisor, pane, session),
+    stepOpened(name, occurrence, { pane, taken, newSession }) {
+      if (newSession) forgetReopened(stored, name);
+      if (pane && stored.runner?.pane === pane) {
+        stored.runner.step = name;
+        stored.lastSupervisedStep = { name, occurrence };
+      }
+      dropTaken(stored, name, taken);
+      stored.stopped = undefined;
+    },
+    toldSupervisor(pane, session, { decision, condition }) {
+      const supervisor = stored.supervisor;
+      if (!sameRecipient(supervisor, pane, session)) return;
+      if (decision) supervisor.tellDecisions = { ...supervisor.tellDecisions, [decision.step]: decision.told };
+      if (condition) supervisor.told = condition;
+    },
+  };
 }
 
 /** Throws a ConfigError naming the workflow or profile the settings do not define. */
@@ -245,10 +220,18 @@ export function documentedSteps(folder: string, workflow: ResolvedWorkflow, sett
   return documented;
 }
 
+let change: <S, T>(record: TaskRecord, apply: (stored: S, run: RecordedRun) => T) => T;
+let snapshot: <S>(record: TaskRecord) => S;
+
 export class TaskRecord {
+  static {
+    change = (record, apply) => record.change((stored) => apply(stored as never, recordedRun(stored)));
+    snapshot = (record) => record.stored as never;
+  }
+
   private constructor(
     readonly folder: string,
-    private stored: Stored,
+    private stored: StoredTask,
     private readonly dryRun: boolean,
   ) {}
 
@@ -268,7 +251,12 @@ export class TaskRecord {
     { dryRun = false }: OpenOptions = {},
   ): TaskRecord | null {
     const resolved = checkTarget(settings, target);
-    const stored: Stored = { workflow: target.workflow, profile: target.profile, checkout: target.checkout, steps: {} };
+    const stored: StoredTask = {
+      workflow: target.workflow,
+      profile: target.profile,
+      checkout: target.checkout,
+      steps: {},
+    };
     for (const name of documentedSteps(folder, resolved, settings))
       stored.steps[name] = { status: "done", changedAt: now() };
     if (dryRun) return readStored(folder) ? null : new TaskRecord(folder, stored, dryRun);
@@ -322,12 +310,6 @@ export class TaskRecord {
     const worktree = this.stored.taskWorktree;
     if (!worktree) return "absent";
     return existsSync(worktree.path) ? "present" : "removed";
-  }
-
-  step(name: string): Opening | undefined {
-    const step = openingIn(this.stored, name);
-    // Older task records can still cache a hold inferred from prompts.
-    return step?.state?.is === "held" && !step.heldAt ? { ...step, state: undefined } : step;
   }
 
   get runner(): Runner | undefined {
@@ -384,9 +366,9 @@ export class TaskRecord {
   runningStep(workflow: ResolvedWorkflow): (ResolvedStep & { pane: string; since: string }) | undefined {
     const runner = this.stored.runner;
     if (!runner?.pane || runner.pane === this.stored.retained?.pane) return undefined;
-    const next = runner.step === undefined ? this.supervisedStep(workflow) : this.supervisedOpening(workflow);
+    const next = runner.step === undefined ? this.supervisedStep(workflow) : this.supervisedStepIn(workflow);
     if (!next || (runner.step !== undefined && runner.step !== next.name)) return undefined;
-    const driven = next.step.code !== undefined || this.step(next.name)?.status === "open";
+    const driven = next.step.code !== undefined || this.stored.steps[next.name]?.status === "open";
     return driven ? { ...next, pane: runner.pane, since: runner.since } : undefined;
   }
 
@@ -418,12 +400,12 @@ export class TaskRecord {
     return workflow.steps.find(({ name }) => !this.isDone(name));
   }
 
-  /** Resumes the supervised opening, or starts with the first unfinished step. */
+  /** Resumes the open supervised step, or starts with the first unfinished step. */
   supervisedStep(workflow: ResolvedWorkflow): ResolvedStep | undefined {
-    return this.supervisedOpening(workflow) ?? this.nextStep(workflow);
+    return this.supervisedStepIn(workflow) ?? this.nextStep(workflow);
   }
 
-  private supervisedOpening(workflow: ResolvedWorkflow): ResolvedStep | undefined {
+  private supervisedStepIn(workflow: ResolvedWorkflow): ResolvedStep | undefined {
     const last = openSupervisedStep(this.stored);
     return workflow.workflow === this.workflow ? workflow.steps.find(({ name }) => name === last) : undefined;
   }
@@ -441,59 +423,6 @@ export class TaskRecord {
     });
   }
 
-  /**
-   * Opens a step in a session, which takes the notes its opening carries, so a
-   * note reaches one session; a note kept since the session was prepared
-   * waits for the step's next one. Recovery keeps the open step's identity,
-   * answer and hold, even when it needs a different session.
-   */
-  openStep(
-    name: string,
-    session: StepSession,
-    {
-      continuing = false,
-      taken = [],
-      pane,
-      sessionMode,
-    }: { continuing?: boolean; taken?: string[]; pane?: string; sessionMode?: StepRecord["sessionMode"] } = {},
-  ) {
-    this.change((stored) => {
-      const previous = stored.steps[name];
-      if (
-        continuing &&
-        previous?.session &&
-        (previous.session.harness !== session.harness || previous.session.id !== session.id) &&
-        openingIn(stored, name)?.pendingTells
-      )
-        throw new TaskError(
-          `Resume ${name} with its recorded ${previous.session.harness} conversation to deliver its outstanding tells.`,
-        );
-      if (previous?.session?.id !== session.id) forgetReopened(stored, name);
-      const kept = continuing && previous?.status === "open" ? previous : undefined;
-      const occurrence = kept ? kept.occurrence : crypto.randomUUID();
-      stored.steps[name] = {
-        status: "open",
-        changedAt: now(),
-        session,
-        occurrence,
-        sessionMode: kept?.sessionMode ?? sessionMode,
-        answer: kept?.answer,
-        heldAt: kept?.heldAt,
-        freshAnswer: kept?.freshAnswer,
-        withdrawnDelivery: kept?.withdrawnDelivery,
-        checkingAnswer: kept?.checkingAnswer,
-        state: kept?.state,
-        problemAt: kept?.problemAt,
-      };
-      if (pane && stored.runner?.pane === pane) {
-        stored.runner.step = name;
-        stored.lastSupervisedStep = { name, occurrence };
-      }
-      dropTaken(stored, name, taken);
-      stored.stopped = undefined;
-    });
-  }
-
   /** Takes the notes a session of the open step `name` was resumed with; a note kept since they were read waits. */
   takeNotes(name: string, taken: string[]) {
     if (taken.length) this.change((stored) => dropTaken(stored, name, taken));
@@ -504,268 +433,6 @@ export class TaskRecord {
       this.change((stored) => {
         stored.notes = { ...stored.notes, [name]: [...notes, ...notesIn(stored, name)] };
       });
-  }
-
-  /** The id of the session `openStep` started, once its harness reports it. */
-  recordSession(name: string, id: string) {
-    this.changeStep(name, (step) => ({
-      ...step,
-      status: "open",
-      changedAt: now(),
-      ...(step?.session && { session: { ...step.session, id } }),
-    }));
-  }
-
-  recordState(name: string, state: StepState, observed?: StepRecord) {
-    this.change((stored) => {
-      const step = stored.steps[name];
-      if (
-        observed &&
-        (step?.heldAt !== observed.heldAt ||
-          step?.occurrence !== observed.occurrence ||
-          step?.withdrawnDelivery?.eventCount !== observed.withdrawnDelivery?.eventCount)
-      )
-        return false;
-      const problemAt = state.is === "problem" ? (stored.runner?.since ?? step?.problemAt ?? now()) : undefined;
-      stored.steps[name] = { status: "open", changedAt: now(), ...step, state, problemAt };
-    });
-  }
-
-  tellHistory(name: string) {
-    return tellStatus(this.stored, name);
-  }
-
-  acceptTell(target: AcceptanceTarget, words: string, stillReady: (opening: Opening) => boolean | WithdrawnDelivery) {
-    const id = crypto.randomUUID();
-    this.change((stored) => {
-      const ready = matchesTarget(stored, target) && stillReady(openingIn(stored, target.step)!);
-      if (!ready) throw new TaskError(`${target.step}'s opening changed. Check its status and try again.`);
-      const step = stored.steps[target.step]!;
-      if (step.answer && step.answer.outcome !== "open")
-        throw new TaskError(`${target.step} has already been confirmed.`);
-      if (typeof ready === "object") {
-        step.withdrawnDelivery = ready;
-        step.state = { is: "working" };
-      }
-      if (processIsAlive(step.checkingAnswer)) step.freshAnswer = true;
-      stored.tells ??= [];
-      stored.tells.push({ id, at: now(), step: target.step, occurrence: target.occurrence, text: words });
-    });
-    return id;
-  }
-
-  claimTellAttempt(
-    target: TellTarget,
-    readyEvents: (attempt?: TellAttempt) => TellObservation[] | undefined,
-    prepareResume?: (marked: string) => string,
-  ) {
-    let claimed: { ref: string; message: string } | undefined;
-    this.change((stored) => {
-      if (!matchesTarget(stored, target)) return false;
-      const previous = stored.tellAttempts?.findLast((a) => a.occurrence === target.occurrence);
-      const events = readyEvents(previous);
-      if (!events) return false;
-      const observed = observeAttempt(previous, events);
-      claimed = claimWaitingTells(stored, target, prepareResume);
-      return !!claimed || observed;
-    });
-    return claimed;
-  }
-
-  resolveTellAttempt(
-    name: string,
-    ref: string,
-    action: TellDecision,
-    readEvents: (attempt: TellAttempt) => TellObservation[],
-  ) {
-    let result!: ReturnType<typeof decideAttempt>;
-    this.change((stored) => {
-      const attemptRef = ref.replace(/\/2$/, "");
-      const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === attemptRef && attempt.step === name);
-      if (!attempt) throw new TaskError(`No tell attempt ${ref} was recorded for ${name}.`);
-      if (openOccurrence(stored, name) !== attempt.occurrence)
-        throw new TaskError(`Tell attempt ${ref} belongs to a previous opening of ${name}.`);
-      result = decideAttempt(attempt, ref, action, now(), readEvents(attempt));
-    });
-    if (result.problem) throw new TaskError(result.problem);
-    return result.message!;
-  }
-
-  tellReceipt(ref: string, result: TellReceipt, onlyIfMissing = false) {
-    this.change((stored) => {
-      const attempt = stored.tellAttempts?.find((a) => a.ref === ref);
-      if (!attempt || (onlyIfMissing && attempt.receipt)) return false;
-      Object.assign(attempt, result);
-    });
-  }
-
-  checkResumeTurn(ref: string, read: (attempt: TellAttempt) => TellObservation[]) {
-    this.change((stored) =>
-      checkResumeTurn(
-        stored.tellAttempts?.find((attempt) => attempt.ref === ref),
-        read,
-      ),
-    );
-  }
-
-  matchTell(
-    step: string,
-    occurrence: string,
-    launch: string,
-    session: string,
-    ref: string,
-    message: string,
-    origin?: (resumed: boolean) => boolean,
-  ) {
-    const attempt = this.stored.tellAttempts?.find(
-      (a) =>
-        a.ref === ref &&
-        a.step === step &&
-        a.occurrence === occurrence &&
-        a.launch === launch &&
-        a.session === session &&
-        !a.turn,
-    );
-    if (!attempt || (origin && !origin(!!attempt.resumeDigest))) return;
-    if (attempt.resumeDigest) return resumeDigest(message) === attempt.resumeDigest ? ref : undefined;
-    if (message === tellMessage(ref, attemptWords(this.stored, attempt))) return ref;
-  }
-
-  private reconciled = new Map<string, { events: TellObservation[]; count: number }>();
-
-  reconcileOutstandingTells(read: (name: string) => TellObservation[]) {
-    const steps = new Set<string>();
-    for (const attempt of this.stored.tellAttempts ?? []) if (!attempt.endedAt) steps.add(attempt.step);
-    for (const name of steps) this.reconcileTellEvents(name, read(name));
-  }
-
-  recoverTellAttempts(name: string, read: () => TellObservation[]) {
-    if (!this.stored.tellAttempts?.some((attempt) => attempt.step === name && !attempt.endedAt)) return;
-    this.change((stored) => {
-      applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, read()));
-      for (const attempt of stored.tellAttempts ?? []) {
-        if (attempt.step === name && !attempt.endedAt) attempt.lostLaunch = true;
-      }
-    });
-  }
-
-  reconcileTellEvents(name: string, events: TellObservation[]) {
-    const count = this.stored.tellAttempts?.length ?? 0;
-    if (!count) return;
-    const last = this.reconciled.get(name);
-    const sameAttempts = last?.count === count;
-    if (sameAttempts && last.events === events) return;
-    const from = sameAttempts && last.events.length < events.length ? last.events.length : 0;
-    this.reconciled.set(name, { events, count });
-    const evidence = events.slice(from).filter(isTellObservation);
-    if (!evidence.length) return;
-    const updates = observedAttempts(this.stored.tellAttempts, name, evidence);
-    if (updates.size) this.change((stored) => applyObservations(stored.tellAttempts, updates));
-  }
-
-  recordAnswer(
-    name: string,
-    outcome: AnswerOutcome,
-    readEvents: () => TellObservation[],
-    checkEvidence: () => string | null,
-  ) {
-    const occurrence = this.step(name)?.occurrence;
-    let observed: Opening | undefined;
-    let events: TellObservation[] | undefined;
-    let deferred = false;
-    this.change((stored) => {
-      events = readEvents();
-      applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, events));
-      observed = targetedOpening(stored, name, occurrence);
-      const step = stored.steps[name]!;
-      if (outcome === "open") {
-        step.answer = { outcome, at: now() };
-        if (!observed.pendingTells) step.freshAnswer = undefined;
-        step.checkingAnswer = undefined;
-      } else if (observed.pendingTells) {
-        step.freshAnswer = true;
-        step.answer = undefined;
-        deferred = true;
-      } else {
-        if (observed.checkingAnswer) throw new TaskError(`${name} already has an answer checking its evidence.`);
-        step.checkingAnswer = process.pid;
-      }
-    });
-    if (outcome === "open" || deferred) return deferred;
-    try {
-      const problem = checkEvidence();
-      this.change((stored) => {
-        const current = targetedOpening(stored, name, occurrence);
-        if (current.checkingAnswer !== process.pid || !sameAnswer(current.answer, observed?.answer))
-          throw new TaskError(`${name} already has a newer answer.`);
-        const step = stored.steps[name]!;
-        if (current.lastTell !== observed?.lastTell) {
-          step.freshAnswer = true;
-          step.answer = undefined;
-          deferred = true;
-        } else {
-          if (current.heldAt !== observed?.heldAt || readEvents() !== events)
-            throw new TaskError(`${name} changed while checking its evidence. Answer again for its current state.`);
-          if (problem) throw new TaskError(`${name} is not finished: ${problem}.`);
-          step.answer = { outcome, at: now() };
-          step.freshAnswer = undefined;
-        }
-        step.checkingAnswer = undefined;
-      });
-    } catch (error) {
-      this.change((stored) => {
-        if (stored.steps[name]?.checkingAnswer !== process.pid) return false;
-        stored.steps[name].checkingAnswer = undefined;
-      });
-      throw error;
-    }
-    return deferred;
-  }
-
-  setHold(
-    name: string,
-    occurrence: string | undefined,
-    settings: Settings,
-    liveRunner: Runner | undefined,
-    stateOf: (progress: StepRecord, step: Step) => StepState,
-  ): boolean {
-    let changed = false;
-    this.change((stored) => {
-      const step = stored.steps[name];
-      const workflow = resolveWorkflow(settings, stored.workflow, stored.profile);
-      const configured = workflow.steps.find((candidate) => candidate.name === name);
-      if (!configured || step?.status !== "open" || step.occurrence !== occurrence)
-        throw new TaskError(`${name} is no longer the targeted open step.`);
-      const active = openedStep(configured.step, step);
-      if (active.mode !== "headless") throw new TaskError(`${name} is interactive.`);
-      const runner = stored.runner;
-      if (
-        liveRunner &&
-        (runner?.pane !== liveRunner.pane ||
-          runner?.since !== liveRunner.since ||
-          runner?.step !== name ||
-          openSupervisedStep(stored) !== name)
-      )
-        throw new TaskError(`${name} has no live supervised runner.`);
-      if (Boolean(step.heldAt) === Boolean(liveRunner)) return false;
-      step.heldAt = liveRunner ? now() : undefined;
-      step.state = stateOf(openingIn(stored, name)!, active);
-      changed = true;
-    });
-    return changed;
-  }
-
-  finishStep(name: string, ready: (step: Opening | undefined) => boolean = () => true) {
-    this.change((stored) => {
-      const step = stored.steps[name];
-      if (!ready(openingIn(stored, name))) return false;
-      stored.steps[name] = {
-        status: "done",
-        changedAt: now(),
-        ...(step?.session && { session: step.session }),
-        ...(step?.answer && { answer: step.answer }),
-      };
-    });
   }
 
   /**
@@ -837,51 +504,6 @@ export class TaskRecord {
     return told;
   }
 
-  get nextTellReport() {
-    return nextTellReport(this.stored);
-  }
-
-  claimTellReport(pane: string, ref: string, outcome: TellOutcome, session?: string) {
-    let claimed: ClaimedTellReport | undefined;
-    this.change((stored) => {
-      const supervisor = stored.supervisor;
-      if (!isSupervisor(supervisor, pane, session) || processIsAlive(stored.tellReporter)) return false;
-      const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
-      const report = attempt && tellReport(stored, attempt);
-      if (!attempt || report?.outcome !== outcome) return false;
-      const opening = openingIn(stored, attempt.step);
-      const freshAnswer = Boolean(
-        opening?.freshAnswer &&
-          opening.occurrence === attempt.occurrence &&
-          canAskForAnswer(opening) &&
-          opening.lastTell === attempt.tells.at(-1),
-      );
-      stored.tellReporter = process.pid;
-      const choice = report.decisionRef && { ref: report.decisionRef, words: attemptWords(stored, attempt) };
-      claimed = { ref, outcome, freshAnswer, ...(choice && { choice }) };
-    });
-    return claimed;
-  }
-
-  finishTellReport(
-    pane: string,
-    { ref, outcome, choice }: ClaimedTellReport,
-    delivered: boolean,
-    session?: string,
-    freshCondition?: string,
-  ) {
-    this.change((stored) => {
-      const supervisor = stored.supervisor;
-      if (stored.tellReporter !== process.pid) return false;
-      stored.tellReporter = undefined;
-      if (!delivered) return;
-      const attempt = stored.tellAttempts?.find((attempt) => attempt.ref === ref);
-      const recipient = sameRecipient(supervisor, pane, session) ? supervisor : undefined;
-      if (attempt) acknowledgeTellReport(attempt, outcome, choice ? recipient : undefined);
-      if (freshCondition && recipient) recipient.told = freshCondition;
-    });
-  }
-
   /** Claims one outstanding prompt for this wait, without keeping the record locked while it wakes the supervisor. */
   claimPermissionReport(pane: string, step: string, id: string, session?: string): boolean {
     const previous = this.permissionReports[step];
@@ -950,16 +572,24 @@ export class TaskRecord {
     });
   }
 
-  /**
-   * Adds a note for the next session of `step`, after any already waiting for
-   * it. `blocked` sees the step as it is under the lock and returns why it
-   * takes no note, which is thrown as a TaskError.
-   */
-  keepNote(step: string, note: string, blocked: (recorded: StepRecord | undefined) => string | null = () => null) {
+  /** Adds a note for the next session of `step`, after any already waiting for it. */
+  keepNote(step: string, note: string) {
     this.change((stored) => {
-      const why = blocked(stored.steps[step]);
-      if (why) throw new TaskError(why);
       stored.notes = { ...stored.notes, [step]: [...notesIn(stored, step), note] };
+    });
+  }
+
+  /**
+   * Adds a note for the next session of `step` unless, under the lock, the step
+   * has opened, and returns its status then, open or done, for the caller to
+   * say why no note was kept.
+   */
+  keepNoteUnlessOpened(step: string, note: string): RecordedStep["status"] | undefined {
+    return this.change((stored) => {
+      const status = stored.steps[step]?.status;
+      if (status) return status;
+      stored.notes = { ...stored.notes, [step]: [...notesIn(stored, step), note] };
+      return undefined;
     });
   }
 
@@ -970,26 +600,31 @@ export class TaskRecord {
     });
   }
 
-  private changeStep(name: string, update: (step: StepRecord | undefined) => StepRecord) {
-    this.change((stored) => {
-      stored.steps[name] = update(stored.steps[name]);
-    });
-  }
-
   /**
    * Applies one change to the record as it is on disk, holding the lock, so a
    * change another process made meanwhile is kept. A change that throws writes
-   * nothing. Returning false leaves the record as read.
+   * nothing. Returning false leaves the record as read. Returns what the
+   * change returned.
    */
-  private change<T>(apply: (stored: Stored) => T) {
-    if (this.dryRun) {
-      apply(this.stored);
-      return;
-    }
-    withRecordLock(this.folder, () => {
+  private change<T>(apply: (stored: StoredTask) => T): T {
+    if (this.dryRun) return apply(this.stored);
+    return withRecordLock(this.folder, () => {
       const stored = structuredClone(readStored(this.folder) ?? this.stored);
-      if (apply(stored) !== false) writeStored(this.folder, stored);
+      const result = apply(stored);
+      if (result !== false) writeStored(this.folder, stored);
       this.stored = stored;
+      return result;
     });
   }
 }
+
+/**
+ * One locked change on the task record as it is on disk, for the step
+ * progress module, which types the record its own way. A change returning
+ * false writes nothing. It never appends to an event log or starts another
+ * change, since the lock is not re-entrant.
+ */
+export const lendChange = change;
+
+/** This process's snapshot of the task record, for the step progress module's questions. */
+export const lendSnapshot = snapshot;

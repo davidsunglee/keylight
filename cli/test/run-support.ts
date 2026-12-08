@@ -2,8 +2,9 @@
 
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type StepRecord, type StepSession, TaskRecord } from "../record";
-import { loadSettings } from "../settings";
+import { lendChange, TaskRecord } from "../record";
+import { loadSettings, type Settings } from "../settings";
+import { type StepState, type StoredStep, type TaskStep, type TaskSteps, taskSteps } from "../step-progress";
 import type { Launch } from "./fakes/harness";
 import { keylight, type TempRepo } from "./support";
 
@@ -14,14 +15,66 @@ export const banners = (stdout: string) =>
     .filter((line) => line.startsWith("▸ "));
 export const stepOf = (launch: Launch) => launch.env.KEYLIGHT_STEP;
 export const valueAfter = (launch: Launch, flag: string) => launch.argv[launch.argv.indexOf(flag) + 1] ?? "";
-export function readRecord(repo: TempRepo, task = "demo"): TaskRecord {
+
+/** The step reads and setters the tests seed and assert through, beside the record's own members. */
+interface StepFixtures {
+  /** The task's steps through the step progress module. */
+  steps(): TaskSteps;
+  progress(name: string): TaskStep;
+  /** The step as recorded, with its tells' progress. */
+  step(name: string): ReturnType<TaskStep["recorded"]>;
+  tellHistory(name: string): ReturnType<TaskStep["tellHistory"]>;
+  /** Opens the step through the step progress module, as a run does. */
+  openStep(name: string, ...opening: Parameters<TaskStep["open"]>): string | undefined;
+  /** Seeds the step as done, with no evidence check: a test-only shortcut. */
+  finishStep(name: string): void;
+  /** Seeds the open step's cached state, as if its runner had derived it: a test-only shortcut. */
+  recordState(name: string, state: StepState): void;
+}
+
+export type RecordWithSteps = TaskRecord & StepFixtures;
+
+type SeededRecord = { steps: Record<string, StoredStep> };
+
+/** `record` with the step fixtures, over the step progress module for the task `task` resolved by `settings`. */
+export function withSteps(record: TaskRecord, settings: Settings, task = "demo"): RecordWithSteps {
+  const steps = () => taskSteps(record, { task, settings });
+  const step = (name: string) => steps().step(name);
+  const now = () => new Date().toISOString();
+  const fixtures: StepFixtures = {
+    steps,
+    progress: step,
+    step: (name) => step(name).recorded(),
+    tellHistory: (name) => step(name).tellHistory(),
+    openStep: (name, ...opening) => step(name).open(...opening),
+    finishStep: (name) =>
+      lendChange(record, (stored: SeededRecord) => {
+        const { session, answer } = stored.steps[name] ?? {};
+        stored.steps[name] = {
+          status: "done",
+          changedAt: now(),
+          ...(session && { session }),
+          ...(answer && { answer }),
+        };
+      }),
+    recordState: (name, state) =>
+      lendChange(record, (stored: SeededRecord, run) => {
+        const recorded = stored.steps[name];
+        const problemAt = state.is === "problem" ? (run.runner?.since ?? recorded?.problemAt ?? now()) : undefined;
+        stored.steps[name] = { status: "open", changedAt: now(), ...recorded, state, problemAt };
+      }),
+  };
+  return Object.assign(record, fixtures);
+}
+
+export function readRecord(repo: TempRepo, task = "demo"): RecordWithSteps {
   const record = TaskRecord.open(repo.folder(task));
   if (!record) throw new Error(`task ${task} has no record`);
-  return record;
+  return withSteps(record, loadSettings(repo.configDir), task);
 }
 
 /** Each step of the task's workflow with what `read` finds for it, leaving out the steps it finds nothing for. */
-function byStep<T>(repo: TempRepo, task: string, read: (record: TaskRecord, step: string) => T | undefined) {
+function byStep<T>(repo: TempRepo, task: string, read: (record: RecordWithSteps, step: string) => T | undefined) {
   const record = readRecord(repo, task);
   const found: Record<string, T> = {};
   for (const { name } of record.resolved(loadSettings(repo.configDir)).steps) {
@@ -40,8 +93,8 @@ export const notesOf = (repo: TempRepo, task = "demo") =>
 
 interface StepFixture {
   /** Done unless given. */
-  status?: StepRecord["status"];
-  harness?: StepSession["harness"];
+  status?: StoredStep["status"];
+  harness?: NonNullable<StoredStep["session"]>["harness"];
   session?: string;
 }
 
@@ -59,7 +112,8 @@ export function writeRecord(repo: TempRepo, steps: Record<string, StepFixture>, 
   const profile = more.profile ?? loaded.profile;
   const settings = loaded.profiles[profile] ? loaded : { ...loaded, profiles: { ...loaded.profiles, [profile]: {} } };
   const workflow = more.workflow ?? "design";
-  const record = TaskRecord.create(repo.folder("demo"), { workflow, profile, checkout: repo.checkout }, settings)!;
+  const created = TaskRecord.create(repo.folder("demo"), { workflow, profile, checkout: repo.checkout }, settings)!;
+  const record = withSteps(created, settings);
   for (const [name, { status = "done", harness, session }] of Object.entries(steps)) {
     if (harness || status === "open") record.openStep(name, { harness: harness ?? "claude", id: session });
     if (status === "done") record.finishStep(name);

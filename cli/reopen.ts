@@ -11,6 +11,7 @@ import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce, splitPane } from "./rex";
 import { nextLine } from "./say";
 import { type Launch, resolveStep, type Settings, type Step } from "./settings";
+import { taskSteps } from "./step-progress";
 import { paneEnv } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
 
@@ -70,6 +71,10 @@ function checkStartup(prepared: PreparedSession, cwd: string, vars: Record<strin
   if (problem) throw new TaskError(problem);
 }
 
+function recordedStep(record: TaskRecord | null, task: string, settings: Settings, name: string) {
+  return record ? taskSteps(record, { task, settings }).step(name).recorded() : undefined;
+}
+
 /**
  * `keylight step reopen`: resumes a step's recorded session in a pane below
  * the running step's, or to the right of this one when no step is running,
@@ -88,7 +93,8 @@ export function reopenStep(
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
   const record = TaskRecord.open(folder);
-  const session = record?.step(name)?.session;
+  const recorded = recordedStep(record, task, settings, name);
+  const session = recorded?.session;
   const step = Object.hasOwn(settings.steps, name) ? settings.steps[name] : undefined;
   if (!record || !session?.id || !step) throw new TaskError(`${task} has no recorded session of "${name}" to reopen.`);
 
@@ -106,7 +112,7 @@ export function reopenStep(
     console.log(`${name}'s session is already open, in pane ${open}.`);
     return 0;
   }
-  if (record.step(name)?.status === "open")
+  if (recorded?.status === "open")
     throw new TaskError(`${name} is open, and its runner resumes its session.\n${nextLine("keylight step open")}`);
   checkWorktree(record, name, step);
 

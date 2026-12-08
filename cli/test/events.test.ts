@@ -5,9 +5,19 @@ import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HARNESSES, type HookKind } from "../harness";
-import { appendEvent, eventReader, type StepEvent } from "../step-progress";
+import type { StepEvent } from "../step-progress/log";
 import { writeRecord, writeWorkflows } from "./run-support";
-import { FIXTURES, fakeRex, keylight, pipedStdin, scopedEnv, tempDir, tempRepo } from "./support";
+import {
+  appendEvent,
+  eventReader,
+  FIXTURES,
+  fakeRex,
+  keylight,
+  pipedStdin,
+  scopedEnv,
+  tempDir,
+  tempRepo,
+} from "./support";
 
 const kinds = (events: StepEvent[]) => events.map(({ event }) => event);
 

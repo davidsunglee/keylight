@@ -9,11 +9,10 @@ import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordHook } from "../hooks";
 import { splitPane } from "../rex";
-import { eventReader } from "../step-progress";
 import type { Move } from "./fakes/harness";
 import { readRecord, statusFacts, stepRecords, writeRecord, writeWorkflows } from "./run-support";
 import { PAIR, SUPERVISOR, stillPending, supervised } from "./supervised-support";
-import { eventually, type FakeRex, keylight, spawnKeylight, tempRepo } from "./support";
+import { eventReader, eventually, type FakeRex, keylight, spawnKeylight, tempRepo } from "./support";
 
 const STEP = "research-questions";
 const DOCUMENT = { "01-research-questions-demo.md": "# Questions\n" };

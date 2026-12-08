@@ -2,15 +2,15 @@
 // this process against a record the test writes, with no runner running.
 
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { StepState, TaskRecord } from "../record";
 import { loadSettings } from "../settings";
-import { appendEvent, eventReader } from "../step-progress";
+import type { StepState, TellTarget } from "../step-progress";
 import { taskCondition } from "../wait";
-import { done, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
+import { done, type RecordWithSteps, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
 import { stillPending } from "./supervised-support";
 import {
+  appendEvent,
   eventually,
   fakeHarness,
   fakeRex,
@@ -23,6 +23,27 @@ import {
 
 const TWO = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [research, tdd] }\n";
 const SUPERVISOR = "block:me";
+
+/** Holds the step for its runner's pane, as `keylight step hold` does once Rex finds the pane alive. */
+function hold(record: RecordWithSteps, name: string) {
+  const step = record.progress(name);
+  const { token, pane } = step.holdTarget();
+  return step.hold(token, pane !== undefined);
+}
+
+/** Accepts a tell for the live session `target`, as `keylight step tell` does once its harness is ready. */
+function acceptTell(record: RecordWithSteps, target: TellTarget, words: string) {
+  const step = record.progress(target.step);
+  const route = step.tellRoute();
+  if (route.via !== "live") throw new Error(`${target.step} would resume`);
+  return step.acceptTell(route.token, words, target);
+}
+
+/** Claims the waiting tells for `target`, as the runner does once the session is idle. */
+function claimSubmission(record: RecordWithSteps, target: TellTarget) {
+  const step = record.progress(target.step);
+  return step.claimSubmission(step.tellRoute().token, target);
+}
 
 function conditionOf(repo: TempRepo, alive: (pane: string) => boolean) {
   const record = readRecord(repo);
@@ -74,9 +95,7 @@ describe("what a task needs", () => {
       record.recordState("research", state);
       return conditionOf(repo, () => true);
     };
-    const settings = loadSettings(repo.configDir);
-    const occurrence = record.step("research")?.occurrence;
-    record.setHold("research", occurrence, settings, record.runner, () => ({ is: "held", delivered: false }));
+    hold(record, "research");
     const heldAt = record.step("research")?.heldAt;
     expect(condition({ is: "held", delivered: false })).toEqual({
       key: `research:held:${heldAt}`,
@@ -117,12 +136,7 @@ describe("what a task needs", () => {
       record.recordState("research", state);
       return conditionOf(repo, () => true)?.key;
     };
-    const settings = loadSettings(repo.configDir);
-    const occurrence = record.step("research")?.occurrence;
-    const setHold = (held: boolean) =>
-      record.setHold("research", occurrence, settings, held ? record.runner : undefined, () =>
-        held ? { is: "held", delivered: false } : { is: "working" },
-      );
+    const setHold = (held: boolean) => (held ? hold(record, "research") : record.progress("research").release());
     setHold(true);
     const held = key({ is: "held", delivered: false });
     key({ is: "permission", request: "Bash·1" });
@@ -203,7 +217,7 @@ describe("what a task needs", () => {
 
 describe.serial("keylight task wait", () => {
   /** A task whose research step runs in a live pane, supervised from this process's pane. */
-  function supervisedTask(repo: TempRepo, rex: ReturnType<typeof fakeRex>): TaskRecord {
+  function supervisedTask(repo: TempRepo, rex: ReturnType<typeof fakeRex>): RecordWithSteps {
     writeWorkflows(repo, TWO);
     writeRecord(repo, {}, { workflow: "two" });
     const record = readRecord(repo);
@@ -399,22 +413,21 @@ describe.serial("keylight task wait", () => {
       const { pane, since } = record.runner!;
       const occurrence = record.step(step)!.occurrence!;
       const target = { step, pane: pane!, since, occurrence, launch: "first", session };
-      record.recordSession(step, session);
+      record.progress(step).recordSession(session);
       const words = ["Check the fixture.", "Also cover the empty case."];
-      const ids = words.map((text) => record.acceptTell(target, text, () => true));
-      const read = eventReader(record.folder, step);
-      const { ref } = record.claimTellAttempt(target, read)!;
+      const ids = words.map((text) => acceptTell(record, target, text));
+      const { ref } = claimSubmission(record, target)!;
       const qualified = `${ref}/2`;
       const decide = (ref: string, action: string) =>
         keylight("step", "tell", step, `--${action}`, ref, "--task", "demo");
-      record.tellReceipt(ref, { receipt: "uncertain" });
+      record.progress(step).recordReceipt(ref, { receipt: "uncertain" });
       expect((await decide(qualified, "resend")).stderr).toContain(`The outstanding decision is ${ref}.`);
       expect((await keylight("task", "wait")).stdout).toContain(`dismiss tell attempt ${ref}.`);
       const first = await decide(ref, "resend");
       expect(first.code).toBe(0);
       const turn = { launch: target.launch, occurrence, session, turn: "native-turn" };
       appendEvent(record.folder, step, { event: "prompt", ...turn, ref, by: "harness" });
-      expect(record.claimTellAttempt(target, read)).toBeUndefined();
+      expect(claimSubmission(record, target)).toBeUndefined();
       expect((await keylight("task", "wait")).stdout).toContain("Following that turn");
       expect((await decide(qualified, "dismiss")).stderr).toContain("no outstanding decision");
       appendEvent(record.folder, step, { event: "exit", ...turn, code: 1 });
@@ -427,7 +440,7 @@ describe.serial("keylight task wait", () => {
       });
       expect(await decide(ref, "resend")).toEqual(first);
       expect((await decide(ref, "dismiss")).stderr).toContain("already has a resend decision");
-      expect(record.claimTellAttempt(target, read)).toBeUndefined();
+      expect(claimSubmission(record, target)).toBeUndefined();
       const stop = () => appendEvent(record.folder, step, { event: "turn-end", ...turn, background: 0 });
       if (scenario === "stop before decision") {
         stop();
@@ -445,7 +458,7 @@ describe.serial("keylight task wait", () => {
         `already has a ${action} decision`,
       );
       if (scenario === "stop before resend claim") stop();
-      const retry = record.claimTellAttempt({ ...target, launch: "replacement" }, read);
+      const retry = claimSubmission(record, { ...target, launch: "replacement" });
       if (scenario === "resend") {
         expect(retry?.ref).not.toBe(ref);
         expect(retry?.message).toBe(`A note from the user for this step [tell ${retry?.ref}]:\n${words.join("\n\n")}`);
@@ -476,7 +489,7 @@ describe.serial("keylight task wait", () => {
     const record = supervisedTask(repo, rex);
     const runner = record.runner!;
     const pane = runner.pane!;
-    record.recordSession("research", "step-thread");
+    record.progress("research").recordSession("step-thread");
     const target = {
       step: "research",
       occurrence: record.step("research")!.occurrence!,
@@ -485,16 +498,15 @@ describe.serial("keylight task wait", () => {
       since: runner.since,
       session: "step-thread",
     };
-    const ids = ["First.", "Second."].map((word) => record.acceptTell(target, word, () => true));
-    const { ref } = record.claimTellAttempt(target, () => [])!;
-    const turn = { ...target, turn: "tell-turn", at: new Date().toISOString() };
-    record.reconcileTellEvents("research", [
-      { ...turn, event: "prompt", ref },
-      { ...turn, event: "turn-end" },
-    ]);
+    const ids = ["First.", "Second."].map((word) => acceptTell(record, target, word));
+    const { ref } = claimSubmission(record, target)!;
+    const turn = { launch: target.launch, occurrence: target.occurrence, session: target.session, turn: "tell-turn" };
+    appendEvent(repo.folder("demo"), "research", { ...turn, event: "prompt", ref, by: "harness" });
+    appendEvent(repo.folder("demo"), "research", { ...turn, event: "turn-end", background: 0 });
+    const at = new Date().toISOString();
     record.finishStep("research");
     record.openStep("tdd", { harness: "claude" }, { pane });
-    record.recordState("tdd", { is: "delivered", at: turn.at });
+    record.recordState("tdd", { is: "delivered", at });
     appendEvent(repo.folder("demo"), "tdd", { event: "permission-prompt", id: "also-waiting" });
 
     harness.plan({
@@ -522,7 +534,8 @@ describe.serial("keylight task wait", () => {
       await eventually(() => harness.launches().length === 3, "the replacement waiter to retry the wake");
       record.recordSupervisor("block:replacement", () => null, "codex:replacement");
       using _takeover = scopedEnv({ REX_BLOCK: "block:replacement", CODEX_THREAD_ID: "replacement" });
-      expect(record.claimTellReport("block:replacement", ref, "turn-ended", "codex:replacement")).toBeUndefined();
+      const replacement = { pane: "block:replacement", session: "codex:replacement" };
+      expect(record.steps().claimTellReport(replacement, ref, "turn-ended")).toBeUndefined();
       harness.cue("acknowledge");
       const results = await Promise.all([first, retry]);
       expect(results.filter((out) => out.code === 0).map((out) => out.stdout)).toEqual([failed.stdout]);
@@ -548,10 +561,18 @@ describe.serial("keylight task wait", () => {
     using rex = fakeRex(repo.home);
     using _pane = inSupervisor();
     const record = supervisedTask(repo, rex);
+    const folder = repo.folder("demo");
+    const check = [
+      'cd "$KEYLIGHT_TASK_FOLDER"',
+      "touch checking",
+      "for i in $(seq 1 300); do test -f checked && exit 1; sleep 0.05; done",
+      "exit 1",
+    ].join("\n");
+    writeWorkflows(repo, `${TWO}steps:\n  research:\n    check: |\n      ${check.replaceAll("\n", "\n      ")}\n`);
     const name = "research";
     const pane = record.runner!.pane!;
     const session = "thread";
-    record.recordSession(name, session);
+    record.progress(name).recordSession(session);
     const target = {
       step: name,
       occurrence: record.step(name)!.occurrence!,
@@ -560,46 +581,38 @@ describe.serial("keylight task wait", () => {
       since: record.runner!.since,
       session,
     };
-    const id = record.acceptTell(target, "Check the fixture.", () => true);
-    const attempt = record.claimTellAttempt(target, () => [])!;
-    const turn = { ...target, ref: attempt.ref, turn: "turn", at: new Date().toISOString() };
-    const queued = [{ ...turn, event: "prompt" }];
-    const ended = [...queued, { ...turn, event: "turn-end" }];
-    expect(
-      record.recordAnswer(
-        name,
-        "done",
-        () => queued,
-        () => null,
-      ),
-    ).toBe(true);
+    const id = acceptTell(record, target, "Check the fixture.");
+    const attempt = claimSubmission(record, target)!;
+    const turn = { launch: target.launch, occurrence: target.occurrence, session, turn: "turn" };
+    appendEvent(folder, name, { ...turn, event: "prompt", ref: attempt.ref, by: "harness" });
+    expect(record.progress(name).answer("done")).toEqual({ deferred: true });
     record.recordState(name, { is: "stalled" });
     expect(conditionOf(repo, () => true)).toBeNull();
 
-    expect(() =>
-      record.recordAnswer(
-        name,
-        "done",
-        () => ended,
-        () => {
-          expect(conditionOf(repo, () => true)).toBeNull();
-          record.recordState(name, { is: "delivered", at: turn.at });
-          expect(conditionOf(repo, () => true)).toBeNull();
-          const claim = record.claimTellReport(SUPERVISOR, attempt.ref, "turn-ended")!;
-          expect(claim.freshAnswer).toBe(false);
-          record.finishTellReport(SUPERVISOR, claim, false);
-          return "missing evidence";
-        },
-      ),
-    ).toThrow("missing evidence");
+    appendEvent(folder, name, { ...turn, event: "turn-end", background: 0 });
+    writeFileSync(join(folder, "02-research-demo.md"), "# Research\n");
+    const answering = spawnKeylight(["step", "answer", "done"]);
+    await eventually(() => existsSync(join(folder, "checking")), "the evidence check to start");
+    expect(conditionOf(repo, () => true)).toBeNull();
+    record.recordState(name, { is: "delivered", at: new Date().toISOString() });
+    expect(conditionOf(repo, () => true)).toBeNull();
+    const supervisor = { pane: SUPERVISOR };
+    const during = record.steps().claimTellReport(supervisor, attempt.ref, "turn-ended")!;
+    expect(during.freshAnswer).toBe(false);
+    record.steps().finishTellReport(supervisor, during, false);
+    writeFileSync(join(folder, "checked"), "");
+    const refused = await answering;
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain(`${name} is not finished:`);
+
     record.recordState(name, { is: "stalled" });
-    const previous = "codex:previous";
-    record.recordSupervisor(SUPERVISOR, () => null, previous);
-    const claim = record.claimTellReport(SUPERVISOR, attempt.ref, "turn-ended", previous)!;
+    const previous = { pane: SUPERVISOR, session: "codex:previous" };
+    record.recordSupervisor(SUPERVISOR, () => null, previous.session);
+    const claim = record.steps().claimTellReport(previous, attempt.ref, "turn-ended")!;
     expect(claim.freshAnswer).toBe(true);
     record.recordSupervisor(SUPERVISOR, () => null);
-    record.finishTellReport(SUPERVISOR, claim, true, previous, `research:fresh-answer:${id}`);
-    expect(record.nextTellReport).toBeUndefined();
+    record.steps().finishTellReport(previous, claim, true, `research:fresh-answer:${id}`);
+    expect(record.steps().nextTellReport()).toBeUndefined();
     expect(record.supervisor?.told).toBeUndefined();
     expect((await keylight("task", "wait")).stdout).toContain(
       "research awaits the person's fresh completion decision.",

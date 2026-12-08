@@ -2,11 +2,19 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordHook } from "../hooks";
-import { appendEvent, eventReader } from "../step-progress";
 import { loadClaudeMod } from "./claude-mod-support";
 import { readRecord, statusFacts, stepRecords, writeRecord } from "./run-support";
 import { delivers, PAIR, supervised } from "./supervised-support";
-import { atTerminal, eventually, keylight, scopedEnv, spawnKeylight, tempRepo } from "./support";
+import {
+  appendEvent,
+  atTerminal,
+  eventReader,
+  eventually,
+  keylight,
+  scopedEnv,
+  spawnKeylight,
+  tempRepo,
+} from "./support";
 
 const step = "research-questions";
 const pane = "block:fake-1";
@@ -73,7 +81,9 @@ describe.serial("telling the foreground step", () => {
       ["prompt", { session_id: "cleared" }],
     ] as const) {
       script.beforeSample = () => recordHook(kind, JSON.stringify(payload), launch.env);
-      expect((await tell("changed during sampling")).stderr).toContain("opening changed");
+      expect((await tell("changed during sampling")).stderr).toContain(
+        "research-questions changed. Check its status and try again.",
+      );
     }
     script.beforeSample = () => recordHook("tool-end", "{}", launch.env);
     const words = ["First\n  exact line.  ", "--help"];
@@ -411,7 +421,7 @@ ${words.join("\n\n")}`;
         writeFileSync(join(repo.folder("demo"), "01-research-questions-demo.md"), "# Done\n");
         expect((await keylight("step", "answer", "done-stop")).code).toBe(0);
         await eventually(() => readRecord(repo).isDone(step), "the dismissed opening to finish");
-        expect((await decide("--resend", ref)).stderr).toContain("previous opening");
+        expect((await decide("--resend", ref)).stderr).toContain("previous occurrence");
         hook("turn-end", 0, "original");
         expect((await keylight("task", "wait")).stdout).toContain(`${ref} ended`);
         expect((await statusFacts()).steps[0].tells[0]).toMatchObject({

@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TaskRecord } from "../record";
 import { loadSettings } from "../settings";
-import { done, notesOf, plain, readRecord, statusFacts, stepRecords, writeRecord } from "./run-support";
+import { done, notesOf, plain, readRecord, statusFacts, stepRecords, withSteps, writeRecord } from "./run-support";
 import { delivers, PAIR, supervised } from "./supervised-support";
 import { atTerminal, eventually, fakeHarness, keylight, tempDir, tempRepo } from "./support";
 
@@ -35,14 +35,14 @@ describe("notes in the task record", () => {
 
   test("opening a step takes the notes its session carries, and one kept after they were read waits", () => {
     using folder = tempDir();
-    const runner = TaskRecord.create(folder.path, TARGET, settings)!;
+    const runner = withSteps(TaskRecord.create(folder.path, TARGET, settings)!, settings);
     runner.keepNote("tdd", "first");
     runner.keepNote("prd", "for another step");
     const carried = runner.notes("tdd");
     TaskRecord.open(folder.path)!.keepNote("tdd", "kept meanwhile");
 
     runner.openStep("tdd", { harness: "claude" }, { taken: carried });
-    const reread = TaskRecord.open(folder.path)!;
+    const reread = withSteps(TaskRecord.open(folder.path)!, settings);
     expect(reread.notes("tdd")).toEqual(["kept meanwhile"]);
     expect(reread.notes("prd")).toEqual(["for another step"]);
 
@@ -53,7 +53,7 @@ describe("notes in the task record", () => {
 
   test("notes kept by processes writing while sessions open each reach one session or still wait", async () => {
     using folder = tempDir();
-    const runner = TaskRecord.create(folder.path, TARGET, settings)!;
+    const runner = withSteps(TaskRecord.create(folder.path, TARGET, settings)!, settings);
     const script = `
       const { TaskRecord } = await import(${JSON.stringify(join(import.meta.dir, "../record.ts"))});
       const record = TaskRecord.open(process.argv[1]);

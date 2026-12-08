@@ -62,16 +62,17 @@ function recordedOutcome(folder: string, step: string, outcome: Observation) {
   });
 }
 
-export function appendEvent(folder: string, step: string, observation: Observation) {
-  // A prompt and automatic completion must agree on which arrived first.
-  withRecordLock(folder, () => appendLockedEvent(folder, step, observation));
-}
-
-/** Appends for a caller that already holds the record lock, which is not re-entrant. */
-export function appendLockedEvent(folder: string, step: string, observation: Observation) {
-  if (recordedOutcome(folder, step, observation)) return;
-  mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
-  appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
+/**
+ * Appends what a hook, the runner or a delivery observed. Takes the record
+ * lock, which is not re-entrant, so no lent change calls it: a prompt and
+ * automatic completion must agree on which arrived first.
+ */
+export function logObservation(folder: string, step: string, observation: Observation) {
+  withRecordLock(folder, () => {
+    if (recordedOutcome(folder, step, observation)) return;
+    mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
+    appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
+  });
 }
 
 function parseLine(line: string): StepEvent | null {
@@ -103,19 +104,29 @@ function readEvents(folder: string, step: string): StepEvent[] {
   return events;
 }
 
+/** The step's events and the log's size in bytes when they were read, which says whether the log has grown since. */
+export interface LogRead {
+  events: StepEvent[];
+  size: number;
+}
+
 /**
  * The step's events as `readEvents` gives them, read again only when the log's
  * size has changed: a long step logs thousands of lines, and most passes find
  * nothing new.
  */
-export function eventReader(folder: string, step: string): () => StepEvent[] {
-  let size = -1;
-  let events: StepEvent[] = [];
+export function logReader(folder: string, step: string): () => LogRead {
+  let read: LogRead = { events: [], size: -1 };
   return () => {
-    const now = existsSync(logFile(folder, step)) ? statSync(logFile(folder, step)).size : 0;
-    if (now !== size) [size, events] = [now, readEvents(folder, step)];
-    return events;
+    const size = existsSync(logFile(folder, step)) ? statSync(logFile(folder, step)).size : 0;
+    if (size !== read.size) read = { events: readEvents(folder, step), size };
+    return read;
   };
+}
+
+export function eventReader(folder: string, step: string): () => StepEvent[] {
+  const read = logReader(folder, step);
+  return () => read().events;
 }
 
 export interface PermissionPrompt {
