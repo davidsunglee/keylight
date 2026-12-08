@@ -2,56 +2,27 @@ import type { Config } from "./config";
 import { TaskError } from "./errors";
 import { stepCwd, stepEnv, worktreeProblem } from "./evidence";
 import { HARNESSES, sessionStartupProblem } from "./harness";
-import { tellAttemptReader } from "./hooks";
-import { documentedSteps, openedStep, TaskRecord } from "./record";
+import { replayTellReports } from "./hooks";
+import { documentedSteps, TaskRecord } from "./record";
 import { isPaneAlive } from "./rex";
 import type { SessionRun } from "./run";
 import { nextLine, shellQuote, stepOpenCommand } from "./say";
-import { type Launch, type ResolvedStep, resolveWorkflow, type Settings, type Step } from "./settings";
-import { deriveStepState, eventReader, type StepEvent } from "./step-progress";
+import { type Launch, resolveWorkflow, type Settings, type Step } from "./settings";
+import { type LiveTell, type RunnerAction, type TaskStep, taskSteps } from "./step-progress";
 import { currentRepo, currentTask, taskFolder } from "./task";
-import type { Tracked } from "./track";
 
-function changedTellTarget(
-  event: StepEvent,
-  target: { occurrence: string; launch: string; session: string },
-  claiming: boolean,
-) {
-  if (event.occurrence !== target.occurrence) return false;
-  if (event.event === "launch") return true;
-  if (event.launch !== target.launch) return false;
-  switch (event.event) {
-    case "exit":
-    case "delivery":
-    case "permission":
-    case "permission-prompt":
-      return true;
-    case "prompt":
-      return claiming || event.session !== target.session;
-    default:
-      return false;
-  }
-}
-
-async function sampleTell(record: TaskRecord, name: string, tracked: Tracked) {
-  const runner = record.runner;
-  const opening = tracked.recorded;
-  const pane = runner?.pane;
-  if (!pane || runner.step !== name || !opening?.session) return { problem: `${name} has no live supervised runner.` };
-  const harness = HARNESSES[opening.session.harness];
-  const occurrence = opening.occurrence;
-  const session = opening.session.id;
-  const foreground = tracked.foreground;
-  const sampled = foreground?.pane === pane && tracked.session === session ? foreground : undefined;
-  const launch = sampled?.launch;
-  const target =
-    occurrence && session && launch
-      ? { step: name, occurrence, pane, since: runner.since, launch, session, directory: sampled?.directory }
-      : undefined;
+/**
+ * Whether the live session a tell would reach can take one: its runner's pane
+ * is alive and its harness is ready, asked outside the record's lock.
+ */
+async function sampleTell(name: string, live: LiveTell) {
+  if ("problem" in live) return { problem: live.problem };
+  const { pane, target } = live;
+  const harness = HARNESSES[live.harness];
   let readiness: Awaited<ReturnType<typeof harness.readTellReadiness>>;
   try {
     if (!isPaneAlive(pane)) return { problem: `${name} has no live supervised runner.` };
-    readiness = await harness.readTellReadiness(pane, sampled?.activityAt, target);
+    readiness = await harness.readTellReadiness(pane, live.activityAt, target);
   } catch (error) {
     if (error instanceof TaskError) return { problem: error.message };
     throw error;
@@ -62,17 +33,7 @@ async function sampleTell(record: TaskRecord, name: string, tracked: Tracked) {
   if (readiness === "unavailable")
     return { problem: `${name}’s Claude tell mod is unavailable or has stopped responding in pane ${pane}.` };
   if (readiness === "unknown") return { problem: `${name}'s foreground session is ${readiness} in pane ${pane}.` };
-  return {
-    canSubmit: readiness === "idle",
-    target,
-    harness,
-    readyEvents: (latest: StepEvent[], forClaim = false) => {
-      if (latest === tracked.events) return latest;
-      if (latest.length <= tracked.events.length) return;
-      if (latest.slice(tracked.events.length).some((e) => changedTellTarget(e, target, forClaim))) return;
-      return latest;
-    },
-  };
+  return { canSubmit: readiness === "idle", target, harness };
 }
 
 export async function tellStep(
@@ -88,7 +49,9 @@ export async function tellStep(
   const record = TaskRecord.open(folder);
   if (typeof instruction !== "string") {
     if (!record) throw new TaskError(`No tell attempt ${instruction.ref} was recorded for ${name}.`);
-    console.log(record.resolveTellAttempt(name, instruction.ref, instruction.action, tellAttemptReader(folder, name)));
+    const step = taskSteps(record, { task, settings }).step(name);
+    replayTellReports(folder, step);
+    console.log(step.decideSubmission(instruction.ref, instruction.action));
     return 0;
   }
   return acceptStepTell(record, settings, folder, task, name, instruction);
@@ -111,18 +74,18 @@ async function acceptStepTell(
   const resolved = workflow.steps.find((candidate) => candidate.name === name);
   if (!resolved) throw new TaskError(`"${name}" is not a step of the ${workflow.workflow} workflow.`);
   if (!resolved.step.skill) throw new TaskError(`${name} is a code step and opens no session.`);
+  const step = record && taskSteps(record, { task, settings }).step(name);
   const done = record?.isDone(name) ?? documentedSteps(folder, workflow, settings).includes(name);
   if (done) {
-    if (!record?.step(name)?.session?.id) throw new TaskError(`${name} is done and has no recorded session to reopen.`);
+    if (!step?.recorded()?.session?.id) throw new TaskError(`${name} is done and has no recorded session to reopen.`);
     const command = stepReopenCommand(task, name);
     throw new TaskError(`${name} is done.\n${nextLine(command)}`);
   }
-  const opening = record?.step(name);
-  if (!record || opening?.status !== "open") {
+  if (!record || !step || step.recorded()?.status !== "open") {
     const command = shellQuote(["keylight", "step", "note", "--task", task, `--step=${name}`, "TEXT"]);
     throw new TaskError(`${name} has not opened.\n${nextLine(command)}`);
   }
-  const { id, exited } = await acceptForOpening(record, resolved, opening, task, words);
+  const { id, exited } = await acceptTell(record, step, task, words);
   console.log(`Accepted tell ${id} for ${name}.`);
   if (exited) {
     const runner = record.runner?.pane;
@@ -148,68 +111,31 @@ function checkResume(record: TaskRecord, task: string, name: string, step: Step,
   if (problem) throw new TaskError(problem);
 }
 
-async function acceptForOpening(
-  record: TaskRecord,
-  resolved: ResolvedStep,
-  opening: NonNullable<ReturnType<TaskRecord["step"]>>,
-  task: string,
-  words: string,
-) {
-  const { name } = resolved;
-  if (opening.answer && opening.answer.outcome !== "open") throw new TaskError(`${name} has already been confirmed.`);
-  const events = eventReader(record.folder, name);
-  const observed = events();
-  const active = openedStep(resolved.step, opening);
-  const derived = deriveStepState(observed, active, opening);
-  const exited = derived.cleanExit;
-  let id: string;
-  if (exited && (derived.awaitingConfirmation || exited.withdrawn)) {
-    const session = exited.session;
-    const launch = resolved.launch;
-    if (
-      !session ||
-      opening.session?.id !== session ||
-      !opening.occurrence ||
-      !launch ||
-      opening.session.harness !== launch.harness
-    )
-      throw new TaskError(`${name} has no identifiable recorded conversation to resume with its configured harness.`);
-    checkResume(record, task, name, active, launch, session);
-    const target = { step: name, occurrence: opening.occurrence, session, launch: exited.launch };
-    id = record.acceptTell(target, words, (current) => {
-      if (events() !== observed) return false;
-      const latest = deriveStepState(observed, active, current);
-      if (latest.cleanExit?.withdrawn) return true;
-      if (!latest.awaitingConfirmation) return false;
-      return { eventCount: observed.length, exitedLaunch: exited.launch };
-    });
-  } else {
-    const sample = await sampleTell(record, name, { ...derived, events: observed, recorded: opening });
-    if (!sample.target) throw new TaskError(sample.problem);
-    id = record.acceptTell(sample.target, words, (current) => {
-      const latest = sample.readyEvents(events());
-      if (!latest) return false;
-      return deriveStepState(latest, active, current).awaitingConfirmation ? { eventCount: latest.length } : true;
-    });
+async function acceptTell(record: TaskRecord, step: TaskStep, task: string, words: string) {
+  const route = step.tellRoute();
+  if (route.via === "resume") {
+    checkResume(record, task, step.name, route.step, route.launch, route.session);
+    return { id: step.acceptTell(route.token, words), exited: true };
   }
-  return { id, exited };
+  const sample = await sampleTell(step.name, route.live);
+  if (!sample.target) throw new TaskError(sample.problem);
+  return { id: step.acceptTell(route.token, words, sample.target), exited: false };
 }
 
+/** Claims and submits the waiting tells when the runner's live session is idle in the launch the runner started. */
 export async function submitWaitingTell(
   run: SessionRun,
   launch: string | undefined,
-  events: ReturnType<typeof eventReader>,
-  tracked: Tracked,
+  action: Extract<RunnerAction, { do: "submit-tell" }>,
 ) {
-  const record = run.ctx.record;
-  const sample = await sampleTell(record, run.name, tracked);
-  if (sample.canSubmit && sample.target.launch === launch) {
-    const read = tellAttemptReader(record.folder, run.name, events);
-    const attempt = record.claimTellAttempt(sample.target, (previous) => sample.readyEvents(read(previous), true));
-    if (attempt) {
-      void Promise.resolve(sample.harness.submitTell(sample.target, attempt)).then((receipt) =>
-        record.tellReceipt(attempt.ref, receipt, true),
-      );
-    }
+  const sample = await sampleTell(run.name, action.live);
+  if (!sample.canSubmit || sample.target.launch !== launch) return;
+  const step = run.ctx.steps.step(run.name);
+  replayTellReports(run.ctx.folder, step);
+  const attempt = step.claimSubmission(action.token, sample.target);
+  if (attempt) {
+    void Promise.resolve(sample.harness.submitTell(sample.target, attempt)).then((receipt) =>
+      step.recordReceipt(attempt.ref, receipt),
+    );
   }
 }

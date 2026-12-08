@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "./config";
 import { ConfigError, TaskError } from "./errors";
-import { type EvidenceContext, missingEvidence, stepCwd, stepEnv, worktreeProblem } from "./evidence";
+import { type EvidenceContext, stepCwd, stepEnv, worktreeProblem } from "./evidence";
 import {
   HARNESSES,
   type PreparedSession,
@@ -23,7 +23,7 @@ import {
   sessionLabel,
   sessionStartupProblem,
 } from "./harness";
-import { type AnswerOutcome, type StepRecord, TaskRecord } from "./record";
+import { TaskRecord } from "./record";
 import { ask, choose, nextLine, shellQuote } from "./say";
 import {
   asksPerson,
@@ -36,6 +36,7 @@ import {
   SKILLS_DIR,
   type Step,
 } from "./settings";
+import { type AnswerOutcome, type StoredStep, type TaskSteps, taskSteps } from "./step-progress";
 import { supervisedRun } from "./supervised";
 import { currentRepo, currentTask, LINK_DIR, type Repo, taskFolder } from "./task";
 import { setupWorktree } from "./worktree";
@@ -121,6 +122,7 @@ export interface RunContext extends EvidenceContext {
   config: Config;
   /** The record's workflow resolved by `settings`, again whenever the settings are reloaded. */
   workflow: ResolvedWorkflow;
+  steps: TaskSteps;
 }
 
 function logFile(ctx: RunContext, name: string): string {
@@ -152,7 +154,6 @@ export interface SessionRun {
   ctx: RunContext;
   /** The step's recorded session prepared for resuming, with `message` first and then the `notes` it takes. */
   resumption(id: string, message: string, notes: string[]): PreparedSession & { message: string };
-  checkEvidence(): string | null;
   conclude(): Outcome;
 }
 
@@ -165,7 +166,7 @@ export interface RunMode {
   recovery: string;
   /** Whether a step's open session is resumed, rather than a new one started. */
   resumes(step: Step): boolean;
-  openingStep(configured: Step, previous: StepRecord | undefined): Step;
+  openedStep(configured: Step, previous: StoredStep | undefined): Step;
   /** The request with what this mode tells a session on top of the step's own message. */
   request(request: SessionRequest, step: Step): SessionRequest;
   /** From the session's launch until the step is concluded or left open. */
@@ -264,7 +265,7 @@ function resumedSession(
   entry: EntryMode,
   mode: RunMode,
 ) {
-  const previous = ctx.record.step(name);
+  const previous = ctx.steps.step(name).recorded();
   // Going back to a finished step means resuming its session: a new one would write a second document.
   const open = previous?.status === "open" || entry === "revisit";
   const resumes = mode.resumes(step) && open && entry !== "fresh" && previous?.session?.harness === launch.harness;
@@ -304,15 +305,16 @@ function printDryRun(cwd: string, session: PreparedSession) {
   console.log(`  ${prefix}${shellQuote(session.argv)}`);
 }
 
-function concludeStep(name: string, step: Step, ctx: RunContext, cwd: string, next: string | undefined): Outcome {
-  const problem = missingEvidence(name, step, ctx, cwd);
-  if (problem) return { problem };
+function concludeStep(name: string, step: Step, ctx: RunContext, next: string | undefined): Outcome {
+  const progress = ctx.steps.step(name);
+  const checked = progress.checkEvidence();
+  if ("problem" in checked) return { problem: checked.problem };
   const noteFor = next && noteTarget(name, ctx);
   const answer: Answer = asksPerson(step) ? askFinished(name, next, noteFor || undefined, ctx) : { outcome: "done" };
   // Left as started, so the next run resumes this session instead of moving on.
   if (answer.outcome === "open") return "open";
   if (answer.note && noteFor) ctx.record.keepNote(noteFor, answer.note);
-  ctx.record.finishStep(name);
+  if (!progress.finish(checked.token)) return { problem: "it changed while it was being confirmed" };
   // Stopping after the run's last step is where the run ends anyway.
   return answer.outcome === "done-stop" && !next ? "done" : answer.outcome;
 }
@@ -323,7 +325,7 @@ const manualRun: RunMode = {
   begin() {},
   recovery: "keylight task run",
   resumes: (step) => step.mode === "interactive",
-  openingStep: (configured) => configured,
+  openedStep: (configured) => configured,
   request: (request) => request,
   async runSession({ name, step, launch, cwd, session: prepare, notes, env, ctx, conclude }) {
     // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
@@ -333,9 +335,10 @@ const manualRun: RunMode = {
     const io = { cwd, env: { ...env, ...session.env } };
     const startupProblem = sessionStartupProblem(session, io);
     if (startupProblem) return { problem: startupProblem };
-    ctx.record.openStep(name, { harness: launch.harness, id: session.id }, { taken: notes });
+    const progress = ctx.steps.step(name);
+    progress.open({ harness: launch.harness, id: session.id }, { taken: notes });
     const result = await HARNESSES[launch.harness].run(session, { ...io, log: () => logFile(ctx, name) });
-    if (result.id) ctx.record.recordSession(name, result.id);
+    if (result.id) progress.recordSession(result.id);
     return result.problem ?? conclude();
   },
   afterStep: async () => "continue",
@@ -350,7 +353,7 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
 
   // For the notes kept since the record was last read, such as from the supervisor.
   ctx.record.reload();
-  const step = mode.openingStep(configured.step, run.entry === "fresh" ? undefined : ctx.record.step(name));
+  const step = mode.openedStep(configured.step, run.entry === "fresh" ? undefined : ctx.steps.step(name).recorded());
   const resolved = { ...configured, step };
   const missing = step.in === "worktree" && !run.dryRun ? worktreeProblem(ctx.record) : null;
   if (missing) return missing;
@@ -393,8 +396,7 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
       );
       return { ...HARNESSES[launch.harness].prepare(resumed), message: resumed.resume!.message ?? "" };
     },
-    checkEvidence: () => missingEvidence(name, step, ctx, cwd),
-    conclude: () => concludeStep(name, step, ctx, cwd, run.next),
+    conclude: () => concludeStep(name, step, ctx, run.next),
   });
 }
 
@@ -408,7 +410,8 @@ function runContext(config: Config, settings: Settings, options: RunOptions): Ru
     settings,
     { dryRun: options.dryRun },
   );
-  return { repo, task, folder, config, settings, workflow: record.resolved(settings), record };
+  const steps = taskSteps(record, { task, settings });
+  return { repo, task, folder, config, settings, workflow: record.resolved(settings), record, steps };
 }
 
 interface StepRange {
@@ -454,6 +457,7 @@ function reloadSettings(ctx: RunContext, name: string): ResolvedStep {
     if (latest.workflows[ctx.record.workflow]?.steps.includes(name)) {
       ctx.settings = latest;
       ctx.workflow = resolveWorkflow(latest, ctx.record.workflow, ctx.record.profile);
+      ctx.steps = taskSteps(ctx.record, ctx);
     }
   } catch (err) {
     if (!(err instanceof ConfigError)) throw err;

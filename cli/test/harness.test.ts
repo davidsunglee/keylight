@@ -18,8 +18,7 @@ import {
 } from "../harness";
 import { replayHook } from "../hooks";
 import type { Launch, Step } from "../settings";
-import { eventReader } from "../step-progress";
-import { fakeHarness, scopedEnv, tempDir } from "./support";
+import { eventReader, fakeHarness, scopedEnv, tempDir } from "./support";
 
 const CHECK = join(import.meta.dir, "check-harness.ts");
 

@@ -13,7 +13,7 @@ import { HARNESSES } from "./harness";
 import { documentedSteps, TaskRecord } from "./record";
 import { paneLivenessOnce } from "./rex";
 import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings, type Step } from "./settings";
-import { stepEventReader } from "./step-progress";
+import { type TaskStep, taskSteps } from "./step-progress";
 import { currentRepo, currentTask, type StoredTask, storedTasks, taskFolder } from "./task";
 import { taskCondition } from "./wait";
 
@@ -35,7 +35,7 @@ interface StepFacts {
   launch?: string;
   /** The notes kept for the step that no session has taken, oldest first, a done step's included. */
   notes?: string[];
-  tells?: ReturnType<TaskRecord["tellHistory"]>;
+  tells?: ReturnType<TaskStep["tellHistory"]>;
   freshAnswer?: true;
 }
 
@@ -86,6 +86,7 @@ const paneFacts = (id: string, alive: Liveness): PaneFacts => {
 /** A step's facts, with `pane` when its runner drives it. */
 function stepFacts(
   resolved: ResolvedStep,
+  progress: TaskStep,
   pane: string | undefined,
   record: TaskRecord,
   settings: Settings,
@@ -93,7 +94,7 @@ function stepFacts(
   problems: Set<string>,
 ) {
   const { name, step } = resolved;
-  const recorded = record.step(name);
+  const recorded = progress.recorded();
   const facts: StepFacts = { step: name, status: recorded?.status ?? "not started" };
   const state = recorded?.status === "open" ? recorded.state : undefined;
   if (state) facts.state = state.is;
@@ -103,7 +104,7 @@ function stepFacts(
   else facts.launch = launchLabel(resolved, record.folder, problems);
   const notes = record.notes(name);
   if (notes.length) facts.notes = notes;
-  const tells = record.tellHistory(name);
+  const tells = progress.tellHistory();
   if (tells.length) facts.tells = tells;
   if (recorded?.freshAnswer) facts.freshAnswer = true;
   return facts;
@@ -144,9 +145,11 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
   const condition = unknown ? null : found;
   const running = record.runningStep(workflow);
   const problems = new Set<string>();
-  const steps = workflow.steps.map((resolved) =>
-    stepFacts(resolved, running?.name === resolved.name ? running.pane : undefined, record, settings, alive, problems),
-  );
+  const progress = taskSteps(record, { task, settings });
+  const steps = workflow.steps.map((resolved) => {
+    const pane = running?.name === resolved.name ? running.pane : undefined;
+    return stepFacts(resolved, progress.step(resolved.name), pane, record, settings, alive, problems);
+  });
   const next = [
     ...(condition?.next ? [condition.next] : []),
     ...(worktreeState === "removed" && worktreeStillNeeded(record, workflow) ? ["keylight task worktree"] : []),
@@ -176,10 +179,7 @@ export function printStatus(config: Config, settings: Settings, named: string | 
   const task = currentTask(repo, named);
   const record = TaskRecord.open(taskFolder(repo, config, task));
   if (!record) printFacts({ task, started: false, next: ["keylight task run [--workflow NAME]"] });
-  else {
-    record.reconcileOutstandingTells(stepEventReader(record.folder));
-    printFacts(taskFacts(task, record, settings));
-  }
+  else printFacts(taskFacts(task, record, settings));
   return 0;
 }
 

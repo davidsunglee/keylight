@@ -19,12 +19,19 @@ import { format } from "node:util";
 import type { Subprocess } from "bun";
 import { PING_PATH, type Ping } from "../../viewer/server";
 import { runCommand } from "../commands";
+import { logObservation } from "../step-progress";
+import { eventReader } from "../step-progress/log";
 import { ensureTask } from "../task";
 import type { Act, Launch, Run } from "./fakes/harness";
 import type { QueryAct, Split, SplitAct } from "./fakes/rex";
 import { home as homeDir, removeAfterRun, terminal } from "./preload";
 
 export const ENTRY = join(import.meta.dir, "..", "keylight.ts");
+
+/** A step's event log, read through the module's own reader: the log has one parser. */
+export { eventReader };
+/** Logs an observation through the module's entrance, as a hook or the runner does. */
+export const appendEvent = logObservation;
 
 /** The settings flag of an unsupervised Claude Code session, which grants it the task folder. */
 export const claudeGrant = (folder: string) => [

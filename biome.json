@@ -90,6 +90,11 @@
                   {
                     "group": ["./step-progress/**", "../step-progress/**"],
                     "message": "Reach the step progress module through its entrance only."
+                  },
+                  {
+                    "group": ["./record", "../record"],
+                    "importNamePattern": "lendChange|lendSnapshot",
+                    "message": "The task record lends its write path to the step progress module only."
                   }
                 ]
               }
@@ -118,6 +123,11 @@
                   {
                     "group": ["./step-progress/**", "../step-progress/**"],
                     "message": "Reach the step progress module through its entrance only."
+                  },
+                  {
+                    "group": ["./record", "../record"],
+                    "importNamePattern": "lendChange|lendSnapshot",
+                    "message": "The task record lends its write path to the step progress module only."
                   }
                 ]
               }
@@ -153,6 +163,11 @@
                   {
                     "group": ["./step-progress/**", "../step-progress/**"],
                     "message": "Reach the step progress module through its entrance only."
+                  },
+                  {
+                    "group": ["./record", "../record"],
+                    "importNamePattern": "lendChange|lendSnapshot",
+                    "message": "The task record lends its write path to the step progress module only."
                   }
                 ]
               }
@@ -197,13 +212,12 @@
                       "./*",
                       "!./record",
                       "!./record-lock",
-                      "!./step-progress",
                       "!./settings",
                       "!./documents",
                       "!./config",
                       "!./errors"
                     ],
-                    "message": "The task record, its lock, settings and documents depend only on each other, the step progress module's entrance, config, errors and core, so every entry point can share them."
+                    "message": "The task record, its lock, settings and documents depend only on each other, config, errors and core, so every entry point can share them and the step progress module can borrow the record."
                   },
                   {
                     "group": ["./step-progress/**", "../step-progress/**"],

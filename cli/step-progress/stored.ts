@@ -1,5 +1,9 @@
+import { TaskError } from "../errors";
+import { processIsAlive } from "../record";
 import type { Launch, Step } from "../settings";
-import type { tellProgress } from "./tells";
+import { type TellHistory, tellProgress } from "./tells";
+
+export const now = () => new Date().toISOString();
 
 export interface StepSession {
   harness: Launch["harness"];
@@ -46,10 +50,10 @@ export interface WithdrawnDelivery {
   exitedLaunch?: string;
 }
 
-export interface StepRecord {
+export interface StoredStep {
   status: "open" | "done";
   changedAt: string;
-  /** Identifies this opening of the step across runner and session replacements. */
+  /** Identifies this occurrence of the step across runner and session replacements. */
   occurrence?: string;
   sessionMode?: Pick<Step, "mode" | "confirm">;
   session?: StepSession;
@@ -65,20 +69,66 @@ export interface StepRecord {
   checkingAnswer?: number;
 }
 
+/**
+ * The step progress module's typing of .keylight.json: whole steps and their
+ * tells. The task record writes the supervisor's tell decisions, which this
+ * side only reads.
+ */
+export interface StoredProgress extends TellHistory {
+  steps: Record<string, StoredStep>;
+  /** The wait process delivering a tell report to the supervisor. */
+  tellReporter?: number;
+  readonly supervisor?: { readonly tellDecisions?: Readonly<Record<string, string>> };
+}
+
 type TellProgress = ReturnType<typeof tellProgress>;
-export type Opening = StepRecord & TellProgress;
+export type StepWithTellProgress = StoredStep & TellProgress;
 
 export type StepProgress = Pick<
-  StepRecord,
+  StoredStep,
   "answer" | "heldAt" | "occurrence" | "freshAnswer" | "checkingAnswer" | "withdrawnDelivery"
 > &
   TellProgress;
 
-export function canAskForAnswer(opening?: StepProgress): boolean {
-  return !opening?.pendingTells && !opening?.checkingAnswer && (!opening?.answer || opening.answer.outcome === "open");
+export function canAskForAnswer(progress?: StepProgress): boolean {
+  return (
+    !progress?.pendingTells && !progress?.checkingAnswer && (!progress?.answer || progress.answer.outcome === "open")
+  );
 }
 
-export function openedStep(step: Step, record: StepRecord | undefined): Step {
+/** The step as configured, with the session mode it opened with while it is open. */
+export function openedStep(step: Step, record: StoredStep | undefined): Step {
   const session = record?.status === "open" ? record.sessionMode : undefined;
   return session ? { ...step, mode: session.mode, confirm: session.confirm } : step;
+}
+
+/** Step `name` with its tells' progress. An answer check whose process has gone no longer counts. */
+export function stepIn(stored: StoredProgress, name: string): StepWithTellProgress | undefined {
+  let step = stored.steps[name];
+  if (step?.checkingAnswer && !processIsAlive(step.checkingAnswer)) step = { ...step, checkingAnswer: undefined };
+  if (step?.status !== "open" || !stored.tells?.length || !step.occurrence) return step;
+  return { ...step, ...tellProgress(stored, step.occurrence) };
+}
+
+export function targetedStep(stored: StoredProgress, name: string, occurrence: string | undefined) {
+  const current = stepIn(stored, name);
+  if (current?.status !== "open" || current.occurrence !== occurrence)
+    throw new TaskError(`${name} is no longer the targeted open step.`);
+  return current;
+}
+
+/** The step as recorded. An older task record can still cache a hold inferred from prompts, which no longer counts. */
+export function recordedStep(stored: StoredProgress, name: string): StepWithTellProgress | undefined {
+  const step = stepIn(stored, name);
+  return step?.state?.is === "held" && !step.heldAt ? { ...step, state: undefined } : step;
+}
+
+/** A concluded step keeps its session, to reopen, and the answer that ended it. */
+export function concluded(step: StoredStep | undefined): StoredStep {
+  return {
+    status: "done",
+    changedAt: now(),
+    ...(step?.session && { session: step.session }),
+    ...(step?.answer && { answer: step.answer }),
+  };
 }

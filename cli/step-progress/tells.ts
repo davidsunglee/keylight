@@ -58,18 +58,14 @@ export interface TellHistory {
   tellAttempts?: TellAttempt[];
 }
 
-interface TellRecipient {
-  tellDecisions?: Record<string, string>;
-}
-
 interface TellRecord extends TellHistory {
   steps: Record<string, { status: "open" | "done"; occurrence?: string }>;
-  supervisor?: TellRecipient;
+  readonly supervisor?: { readonly tellDecisions?: Readonly<Record<string, string>> };
 }
 
 export function openOccurrence(stored: TellRecord, name: string) {
-  const opening = stored.steps[name];
-  return opening?.status === "open" ? opening.occurrence : undefined;
+  const step = stored.steps[name];
+  return step?.status === "open" ? step.occurrence : undefined;
 }
 
 export interface TellObservation {
@@ -153,9 +149,9 @@ export function observeAttempt(attempt: TellAttempt | undefined, events: TellObs
   return !!attempt && !attempt.endedAt && applyObservation(attempt, observedAttempt(attempt, events));
 }
 
-export function checkResumeTurn(attempt: TellAttempt | undefined, read: (attempt: TellAttempt) => TellObservation[]) {
+export function checkResumeTurn(attempt: TellAttempt | undefined, events: TellObservation[]) {
   if (!attempt?.resumeDigest || attempt.turn || attempt.receipt !== "queued") return false;
-  observeAttempt(attempt, read(attempt));
+  observeAttempt(attempt, events);
   if (!attempt.turn && attempt.receipt === "queued") {
     attempt.receipt = "uncertain";
     attempt.problem = "the resumed session did not identify the turn for its first message";
@@ -245,18 +241,19 @@ export function tellReport(stored: TellRecord, attempt: TellAttempt) {
   const outcome = reportableOutcome(attempt);
   if (!outcome) return;
   const decisionRef = pendingDecisionRef(attempt, openOccurrence(stored, attempt.step));
-  const toldDecision = stored.supervisor?.tellDecisions?.[attempt.step];
-  if (decisionRef ? toldDecision === `${attempt.ref}:${outcome}` : attempt.reported?.includes(outcome)) return;
+  const told = stored.supervisor?.tellDecisions?.[attempt.step];
+  if (decisionRef ? told === toldDecision(attempt, outcome) : attempt.reported?.includes(outcome)) return;
   return { outcome, decisionRef };
 }
 
-export function acknowledgeTellReport(attempt: TellAttempt, outcome: TellOutcome, decisionRecipient?: TellRecipient) {
+/** How the supervisor's record of the decisions it was asked for names this one. */
+export function toldDecision(attempt: TellAttempt, outcome: TellOutcome) {
+  return `${attempt.ref}:${outcome}`;
+}
+
+export function acknowledgeTellReport(attempt: TellAttempt, outcome: TellOutcome) {
   const reported = Array.isArray(attempt.reported) ? attempt.reported : [];
   if (!reported.includes(outcome)) attempt.reported = [...reported, outcome];
-  if (decisionRecipient) {
-    decisionRecipient.tellDecisions ??= {};
-    decisionRecipient.tellDecisions[attempt.step] = `${attempt.ref}:${outcome}`;
-  }
 }
 
 function reportableOutcome(attempt: TellAttempt): TellOutcome | undefined {
@@ -354,7 +351,12 @@ export function resumeDigest(message: string) {
   return createHash("sha256").update(message).digest("hex");
 }
 
-export function claimWaitingTells(stored: TellHistory, target: TellTarget, prepareResume?: (marked: string) => string) {
+/**
+ * Claims the waiting tells as one submission attempt. A resumed session's
+ * first message is the marked tells followed by `resume.after`, and its digest
+ * is how the session's hook later matches the turn.
+ */
+export function claimWaitingTells(stored: TellHistory, target: TellTarget, resume?: { after: string }) {
   const { step, occurrence, launch, session } = target;
   const progress = tellProgress(stored, occurrence);
   if (!progress.queuedTell || progress.activeAttempt) return;
@@ -377,7 +379,7 @@ export function claimWaitingTells(stored: TellHistory, target: TellTarget, prepa
     ref,
     waiting.map((tell) => tell.text),
   );
-  const message = prepareResume?.(marked) ?? marked;
+  const message = resume ? [marked, resume.after].join("\n\n") : marked;
   attempts.push({
     ref,
     step,
@@ -385,7 +387,7 @@ export function claimWaitingTells(stored: TellHistory, target: TellTarget, prepa
     launch,
     session,
     tells: waiting.map((tell) => tell.id),
-    ...(prepareResume && { resumeDigest: resumeDigest(message) }),
+    ...(resume && { resumeDigest: resumeDigest(message) }),
   });
-  return { ref, message };
+  return { ref, marked, message };
 }

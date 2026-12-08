@@ -6,10 +6,19 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendEvent, eventReader } from "../step-progress";
 import { readRecord, stepRecords, valueAfter, writeRecord } from "./run-support";
 import { delivers, PAIR, SUPERVISOR, supervised } from "./supervised-support";
-import { atTerminal, eventually, keylight, scopedEnv, spawnKeylight, type TempRepo, tempRepo } from "./support";
+import {
+  appendEvent,
+  atTerminal,
+  eventReader,
+  eventually,
+  keylight,
+  scopedEnv,
+  spawnKeylight,
+  type TempRepo,
+  tempRepo,
+} from "./support";
 
 describe.serial("a supervised run", () => {
   test("an autonomous step delivers, its runner opens the next pane below, and the last session stays open", async () => {

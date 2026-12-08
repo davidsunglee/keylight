@@ -1,56 +1,24 @@
 // The step progress module's one entrance: a step from open to done, its tells
 // and its event log. Biome refuses imports of the folder's other files.
 
+export { NOT_STARTED_AFTER_MS, scaled } from "./derive";
 export {
-  type Derived,
-  deriveStepState,
-  NOT_STARTED_AFTER_MS,
-  scaled,
-} from "./derive";
-export {
-  appendEvent,
-  appendLockedEvent,
   eventReader,
   type HookObservation,
+  logObservation,
   permissionPromptReader,
-  type StepEvent,
   type StillRunning,
   stepEventReader,
 } from "./log";
 export {
   type AnswerOutcome,
   canAskForAnswer,
-  type Opening,
   openedStep,
-  type StepRecord,
-  type StepSession,
   type StepState,
-  sameAnswer,
-  type WithdrawnDelivery,
+  type StoredStep,
 } from "./stored";
-export {
-  acknowledgeTellReport,
-  applyObservations,
-  attemptWords,
-  checkResumeTurn,
-  claimWaitingTells,
-  decideAttempt,
-  isTellObservation,
-  nextTellReport,
-  observeAttempt,
-  observedAttempts,
-  openOccurrence,
-  resumeDigest,
-  type TellAttempt,
-  type TellDecision,
-  type TellHistory,
-  type TellObservation,
-  type TellOutcome,
-  type TellReceipt,
-  type TellTarget,
-  tellMessage,
-  tellProgress,
-  tellReference,
-  tellReport,
-  tellStatus,
-} from "./tells";
+export { type TaskStep, type TaskSteps, taskSteps } from "./task-steps";
+export { type LiveTell, matchSubmission } from "./tell-transitions";
+export type { TellReceipt, TellTarget } from "./tells";
+export type { StepToken } from "./token";
+export { PASS_INTERVAL_MS, type RunnerAction } from "./tracking";
