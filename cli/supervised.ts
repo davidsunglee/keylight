@@ -330,7 +330,7 @@ function findOpenStep(config: Config, settings: Settings, named: string | undefi
     target === undefined
       ? workflow && record?.supervisedStep(workflow)
       : workflow?.steps.find((s) => s.name === target);
-  const progress = record && step && taskSteps(record, { task, settings }).step(step.name);
+  const progress = record && step && taskSteps(record, { task, settings, workflow }).step(step.name);
   if (!record || !workflow || !step || !progress || progress.recorded()?.status !== "open")
     throw new TaskError(`${task} has no open step${target ? ` named ${target}` : " to answer"}.`);
   return { task, folder, record, workflow, step, progress };

@@ -22,11 +22,14 @@ const WORKFLOW = [
   "",
 ].join("\n");
 
-/** A check that marks its start and passes once `checked` appears, so another process can act in between. */
+/**
+ * A check that marks its start and passes once `checked` appears, or fails
+ * once `failed` does, so another process can act in between.
+ */
 const MARKED_CHECK = [
   'cd "$KEYLIGHT_TASK_FOLDER"',
   "touch checking",
-  "for i in $(seq 1 400); do test -f checked && exit 0; sleep 0.025; done",
+  "for i in $(seq 1 400); do test -f checked && exit 0; test -f failed && exit 1; sleep 0.025; done",
   "exit 1",
 ];
 const REVISION_CHECK = [
@@ -103,12 +106,15 @@ function observe(folder: string, target: TellTarget, kind: "prompt" | "turn-end"
 /**
  * A second process that waits for the evidence check to start, then accepts a
  * tell for `target` or logs `observation` through its own instance of the
- * record, and lets the check finish.
+ * record, and lets the check pass; or opens the step afresh and fails it.
  */
 function interrupt(
   { folder, configDir }: { folder: string; configDir: string },
   name: string,
-  act: { tell: { target: TellTarget; words: string } } | { observation: Observation },
+  act:
+    | { tell: { target: TellTarget; words: string } }
+    | { observation: Observation }
+    | { reopen: { harness: "claude"; id: string } },
 ) {
   const module = (path: string) => JSON.stringify(join(import.meta.dir, path));
   const script = `
@@ -118,13 +124,12 @@ function interrupt(
     const { logObservation, taskSteps } = await import(${module("../step-progress/index.ts")});
     const [folder, configDir, name, act] = process.argv.slice(1);
     while (!existsSync(folder + "/checking")) Bun.sleepSync(5);
-    const { tell, observation } = JSON.parse(act);
-    if (tell) {
-      const record = TaskRecord.open(folder);
-      const step = taskSteps(record, { task: "demo", settings: loadSettings(configDir) }).step(name);
-      step.acceptTell(step.tellRoute().token, tell.words, tell.target);
-    } else logObservation(folder, name, observation);
-    writeFileSync(folder + "/checked", "");
+    const { tell, observation, reopen } = JSON.parse(act);
+    const step = taskSteps(TaskRecord.open(folder), { task: "demo", settings: loadSettings(configDir) }).step(name);
+    if (tell) step.acceptTell(step.tellRoute().token, tell.words, tell.target);
+    else if (reopen) step.open(reopen);
+    else logObservation(folder, name, observation);
+    writeFileSync(folder + (reopen ? "/failed" : "/checked"), "");
   `;
   return Bun.spawn([process.execPath, "-e", script, folder, configDir, name, JSON.stringify(act)], {
     stderr: "inherit",
@@ -159,6 +164,18 @@ describe("a step's completion", () => {
     if ("problem" in current) throw new Error(current.problem);
     expect(progress.finish(current.token)).toBe(true);
     expect(demo.open().step("tdd")).toMatchObject({ status: "done", session: { id: "s" } });
+  });
+
+  test("a manual run's failed check is not reported once another run replaced its occurrence", async () => {
+    using demo = task();
+    const record = demo.open();
+    const first = record.openStep("research", { harness: "claude", id: "s" });
+    const replaced = interrupt(demo, "research", { reopen: { harness: "claude", id: "s2" } });
+    expect(record.progress("research").checkEvidence(first)).toEqual({
+      problem: "it changed while its evidence was checked",
+    });
+    expect(await replaced.exited).toBe(0);
+    expect(demo.open().step("research")).toMatchObject({ status: "open", session: { id: "s2" } });
   });
 
   test("a prompt during an answer's evidence check refuses the answer, and a tell asks for a fresh one", async () => {
