@@ -323,8 +323,8 @@ ${words.join("\n\n")}`;
     expect(lostReports.size).toBe(0);
     restored.state.status = "idle";
     await eventually(
-      () => readRecord(repo).tellHistory(step)[1]?.state === "turn ended",
-      `the original report after ${recovery}`,
+      () => readRecord(repo).progress(step).facts().tells[1]?.state === "turn ended",
+      `the runner to reconcile the original report after ${recovery}`,
     );
     expect(readRecord(repo).tellHistory(step)[1]?.turnEndDecision?.resendRef).toBeUndefined();
     expect(submits).toHaveLength(1);
