@@ -135,6 +135,7 @@ function askRex(): { alive: Liveness; unanswered: () => string | undefined } {
 
 /** The task's facts, from its record and the settings, with Rex asked whether its panes are alive. */
 function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFacts {
+  taskSteps(record, { task, settings }).reconcile();
   const { alive, unanswered } = askRex();
   const workflow = record.resolved(settings);
   const supervisor = record.supervisor?.pane;

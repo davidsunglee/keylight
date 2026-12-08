@@ -57,7 +57,6 @@ export const freshAnswerKey = (step: string, tell: string | undefined) => `${ste
  */
 export function stepCondition(ctx: StepContext): StepCondition | null {
   const { name } = ctx;
-  ctx.reconcile();
   const current = recordedStep(ctx.progress(), name);
   if (current?.status !== "open") return null;
   const { state = { is: "working" }, heldAt, problemAt } = current;
@@ -74,7 +73,6 @@ export function stepCondition(ctx: StepContext): StepCondition | null {
 
 /** What `keylight task status` states of the step: its cached state while open, a fresh answer it awaits, and its tells. */
 export function stepFacts(ctx: StepContext) {
-  ctx.reconcile();
   const stored = ctx.progress();
   const current = recordedStep(stored, ctx.name);
   const state = current?.status === "open" ? current.state : undefined;
@@ -97,13 +95,12 @@ interface UnendedLaunch {
 
 /** The launches whose report files can still settle an unended submission attempt, for the harness side to replay or watch. */
 export function unendedLaunches(ctx: StepContext): UnendedLaunch[] {
-  ctx.reconcile();
   const stored = ctx.progress();
-  const events = ctx.log().events;
   const launches = new Map<string, UnendedLaunch>();
   for (const attempt of stored.tellAttempts ?? []) {
     if (attempt.step !== ctx.name || attempt.endedAt || launches.has(attempt.launch)) continue;
     const { launch, occurrence, session } = attempt;
+    const { events } = ctx.log();
     const launched = events.findLast((e) => e.event === "launch" && e.occurrence === occurrence && e.launch === launch);
     const directory = launched?.event === "launch" ? launched.directory : undefined;
     const watched = tellProgress(stored, occurrence).observedTurn;

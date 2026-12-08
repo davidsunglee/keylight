@@ -66,7 +66,6 @@ function launchOf(record: TaskRecord, settings: Settings, name: string, harness:
   return { harness, permissions };
 }
 
-/** Step `name`'s recorded session, and whether the step is open. */
 function recordedSession(record: TaskRecord | null, task: string, settings: Settings, name: string) {
   if (!record) return {};
   const step = taskSteps(record, { task, settings }).step(name);

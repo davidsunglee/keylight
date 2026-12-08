@@ -250,7 +250,9 @@ function changeHold(ctx: StepContext, occurrence: string | undefined, held: (run
     const hold = held(run);
     if (Boolean(step.heldAt) === hold) return false;
     step.heldAt = hold ? now() : undefined;
-    step.state = deriveStepState(ctx.log().events, active, stepIn(stored, name)).state;
+    const { events } = ctx.log();
+    applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, events));
+    step.state = deriveStepState(events, active, stepIn(stored, name)).state;
     return true;
   });
 }

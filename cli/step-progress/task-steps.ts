@@ -219,12 +219,21 @@ export class TaskSteps implements StepOwner {
     return handle;
   }
 
-  /** The next tell outcome the supervisor has not heard, once every step's unended attempts are reconciled. */
-  nextTellReport() {
+  /**
+   * Folds what each step's log observed into its unended submission
+   * attempts. A reader reconciles before its first read, since a write here
+   * replaces this process's snapshot of the record.
+   */
+  reconcile() {
     const steps = new Set<string>();
     for (const attempt of lendSnapshot<StoredProgress>(this.record).tellAttempts ?? [])
       if (!attempt.endedAt) steps.add(attempt.step);
     for (const name of steps) this.context(name).reconcile();
+  }
+
+  /** The next tell outcome the supervisor has not heard, once every step's unended attempts are reconciled. */
+  nextTellReport() {
+    this.reconcile();
     return nextTellReport(lendSnapshot<StoredProgress>(this.record));
   }
 
