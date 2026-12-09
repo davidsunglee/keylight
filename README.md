@@ -461,9 +461,12 @@ separately. The sidebar hides with the button at the top left or Cmd-B, and
 resizes by dragging its edge (double-click the edge to reset). Folds, the
 sidebar's state and its width are remembered per device.
 
-The task index lists every task newest first, with a filter. A project's page,
-`/view/<project>`, reached from the project's crumb above any of its documents,
-lists that project's tasks the same way.
+The task index lists every task newest first, with a filter. By project
+arranges the same tasks under a header per project, newest project first; a
+header folds its group, and its arrow opens the project's page. The chosen
+arrangement is remembered per device. A project's page, `/view/<project>`,
+reached from the project's crumb above any of its documents, lists that
+project's tasks newest first with the filter.
 
 ```sh
 keylight viewer open                         # task index
@@ -567,8 +570,9 @@ bun viewer/test/render-check.ts --root <dir> [--port N] [--mobile] [--all] [--ma
 # Check that an open document shows a change its stream never reported. Starts its own viewer.
 bun viewer/test/live-check.ts [--mobile]
 
-# Check, on the task index and a project page, that a filter matching nothing says so and that the line fits
-# the page. Starts its own viewer.
+# Check the filter on the task index in both arrangements and on a project page, and that By project's groups
+# fold, show all, pin their headers and follow the filter, and that the arrangement survives a reload without a
+# flash. Starts its own viewer.
 bun viewer/test/filter-check.ts [--mobile]
 
 # Screenshot one page.

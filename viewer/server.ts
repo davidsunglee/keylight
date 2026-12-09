@@ -439,7 +439,14 @@ function dirPage(site: Site, dir: Entry): string {
   });
 }
 
-function taskCard(t: Task, showProject: boolean): string {
+interface CardOptions {
+  /** Link the task's project from the card, in a list that spans projects. */
+  showProject?: boolean;
+  /** Hidden until its group shows all its tasks. */
+  beyond?: boolean;
+}
+
+function taskCard(t: Task, { showProject = false, beyond = false }: CardOptions = {}): string {
   // A kind kept in its own folder is a minor one: its documents count among the other files.
   const main = t.files
     .map((f) => ({ f, doc: docKind(f.name) }))
@@ -451,22 +458,75 @@ function taskCard(t: Task, showProject: boolean): string {
   );
   const other = t.files.length - main.length;
   const search = escapeHtml(`${t.name} ${t.project} ${t.rel}`.toLowerCase());
-  const project = showProject && t.project ? `${escapeHtml(t.project)} &middot; ` : "";
+  const project =
+    showProject && t.project
+      ? `<a class="task-project" href="${viewPath(t.project)}">${escapeHtml(t.project)}</a> &middot; `
+      : "";
   return (
-    `<li class="task" data-search="${search}"><div class="task-head">` +
+    `<li class="task${beyond ? " beyond" : ""}" data-search="${search}"><div class="task-head">` +
     `<a class="task-name" href="${viewPath(t.rel)}">${escapeHtml(t.name)}</a>` +
     `<span class="when">${project}${renderModificationTime(t.mtime)}</span></div>` +
     `<div class="chips">${chips.join("")}${other > 0 ? `<a class="chip more" href="${viewPath(t.rel)}">+${other}</a>` : ""}</div></li>`
   );
 }
 
-/** A heading over the filter and the task cards, or `empty` when there are no tasks. */
-function taskListing(heading: string, tasks: Task[], showProject: boolean, empty: string): string {
-  const cards = tasks.map((t) => taskCard(t, showProject));
+/** How many tasks a group shows before "Show all". */
+const GROUP_SHOWN = 5;
+/** The fewest tasks a group needs before it holds any back, so "Show all" never reveals just one. */
+const GROUP_LIMITED_FROM = GROUP_SHOWN + 2;
+
+const ARRANGEMENT_TOGGLE =
+  '<div class="arrangement" role="group" aria-label="Arrange tasks">' +
+  '<button type="button" data-arrangement-choice="recent" aria-pressed="true">Recent</button>' +
+  '<button type="button" data-arrangement-choice="projects" aria-pressed="false">By project</button></div>';
+
+/** The tasks, newest first, grouped by project: projects by their newest task, and tasks with no project last. */
+function projectGroups(tasks: Task[]): string {
+  const byProject = new Map<string, Task[]>();
+  for (const t of tasks) {
+    const members = byProject.get(t.project);
+    if (members) members.push(t);
+    else byProject.set(t.project, [t]);
+  }
+  const loose = byProject.get("");
+  byProject.delete("");
+  const groups = [...byProject].map(([project, members]) => projectGroup(project, members));
+  if (loose) groups.push(projectGroup("", loose));
+  return `<div class="projects" id="projects">${groups.join("")}</div>`;
+}
+
+function projectGroup(project: string, tasks: Task[]): string {
+  const limited = tasks.length >= GROUP_LIMITED_FROM;
+  const cards = tasks.map((t, i) => taskCard(t, { beyond: limited && i >= GROUP_SHOWN }));
+  const name = project ? escapeHtml(project) : "No project";
+  const count = `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`;
   return (
-    `<div class="listing"><h1>${escapeHtml(heading)}</h1>` +
+    `<section class="project"><div class="project-head">` +
+    `<button type="button" class="project-fold" aria-expanded="true"><span class="fold-mark" aria-hidden="true"></span>` +
+    `<span class="project-name">${name}</span><span class="project-meta"><span class="project-count">${count}</span>` +
+    ` &middot; ${renderModificationTime(tasks[0]?.mtime ?? 0)}</span></button>` +
+    (project
+      ? `<a class="project-open" href="${viewPath(project)}" aria-label="Open ${name}" title="Open ${name}">&rarr;</a>`
+      : "") +
+    `</div><ul class="tasks project-tasks">${cards.join("")}</ul>` +
+    (limited ? `<button type="button" class="show-all">Show all ${tasks.length}</button>` : "") +
+    "</section>"
+  );
+}
+
+/**
+ * A heading over the filter and the task cards, newest first, or `empty` when there are no tasks. Tasks from across
+ * projects show their project and can also be arranged by project.
+ */
+function taskListing(heading: string, tasks: Task[], acrossProjects: boolean, empty: string): string {
+  const cards = tasks.map((t) => taskCard(t, { showProject: acrossProjects }));
+  const arrangeable = acrossProjects && cards.length > 0;
+  return (
+    `<div class="listing${arrangeable ? " arrangeable" : ""}">` +
+    `<div class="listing-head"><h1>${escapeHtml(heading)}</h1>${arrangeable ? ARRANGEMENT_TOGGLE : ""}</div>` +
     `<input id="filter" class="filter" type="search" placeholder="Filter ${tasks.length} tasks" autocomplete="off">` +
     `<ul class="tasks" id="tasks">${cards.join("") || `<li>${empty}</li>`}</ul>` +
+    (arrangeable ? projectGroups(tasks) : "") +
     (cards.length ? `<p class="no-match" id="no-match" aria-live="polite"></p>` : "") +
     `</div>`
   );

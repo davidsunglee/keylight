@@ -1117,6 +1117,158 @@ pre.diff .hunk {
   display: none;
 }
 
+/* ----------------------------------------------- task arrangements */
+
+.listing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.listing .listing-head h1 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.arrangement {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.arrangement button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: 13.5px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Marked from the attribute set before first paint, not from aria-pressed, which the script sets later. */
+:root:not([data-arrangement="projects"]) [data-arrangement-choice="recent"],
+:root[data-arrangement="projects"] [data-arrangement-choice="projects"] {
+  background: var(--surface-strong);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.projects,
+:root[data-arrangement="projects"] .arrangeable #tasks {
+  display: none;
+}
+
+:root[data-arrangement="projects"] .arrangeable .projects {
+  display: block;
+}
+
+.project-head {
+  position: sticky;
+  top: calc(var(--topbar-height) + env(safe-area-inset-top));
+  z-index: 10;
+  display: flex;
+  border-top: 1px solid var(--border-strong);
+  background: var(--bg);
+}
+
+.project-fold {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-fold .fold-mark {
+  margin-left: -8px;
+}
+
+.project:not(.folded) .project-fold .fold-mark::before {
+  transform: rotate(90deg);
+}
+
+.project-name {
+  min-width: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.project-meta {
+  flex: none;
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-open {
+  display: grid;
+  flex: none;
+  place-items: center end;
+  width: 44px;
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 18px;
+}
+
+.project-open:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.project-tasks {
+  padding-left: 20px;
+}
+
+.project + .project {
+  margin-top: 12px;
+}
+
+.show-all {
+  display: block;
+  width: calc(100% - 20px);
+  min-height: 44px;
+  margin-left: 20px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--accent);
+  font: 14px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.projects:not(.filtering) .project:not(.expanded) .task.beyond,
+.projects.filtering .show-all,
+.project.expanded .show-all,
+.project.folded .project-tasks,
+.project.folded .show-all {
+  display: none;
+}
+
+.task-project {
+  color: inherit;
+}
+
 /* ------------------------------------------------------------- narrow */
 
 @media (max-width: 900px) {
@@ -1229,6 +1381,20 @@ pre.diff .hunk {
   .task-head {
     flex-direction: column;
     gap: 2px;
+  }
+
+  .arrangement button {
+    min-height: 36px;
+    padding: 0 10px;
+  }
+
+  .project-tasks {
+    padding-left: 0;
+  }
+
+  .show-all {
+    width: 100%;
+    margin-left: 0;
   }
 }
 

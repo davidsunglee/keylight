@@ -142,6 +142,19 @@ const text = async (path: string) => {
 
 const headersOf = (res: Response) => Object.fromEntries(res.headers.entries());
 
+/** The Recent arrangement of an index page. */
+const recentOf = (body: string) =>
+  body.split('<ul class="tasks" id="tasks">')[1]?.split('<div class="projects"')[0] ?? "";
+
+/** The By project arrangement of an index page, one entry per group. */
+const groupsOf = (body: string) =>
+  (body.split('<div class="projects" id="projects">')[1]?.split('<p class="no-match"')[0] ?? "")
+    .split('<section class="project">')
+    .slice(1);
+
+const taskNames = (html: string) =>
+  [...html.matchAll(/<a class="task-name" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]);
+
 /** Reads an event stream until `pattern` arrives, or fails after five seconds. */
 async function readUntil(reader: ReadableStreamDefaultReader<Uint8Array>, pattern: string): Promise<string> {
   const decoder = new TextDecoder();
@@ -258,8 +271,7 @@ describe("the index", () => {
       "x-content-type-options": "nosniff",
     });
     const body = await res.text();
-    const names = [...body.matchAll(/<a class="task-name" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]);
-    expect(names).toEqual([
+    expect(taskNames(recentOf(body))).toEqual([
       ["/view/keylight/add-gates", "add-gates"],
       ["/view/loose", "loose"],
       [`/view/keylight/${OPAQUE}`, "cache-layer"],
@@ -267,23 +279,102 @@ describe("the index", () => {
       ["/view/archive/2025", "2025"],
     ]);
     expect(body).toContain('placeholder="Filter 5 tasks"');
-    expect(body).toContain('</ul><p class="no-match" id="no-match" aria-live="polite"></p></div>');
+    expect(body).toContain('</section></div><p class="no-match" id="no-match" aria-live="polite"></p></div>');
+  });
+
+  test("offers Recent and By project beside the heading, Recent pressed until the script reads the device's choice", async () => {
+    const body = await text("/");
+    expect(body).toContain(
+      '<div class="listing arrangeable"><div class="listing-head"><h1>Tasks</h1>' +
+        '<div class="arrangement" role="group" aria-label="Arrange tasks">' +
+        '<button type="button" data-arrangement-choice="recent" aria-pressed="true">Recent</button>' +
+        '<button type="button" data-arrangement-choice="projects" aria-pressed="false">By project</button></div></div>',
+    );
+  });
+
+  test("groups the tasks by project, projects by their newest task, with no project last", async () => {
+    const groups = groupsOf(await text("/"));
+    const heads = groups.map((group) => {
+      const [, name, count, age] =
+        group.match(
+          /<span class="project-name">([^<]+)<\/span><span class="project-meta"><span class="project-count">([^<]+)<\/span> &middot; <time [^>]+>([^<]+)<\/time>/,
+        ) ?? [];
+      return [name, count, age, group.match(/<a class="project-open" href="([^"]+)"/)?.[1] ?? ""];
+    });
+    expect(heads).toEqual([
+      ["keylight", "3 tasks", "just now", "/view/keylight"],
+      ["archive", "1 task", "Mar 4, 2025", "/view/archive"],
+      ["No project", "1 task", "10m ago", ""],
+    ]);
+    expect(groups.map(taskNames)).toEqual([
+      [
+        ["/view/keylight/add-gates", "add-gates"],
+        [`/view/keylight/${OPAQUE}`, "cache-layer"],
+        ["/view/keylight/older", "older"],
+      ],
+      [["/view/archive/2025", "2025"]],
+      [["/view/loose", "loose"]],
+    ]);
+    expect(groups[0]).toStartWith(
+      '<div class="project-head"><button type="button" class="project-fold" aria-expanded="true">' +
+        '<span class="fold-mark" aria-hidden="true"></span><span class="project-name">keylight</span>',
+    );
+    expect(groups[0]).toContain(
+      '<a class="project-open" href="/view/keylight" aria-label="Open keylight" title="Open keylight">&rarr;</a>' +
+        '</div><ul class="tasks project-tasks"><li class="task" data-search="add-gates keylight keylight/add-gates">',
+    );
+    for (const group of groups) {
+      expect(group).not.toContain("task-project");
+      expect(group).not.toContain("show-all");
+      expect(group).not.toContain("beyond");
+    }
+  });
+
+  test("a group of 7 tasks or more shows its 5 newest, then Show all; a group of 6 shows every task", async () => {
+    const many = join(base, "many-root");
+    for (const [project, count] of [
+      ["seven", 7],
+      ["six", 6],
+    ] as const) {
+      for (let i = 0; i < count; i++) {
+        const file = join(many, project, `t${i}`, `01-prd-t${i}.md`);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, "# Task\n");
+        const when = new Date(Date.now() - (project === "seven" ? i : 100 + i) * MINUTE);
+        utimesSync(file, when, when);
+      }
+    }
+    const at = await freePort();
+    const other = startViewer({ root: many, port: at, publicUrl: null, configDir: join(base, "no-config") });
+    try {
+      const [seven, six] = groupsOf(await (await fetch(`http://127.0.0.1:${at}/`)).text());
+      const held = (group = "") => [...group.matchAll(/<li class="task( beyond)?"/g)].map((m) => Boolean(m[1]));
+      expect(held(seven)).toEqual([false, false, false, false, false, true, true]);
+      expect(seven).toEndWith('</ul><button type="button" class="show-all">Show all 7</button></section>');
+      expect(held(six)).toEqual([false, false, false, false, false, false]);
+      expect(six).not.toContain("show-all");
+    } finally {
+      await other.stop();
+    }
   });
 
   test("shows each task's project and age, and a chip per main document kind with a count of other files", async () => {
-    const body = await text("/");
-    const cards = body.split('<li class="task"').slice(1);
+    const cards = recentOf(await text("/"))
+      .split('<li class="task"')
+      .slice(1);
     const projectsAndAges = cards.map((card) => {
-      const [, project = "", age] =
-        card.match(/<span class="when">(?:([^<]+) &middot; )?<time [^>]+>([^<]+)<\/time><\/span>/) ?? [];
-      return [project, age];
+      const [, href = "", project = "", age] =
+        card.match(
+          /<span class="when">(?:<a class="task-project" href="([^"]+)">([^<]+)<\/a> &middot; )?<time [^>]+>([^<]+)<\/time><\/span>/,
+        ) ?? [];
+      return [href, project, age];
     });
     expect(projectsAndAges).toEqual([
-      ["keylight", "just now"],
-      ["", "10m ago"],
-      ["keylight", "2h ago"],
-      ["keylight", "3d ago"],
-      ["archive", "Mar 4, 2025"],
+      ["/view/keylight", "keylight", "just now"],
+      ["", "", "10m ago"],
+      ["/view/keylight", "keylight", "2h ago"],
+      ["/view/keylight", "keylight", "3d ago"],
+      ["/view/archive", "archive", "Mar 4, 2025"],
     ]);
     expect(cards[0]).toStartWith(
       ' data-search="add-gates keylight keylight/add-gates"><div class="task-head">' +
@@ -448,16 +539,17 @@ describe("documents and directories", () => {
         '<span class="here">keylight</span></nav>',
     );
     expect(body).toContain(
-      '<div class="listing"><h1>keylight</h1>' +
+      '<div class="listing"><div class="listing-head"><h1>keylight</h1></div>' +
         '<input id="filter" class="filter" type="search" placeholder="Filter 3 tasks" autocomplete="off">',
     );
-    const names = [...body.matchAll(/<a class="task-name" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]);
-    expect(names).toEqual([
+    expect(taskNames(body)).toEqual([
       ["/view/keylight/add-gates", "add-gates"],
       [`/view/keylight/${OPAQUE}`, "cache-layer"],
       ["/view/keylight/older", "older"],
     ]);
     expect(body).not.toContain("&middot;");
+    expect(body).not.toContain("arrangement");
+    expect(body).not.toContain('id="projects"');
     expect(body).toContain('data-search="add-gates keylight keylight/add-gates"');
     expect(body).toContain('</ul><p class="no-match" id="no-match" aria-live="polite"></p></div>');
     expect(await text("/view/keylight")).toBe(body);
@@ -465,7 +557,7 @@ describe("documents and directories", () => {
 
   test("/view/ of a project with no tasks says so", async () => {
     const body = await text("/view/deep");
-    expect(body).toContain('<h1>deep</h1><input id="filter"');
+    expect(body).toContain('<h1>deep</h1></div><input id="filter"');
     expect(body).toContain('<ul class="tasks" id="tasks"><li>No tasks in this project.</li></ul></div>');
     expect(body).not.toContain('id="no-match"');
   });
@@ -680,6 +772,8 @@ describe("startViewer", () => {
       const body = await (await fetch(`http://127.0.0.1:${at}/`)).text();
       expect(body).toContain(`<li>No documents under <code>${escapeHtml(empty)}</code>.</li>`);
       expect(body).not.toContain('id="no-match"');
+      expect(body).not.toContain("arrangement");
+      expect(body).not.toContain('id="projects"');
       expect(body).not.toContain("theme-button");
       expect((await fetch(`http://127.0.0.1:${at}/`, { headers: { host: "box.example.ts.net" } })).status).toBe(421);
     } finally {
