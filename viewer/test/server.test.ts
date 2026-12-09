@@ -95,7 +95,7 @@ function buildFixture() {
     "keylight/add-gates/reviews/01-review-prompt-phase-1.md": "# Review prompt\n",
     "keylight/empty/readme.txt": "no documents",
   });
-  plant(10 * MINUTE, { "a/b/c/notes.md": "# Three levels down\n", "a/b/c/d/deep.md": "# Too deep\n" });
+  plant(10 * MINUTE, { "loose/notes.md": "# No project\n", "deep/nested/task/notes.md": "# Too deep\n" });
   plant(2 * 60 * MINUTE, {
     [`keylight/${OPAQUE}/01-decisions-cache-layer.md`]: "# Cache layer\n",
     [`keylight/${OPAQUE}/02-review-prompt-cache-layer.md`]: "# Review\n",
@@ -248,7 +248,7 @@ describe("the viewer's guards", () => {
 });
 
 describe("the index", () => {
-  test("lists every directory up to three levels down that holds documents, newest first", async () => {
+  test("lists every task, in a project or directly under the root, newest first", async () => {
     const res = await get("/");
     expect(res.status).toBe(200);
     expect(headersOf(res)).toMatchObject({
@@ -261,7 +261,7 @@ describe("the index", () => {
     const names = [...body.matchAll(/<a class="task-name" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]);
     expect(names).toEqual([
       ["/view/keylight/add-gates", "add-gates"],
-      ["/view/a/b/c", "c"],
+      ["/view/loose", "loose"],
       [`/view/keylight/${OPAQUE}`, "cache-layer"],
       ["/view/keylight/older", "older"],
       ["/view/archive/2025", "2025"],
@@ -270,15 +270,17 @@ describe("the index", () => {
     expect(body).toContain('</ul><p class="no-match" id="no-match" aria-live="polite"></p></div>');
   });
 
-  test("shows each task's group and age, and a chip per main document kind with a count of other files", async () => {
+  test("shows each task's project and age, and a chip per main document kind with a count of other files", async () => {
     const body = await text("/");
     const cards = body.split('<li class="task"').slice(1);
-    const groupsAndAges = cards.map((card) =>
-      card.match(/<span class="when">([^<]+) &middot; <time [^>]+>([^<]+)<\/time><\/span>/)?.slice(1),
-    );
-    expect(groupsAndAges).toEqual([
+    const projectsAndAges = cards.map((card) => {
+      const [, project = "", age] =
+        card.match(/<span class="when">(?:([^<]+) &middot; )?<time [^>]+>([^<]+)<\/time><\/span>/) ?? [];
+      return [project, age];
+    });
+    expect(projectsAndAges).toEqual([
       ["keylight", "just now"],
-      ["a/b", "10m ago"],
+      ["", "10m ago"],
       ["keylight", "2h ago"],
       ["keylight", "3d ago"],
       ["archive", "Mar 4, 2025"],
@@ -437,20 +439,57 @@ describe("documents and directories", () => {
     expect(await text(`/view/keylight/${OPAQUE}`)).toContain("<h1>cache-layer</h1>");
   });
 
-  test("/view/ lists a directory, with or without a trailing slash, and nothing a symlink takes outside the root", async () => {
+  test("/view/ of a project lists its tasks newest first, with the filter, and nothing else it holds", async () => {
     const body = await text("/view/keylight/");
+    expect(body).toContain("<title>keylight</title>");
     expect(body).toContain(`<body class="no-sidebar" ${MERMAID_MODULE}>`);
-    const rows = [...body.matchAll(/<li><a href="([^"]+)"><span class="label">([^<]+)<\/span>/g)].map((m) => [
-      m[1],
-      m[2],
+    expect(body).toContain(
+      '<nav class="crumbs" aria-label="Location"><a href="/" class="home">Artifacts</a><span class="sep">/</span>' +
+        '<span class="here">keylight</span></nav>',
+    );
+    expect(body).toContain(
+      '<div class="listing"><h1>keylight</h1>' +
+        '<input id="filter" class="filter" type="search" placeholder="Filter 3 tasks" autocomplete="off">',
+    );
+    const names = [...body.matchAll(/<a class="task-name" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]);
+    expect(names).toEqual([
+      ["/view/keylight/add-gates", "add-gates"],
+      [`/view/keylight/${OPAQUE}`, "cache-layer"],
+      ["/view/keylight/older", "older"],
     ]);
-    expect(rows).toEqual([
-      [`/view/keylight/${OPAQUE}`, `${OPAQUE}/`],
-      ["/view/keylight/add-gates", "add-gates/"],
-      ["/view/keylight/empty", "empty/"],
-      ["/view/keylight/older", "older/"],
-    ]);
+    expect(body).not.toContain("&middot;");
+    expect(body).toContain('data-search="add-gates keylight keylight/add-gates"');
+    expect(body).toContain('</ul><p class="no-match" id="no-match" aria-live="polite"></p></div>');
     expect(await text("/view/keylight")).toBe(body);
+  });
+
+  test("/view/ of a project with no tasks says so", async () => {
+    const body = await text("/view/deep");
+    expect(body).toContain('<h1>deep</h1><input id="filter"');
+    expect(body).toContain('<ul class="tasks" id="tasks"><li>No tasks in this project.</li></ul></div>');
+    expect(body).not.toContain('id="no-match"');
+  });
+
+  test("/view/ lists any other directory, with or without a trailing slash, and nothing a symlink takes outside the root", async () => {
+    const body = await text("/view/keylight/add-gates/");
+    expect(body).toContain(`<body class="no-sidebar" ${MERMAID_MODULE}>`);
+    expect(body).toContain('<h1>add-gates</h1><ul class="rows">');
+    const rows = [...body.matchAll(/<li><a href="([^"]+)"><span class="label">([^<]+)<\/span>/g)].map((m) => m[2]);
+    expect(rows).toEqual([
+      "01-research-gates.md",
+      "02-tdd-gates.md",
+      "chart.svg",
+      "page.html",
+      "pic.png",
+      "pr-description.md",
+      "reviews/",
+      "task.md",
+    ]);
+    expect(await text("/view/keylight/add-gates")).toBe(body);
+    for (const dir of ["", "loose", "keylight/add-gates/reviews", "deep/nested"]) {
+      const listing = await text(`/view/${dir}`);
+      expect([dir, listing.includes('<ul class="rows">'), listing.includes('id="filter"')]).toEqual([dir, true, false]);
+    }
     expect(await text("/view/keylight/empty")).toContain('<ul class="rows"><li>No documents here.</li></ul>');
   });
 

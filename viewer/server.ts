@@ -1,7 +1,7 @@
 // The artifact viewer: serves one artifact root over loopback HTTP.
 
 import { existsSync, type FSWatcher, readFileSync, watch } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { BUILT_IN_KINDS, builtInKind, type DocumentName, kindOfFolder, parseDocumentName } from "../core/documents";
 import { EMBED_SANDBOX, escapeHtml, type OutlineItem, renderMarkdown, urlPath } from "./render";
 import { type Entry, isNoSuchPath, list, lookup } from "./root";
@@ -168,33 +168,57 @@ const kindLabel = (kind: string) => builtInKind(kind)?.label ?? kind;
 interface Task {
   rel: string;
   name: string;
-  group: string;
+  /** The project folder holding the task, or "" for a task directly under the root. */
+  project: string;
   mtime: number;
   files: Entry[];
 }
 
-/** Every directory (up to three levels deep) that directly holds documents. */
+/**
+ * Every task, newest first. A child of the root that directly holds documents is a task with no project; any other
+ * child is a project, and each of its children that directly holds documents is one of its tasks.
+ */
 function scanTasks(root: string): Task[] {
   const tasks: Task[] = [];
-  const walk = (dir: string, depth: number) => {
-    const entries = list(root, dir);
-    const files = entries.filter((e) => e.kind !== "dir");
-    if (dir !== root && files.some((f) => f.kind === "doc")) {
-      tasks.push(taskAt(root, dir, files));
-      return;
-    }
-    if (depth < 3) for (const e of entries) if (e.kind === "dir") walk(join(root, e.rel), depth + 1);
-  };
-  walk(root, 0);
+  for (const child of list(root, root)) {
+    if (child.kind !== "dir") continue;
+    const entries = list(root, child.abs);
+    const task = taskFrom(child, "", entries);
+    if (task) tasks.push(task);
+    else tasks.push(...projectTasks(root, child, entries));
+  }
+  return byRecency(tasks);
+}
+
+/** The tasks among a project's `entries`. */
+function projectTasks(root: string, project: Entry, entries: Entry[]): Task[] {
+  const tasks: Task[] = [];
+  for (const child of entries) {
+    const task = child.kind === "dir" ? taskFrom(child, project.name, list(root, child.abs)) : null;
+    if (task) tasks.push(task);
+  }
+  return byRecency(tasks);
+}
+
+/** The tasks of the project `dir` names, or null when it is not a project: not one folder below the root, or a task. */
+function projectAt(root: string, dir: Entry): Task[] | null {
+  if (!dir.rel || dir.rel.includes(sep)) return null;
+  const entries = list(root, dir.abs);
+  return taskFrom(dir, "", entries) ? null : projectTasks(root, dir, entries);
+}
+
+function byRecency(tasks: Task[]): Task[] {
   return tasks.sort((a, b) => b.mtime - a.mtime);
 }
 
-function taskAt(root: string, dir: string, files: Entry[]): Task {
-  const rel = relative(root, dir);
+/** The task `dir` holds, given its `entries`, or null when it directly holds no documents. */
+function taskFrom(dir: Entry, project: string, entries: Entry[]): Task | null {
+  const files = entries.filter((e) => e.kind !== "dir");
+  if (!files.some((f) => f.kind === "doc")) return null;
   return {
-    rel,
-    name: readableName(dir, files) ?? basename(dir),
-    group: dirname(rel) === "." ? "" : dirname(rel),
+    rel: dir.rel,
+    name: readableName(dir.abs, files) ?? dir.name,
+    project,
     mtime: Math.max(...files.map((f) => f.mtime)),
     files,
   };
@@ -415,36 +439,52 @@ function dirPage(site: Site, dir: Entry): string {
   });
 }
 
+function taskCard(t: Task, showProject: boolean): string {
+  // A kind kept in its own folder is a minor one: its documents count among the other files.
+  const main = t.files
+    .map((f) => ({ f, doc: docKind(f.name) }))
+    .filter((x): x is { f: Entry; doc: DocumentName } => x.doc !== null && !builtInKind(x.doc.kind)?.folder);
+  // One chip per main document kind, pointing at the latest document of that kind.
+  const byKind = new Map(main.map((x) => [x.doc.kind, x.f]));
+  const chips = [...byKind].map(
+    ([kind, f]) => `<a class="chip" href="${entryHref(f)}">${escapeHtml(kindLabel(kind))}</a>`,
+  );
+  const other = t.files.length - main.length;
+  const search = escapeHtml(`${t.name} ${t.project} ${t.rel}`.toLowerCase());
+  const project = showProject && t.project ? `${escapeHtml(t.project)} &middot; ` : "";
+  return (
+    `<li class="task" data-search="${search}"><div class="task-head">` +
+    `<a class="task-name" href="${viewPath(t.rel)}">${escapeHtml(t.name)}</a>` +
+    `<span class="when">${project}${renderModificationTime(t.mtime)}</span></div>` +
+    `<div class="chips">${chips.join("")}${other > 0 ? `<a class="chip more" href="${viewPath(t.rel)}">+${other}</a>` : ""}</div></li>`
+  );
+}
+
+/** A heading over the filter and the task cards, or `empty` when there are no tasks. */
+function taskListing(heading: string, tasks: Task[], showProject: boolean, empty: string): string {
+  const cards = tasks.map((t) => taskCard(t, showProject));
+  return (
+    `<div class="listing"><h1>${escapeHtml(heading)}</h1>` +
+    `<input id="filter" class="filter" type="search" placeholder="Filter ${tasks.length} tasks" autocomplete="off">` +
+    `<ul class="tasks" id="tasks">${cards.join("") || `<li>${empty}</li>`}</ul>` +
+    (cards.length ? `<p class="no-match" id="no-match" aria-live="polite"></p>` : "") +
+    `</div>`
+  );
+}
+
 function indexPage(site: Site): string {
-  const tasks = scanTasks(site.root);
-  const cards = tasks.map((t) => {
-    // A kind kept in its own folder is a minor one: its documents count among the other files.
-    const main = t.files
-      .map((f) => ({ f, doc: docKind(f.name) }))
-      .filter((x): x is { f: Entry; doc: DocumentName } => x.doc !== null && !builtInKind(x.doc.kind)?.folder);
-    // One chip per main document kind, pointing at the latest document of that kind.
-    const byKind = new Map(main.map((x) => [x.doc.kind, x.f]));
-    const chips = [...byKind].map(
-      ([kind, f]) => `<a class="chip" href="${entryHref(f)}">${escapeHtml(kindLabel(kind))}</a>`,
-    );
-    const other = t.files.length - main.length;
-    const search = escapeHtml(`${t.name} ${t.group} ${t.rel}`.toLowerCase());
-    return (
-      `<li class="task" data-search="${search}"><div class="task-head">` +
-      `<a class="task-name" href="${viewPath(t.rel)}">${escapeHtml(t.name)}</a>` +
-      `<span class="when">${t.group ? `${escapeHtml(t.group)} &middot; ` : ""}${renderModificationTime(t.mtime)}</span></div>` +
-      `<div class="chips">${chips.join("")}${other > 0 ? `<a class="chip more" href="${viewPath(t.rel)}">+${other}</a>` : ""}</div></li>`
-    );
-  });
   return shell(site, {
     title: "Artifacts",
     crumbs: '<span class="here home">Artifacts</span>',
-    main:
-      `<div class="listing"><h1>Tasks</h1>` +
-      `<input id="filter" class="filter" type="search" placeholder="Filter ${tasks.length} tasks" autocomplete="off">` +
-      `<ul class="tasks" id="tasks">${cards.join("") || `<li>No documents under <code>${escapeHtml(site.root)}</code>.</li>`}</ul>` +
-      (cards.length ? `<p class="no-match" id="no-match" aria-live="polite"></p>` : "") +
-      `</div>`,
+    main: taskListing("Tasks", scanTasks(site.root), true, `No documents under <code>${escapeHtml(site.root)}</code>.`),
+  });
+}
+
+function projectPage(site: Site, project: Entry, tasks: Task[]): string {
+  return shell(site, {
+    title: project.name,
+    crumbs: crumbs(project.rel),
+    main: taskListing(project.name, tasks, false, "No tasks in this project."),
   });
 }
 
@@ -603,7 +643,10 @@ function artifactRoute(prefix: string, serve: (site: Site, entry: Entry) => Resp
 }
 
 async function serveView(site: Site, found: Entry): Promise<Response> {
-  if (found.kind === "dir") return html(dirPage(site, found));
+  if (found.kind === "dir") {
+    const project = projectAt(site.root, found);
+    return html(project ? projectPage(site, found, project) : dirPage(site, found));
+  }
   if (found.kind === "doc") return html(await docPage(site, found));
   return Response.redirect(`/raw/${urlPath(found.rel)}`, 302);
 }

@@ -12,6 +12,10 @@ _Avoid_: store, artifacts dir
 A task's real folder in the artifact root, `<root>/<repo>/<task>`, holding its documents, artifacts and task record.
 _Avoid_: store, artifact store, task dir
 
+**Project**:
+A folder directly under the artifact root that is not itself a task, holding one repository's task folders and named for it, or `scratch` for scratch pages made outside any repository.
+_Avoid_: group, repo (for the folder)
+
 **Task link**:
 The symlink `<checkout>/.artifacts/tasks/<task>` through which a checkout reaches a task folder.
 _Avoid_: dir
