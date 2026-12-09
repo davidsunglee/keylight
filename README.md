@@ -461,6 +461,10 @@ separately. The sidebar hides with the button at the top left or Cmd-B, and
 resizes by dragging its edge (double-click the edge to reset). Folds, the
 sidebar's state and its width are remembered per device.
 
+The task index lists every task newest first, with a filter. A project's page,
+`/view/<project>`, reached from the project's crumb above any of its documents,
+lists that project's tasks the same way.
+
 ```sh
 keylight viewer open                         # task index
 keylight viewer open path/to/03-tdd-x.md
@@ -563,7 +567,8 @@ bun viewer/test/render-check.ts --root <dir> [--port N] [--mobile] [--all] [--ma
 # Check that an open document shows a change its stream never reported. Starts its own viewer.
 bun viewer/test/live-check.ts [--mobile]
 
-# Check that a Tasks filter matching nothing says so, and that the line fits the page. Starts its own viewer.
+# Check, on the task index and a project page, that a filter matching nothing says so and that the line fits
+# the page. Starts its own viewer.
 bun viewer/test/filter-check.ts [--mobile]
 
 # Screenshot one page.
