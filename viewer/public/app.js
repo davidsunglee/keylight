@@ -501,16 +501,51 @@ if (watching) {
   });
 }
 
+// Recent is the default and is never stored, so only By project needs remembering.
+const arrangementChoices = document.querySelectorAll("[data-arrangement-choice]");
+
+function markArrangement() {
+  const current = root.dataset.arrangement ?? "recent";
+  for (const choice of arrangementChoices) {
+    choice.setAttribute("aria-pressed", String(choice.dataset.arrangementChoice === current));
+  }
+}
+
+for (const choice of arrangementChoices) {
+  choice.addEventListener("click", () => {
+    const byProject = choice.dataset.arrangementChoice === "projects";
+    if (byProject) root.dataset.arrangement = "projects";
+    else delete root.dataset.arrangement;
+    remember("keylight-arrangement", byProject ? "projects" : null);
+    markArrangement();
+  });
+}
+markArrangement();
+
+const projects = document.getElementById("projects");
+projects?.addEventListener("click", (event) => {
+  const fold = event.target.closest(".project-fold");
+  if (fold) fold.setAttribute("aria-expanded", String(!fold.closest(".project").classList.toggle("folded")));
+  event.target.closest(".show-all")?.closest(".project").classList.add("expanded");
+});
+
 const filter = document.getElementById("filter");
 const noMatch = document.getElementById("no-match");
 filter?.addEventListener("input", () => {
   const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
-  const tasks = [...document.querySelectorAll("#tasks .task")];
-  for (const task of tasks) {
+  for (const task of document.querySelectorAll("#tasks .task, #projects .task")) {
     task.hidden = !words.every((w) => task.dataset.search.includes(w));
   }
+  projects?.classList.toggle("filtering", words.length > 0);
+  for (const group of projects?.querySelectorAll(".project") ?? []) {
+    const count = group.querySelector(".project-count");
+    count.dataset.total ??= count.textContent;
+    const shown = group.querySelectorAll(".task:not([hidden])").length;
+    group.hidden = shown === 0;
+    count.textContent = words.length ? `${shown} of ${count.dataset.total}` : count.dataset.total;
+  }
   if (!noMatch) return;
-  const anyShown = tasks.some((task) => !task.hidden);
+  const anyShown = [...document.querySelectorAll("#tasks .task")].some((task) => !task.hidden);
   noMatch.textContent = anyShown ? "" : `No tasks match "${filter.value.trim()}"`;
 });
 
