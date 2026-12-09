@@ -197,14 +197,17 @@ function projectTasks(root: string, project: Entry, entries: Entry[]): Task[] {
     const task = child.kind === "dir" ? taskFrom(child, project.name, list(root, child.abs)) : null;
     if (task) tasks.push(task);
   }
-  return byRecency(tasks);
+  return tasks;
 }
 
-/** The tasks of the project `dir` names, or null when it is not a project: not one folder below the root, or a task. */
+/**
+ * The tasks of the project `dir` names, newest first, or null when it is not a project: not one folder below the
+ * root, or a task.
+ */
 function projectAt(root: string, dir: Entry): Task[] | null {
   if (!dir.rel || dir.rel.includes(sep)) return null;
   const entries = list(root, dir.abs);
-  return taskFrom(dir, "", entries) ? null : projectTasks(root, dir, entries);
+  return taskFrom(dir, "", entries) ? null : byRecency(projectTasks(root, dir, entries));
 }
 
 function byRecency(tasks: Task[]): Task[] {
