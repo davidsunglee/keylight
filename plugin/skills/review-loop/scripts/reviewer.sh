@@ -14,10 +14,10 @@ fi
 # Startup reporting omits the contents of managed command rules.
 if ! printf '%s\n' "$startup" | jq -es '
   length == 1 and (.[0] |
-    type == "object" and .appServerVersion == "0.174.0" and
+    type == "object" and
     (.configRequirements | type == "object" and has("requirements") and .requirements == null))
 ' >/dev/null; then
-  echo 'Cannot verify read-only, never-approval reviewer execution. Use an approved host with Codex 0.174.0 and no managed requirements.' >&2
+  echo 'Cannot verify read-only, never-approval reviewer execution. The Codex startup report must explicitly show no managed requirements.' >&2
   exit 1
 fi
 

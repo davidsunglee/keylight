@@ -74,7 +74,7 @@ describe("skill links", () => {
 });
 
 describe("reviewer launch", () => {
-  const startup = '{"appServerVersion":"0.174.0","configRequirements":{"requirements":null}}';
+  const startup = '{"appServerVersion":"0.175.0","configRequirements":{"requirements":null}}';
   function launch(
     report: string,
     args: readonly string[] = ["review"],
@@ -162,8 +162,7 @@ esac
   );
 
   test.each([
-    '{"appServerVersion":"0.175.0","configRequirements":{"requirements":null}}',
-    '{"appServerVersion":"0.174.0","configRequirements":{"requirements":{"allowedApprovalPolicies":["on-request"]}}}',
+    '{"appServerVersion":"0.175.0","configRequirements":{"requirements":{"allowedApprovalPolicies":["on-request"]}}}',
     '{"appServerVersion":"0.174.0","configRequirements":{"requirements":{}}}',
     '{"appServerVersion":"0.174.0","configRequirements":{}}',
     "null",
