@@ -7,6 +7,7 @@ import type { Config } from "./config";
 import { documentsIn, stepDocument } from "./documents";
 import { TaskError } from "./errors";
 import { currentSession } from "./harness";
+import { runnerTaken } from "./panes";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce } from "./rex";
 import { nextLine, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
@@ -20,7 +21,6 @@ import {
   type TaskSteps,
   taskSteps,
 } from "./step-progress";
-import { runnerTaken } from "./supervised";
 import { currentRepo, currentTask, taskFolder } from "./task";
 
 export interface Condition {
