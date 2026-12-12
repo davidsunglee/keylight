@@ -14,11 +14,11 @@
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import MarkdownIt from "markdown-it";
-import { devices, webkit } from "playwright";
+import { webkit } from "playwright";
 import { loadConfig } from "../../cli/config";
 import { splitFrontmatter } from "../../core/frontmatter";
 import { urlPath } from "../render";
-import { flag } from "./support";
+import { flag, viewportOptions } from "./support";
 
 const argv = process.argv.slice(2);
 const config = loadConfig({ root: flag(argv, "root"), port: flag(argv, "port") });
@@ -71,9 +71,7 @@ if (docs.length === 0) {
 if (shots) mkdirSync(shots, { recursive: true });
 
 const browser = await webkit.launch();
-const context = await browser.newContext(
-  mobile ? { ...devices["iPhone 15"] } : { viewport: { width: 1360, height: 900 } },
-);
+const context = await browser.newContext(viewportOptions(mobile));
 
 let diagrams = 0;
 let failed = 0;

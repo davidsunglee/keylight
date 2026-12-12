@@ -5,8 +5,8 @@
 //                    [--at CSS] [--full] [--drawer] [--click CSS] [--wait MS]
 //                    [--theme NAME] [--menu]
 
-import { devices, webkit } from "playwright";
-import { flag } from "./support";
+import { webkit } from "playwright";
+import { flag, viewportOptions } from "./support";
 
 const argv = process.argv.slice(2);
 const [path, out] = argv.filter(
@@ -16,7 +16,7 @@ if (!path || !out) throw new Error("usage: bun run shot <url-path> <out.png>");
 
 const browser = await webkit.launch();
 const context = await browser.newContext({
-  ...(argv.includes("--mobile") ? devices["iPhone 15"] : { viewport: { width: 1360, height: 900 } }),
+  ...viewportOptions(argv.includes("--mobile")),
   colorScheme: argv.includes("--dark") ? "dark" : "light",
 });
 const page = await context.newPage();
