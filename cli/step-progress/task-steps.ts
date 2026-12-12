@@ -69,12 +69,10 @@ export class TaskStep {
     return recordState(this.ctx, state);
   }
 
-  /** The runner's pass over the step. */
   track(seen: { sessionRunning: boolean }) {
     return track(this.ctx, seen);
   }
 
-  /** How a runner starts on the step. */
   recover(start: { fresh: boolean; resumeId?: string }) {
     return recover(this.ctx, start);
   }
