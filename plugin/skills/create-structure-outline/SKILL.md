@@ -50,28 +50,7 @@ You are creating a phased implementation plan based on research findings and des
    - Each phase should be independently testable
    - Order phases vertically rather than horizontally - wire everything together in a testable way and then add functionality incrementally
 
-Each phase should ideally be a thin vertical slice that touches all / as many layers as possible for the desired end state. Avoid horizontal phases like 'add all types', 'add API endpoints', 'implement UI'.
-
-Try to find ways to structure the outline so that each phase cuts across multiple layers, services, or module boundaries at least > 1 if at all possible. Each phase should be independently verifiable based on typechecks, tests, build steps, and any other in-repo verification. Ensure you understand codebase patterns for testing and verification, and don't suggest manual testing for a step that could be automated w/ a script, an existing skill, etc.
-
-A horizontal breakdown looks like this:
-
-1. Build the schema
-2. Build the API
-3. Build the UI
-4. Add tests
-
-That creates handoff problems and partially finished work.
-
-A vertical slice cuts through the stack:
-
-1. User can create the simplest version of the thing end-to-end
-2. User can edit one field end-to-end
-3. User can see the first validation error end-to-end
-
-Each issue should include schema, API, UI, and tests if the slice needs them.
-
-These are intended to be **illustrative**. Not all work lends itself to this type of structure specifically, but you should try to cross module boundaries where able to surface surprises early. Do not structure a phase N such that Phase N+1 must be completed before Phase N can be verified.
+   - Apply [Phase design](phases.md) to split work into independently verifiable vertical slices.
 
 5. **For each phase, specify**:
    - Overview of what's being built

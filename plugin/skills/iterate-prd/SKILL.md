@@ -62,34 +62,8 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Read ALL files in the task directory, including the current PRD and prior artifacts (`ticket.md` or `task.md`, research, mockups, etc.)
    - **IMPORTANT**: Read entire files, never partially
 
-2. **If the user gives any input**:
-   - DO NOT just accept the correction blindly
-   - Read the specific files/directories they mention
-   - If you don't have enough info, dispatch sub-agents to verify the correct information
-   - Only proceed once you've verified the facts yourself
-
-3. **Optional - Dispatch parallel sub-agents for research**:
-   - If not clear from existing context, dispatch sub-agents to research different aspects concurrently
-   - Use the right brief for each type of research, dispatched as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes:
-
-   **For deeper investigation:**
-   - **codebase-locator** - To find more specific files (e.g., "find all files that handle [specific component]")
-   - **codebase-analyzer** - To understand implementation details (e.g., "analyze how [system] works")
-   - **codebase-pattern-finder** - To find similar implementation patterns we can model after
-
-   Each agent knows how to:
-   - Find the right files and code patterns
-   - Identify conventions and patterns to follow
-   - Look for integration points and dependencies
-   - Return specific file:line references
-   - Find tests and examples
-
-<important if="the user asks you to find how things work or add detail about existing functionality">
-  prefer to use an initial pass with one or more sub-agents before reading files yourself
-  <else if="the user gives straightforward feedback that doesn't require loading more codebase context">
-      skip sub-agents if you already have the context
-  </else>
-</important>
+2. **Verify feedback.** Read the files the person names and check the facts before accepting a correction.
+3. **Investigate missing context.** Follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback) when the change depends on existing behavior.
 
 4. **Update document** (if changes needed):
    - Update the PRD document at its original path by editing it in place (never rewrite entirely)
