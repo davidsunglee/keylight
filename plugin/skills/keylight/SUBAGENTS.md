@@ -28,6 +28,7 @@ On a host without sub-agents, read the brief and do its work in this session.
 
 ## Investigating feedback
 
+Read the files the person names and check the facts before accepting a correction.
 For straightforward edits with enough context, proceed directly. When asked to
 explain existing behavior or add implementation detail, prefer an initial pass
 with the research briefs before exploring further yourself. Dispatch independent

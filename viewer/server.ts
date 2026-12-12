@@ -8,7 +8,7 @@ import { type Entry, isNoSuchPath, list, lookup } from "./root";
 
 export { relativeInRoot } from "./root";
 
-import { docKind, projectAt, readableName, scanTasks, type Task } from "./tasks";
+import { projectAt, readableName, scanTasks, type Task } from "./tasks";
 import { loadThemes, type ThemeSet, themeCss } from "./themes";
 
 const HERE = import.meta.dir;
@@ -267,7 +267,7 @@ function crumbs(rel: string, taskName?: string): string {
 function sidebarEntry(e: Entry) {
   const number = e.kind === "dir" ? "" : (/^(\d+)-/.exec(e.name)?.[1] ?? "");
   const folder = e.kind === "dir";
-  const kind = folder ? kindOfFolder(e.name) : builtInKind(docKind(e.name)?.kind ?? "");
+  const kind = folder ? kindOfFolder(e.name) : builtInKind(e.document?.kind ?? "");
   const rank = number ? ([0, 0] as const) : kind ? ([1, BUILT_IN_KINDS.indexOf(kind)] as const) : ([2, 0] as const);
   const label = folder
     ? (kind?.folder?.label ?? `${e.name}/`)

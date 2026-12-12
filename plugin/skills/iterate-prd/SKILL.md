@@ -62,21 +62,20 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Read ALL files in the task directory, including the current PRD and prior artifacts (`ticket.md` or `task.md`, research, mockups, etc.)
    - **IMPORTANT**: Read entire files, never partially
 
-2. **Verify feedback.** Read the files the person names and check the facts before accepting a correction.
-3. **Investigate missing context.** Follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback) when the change depends on existing behavior.
+2. **Verify feedback.** Follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback) for corrections, questions about existing behavior and straightforward edits.
 
-4. **Update document** (if changes needed):
+3. **Update document** (if changes needed):
    - Update the PRD document at its original path by editing it in place (never rewrite entirely)
    - Update problem statement / proposed solution / success metrics if appropriate
    - Weave feedback into the Solution Details section
    - Weave each decision into the doc as it's resolved - don't leave a running question log in the document
 
-5. **Update mockups** (if feedback involves visual changes):
+4. **Update mockups** (if feedback involves visual changes):
    - Update the HTML mockup files to reflect the feedback
    - Re-embed updated mockups in the PRD using ```task-artifact blocks
    - If feedback introduces entirely new UI elements, create new mockup files
 
-6. **Stop and ask what's next**:
+5. **Stop and ask what's next**:
    - After incorporating the user's feedback, STOP
    - Present the change you made and ask: "What would you like to work on next?"
    - If parts of the solution are still unresolved, offer to work through them one at a time
@@ -102,7 +101,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
 
 </content_guidance>
 
-7. **When the user says they're done or the solution is fully fleshed out**, respond following [`../create-prd/final-answer.md`](../create-prd/final-answer.md) exactly. Do not include a summary or other information.
+6. **When the user says they're done or the solution is fully fleshed out**, respond following [`../create-prd/final-answer.md`](../create-prd/final-answer.md) exactly. Do not include a summary or other information.
 
 ## Document Precedence
 

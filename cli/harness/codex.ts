@@ -30,7 +30,7 @@ function codexHooks(): string[] {
   ]);
 }
 
-export const APPROVE_FOR_ME = "--approve-for-me";
+const APPROVE_FOR_ME = "--approve-for-me";
 
 export const isCodexSandbox = (mode: string | undefined): boolean =>
   mode === "read-only" || mode === "workspace-write" || mode === "danger-full-access";
@@ -100,6 +100,24 @@ function prepareCodex(request: SessionRequest): PreparedSession {
     oneShot,
     ...(launchProblem && { launchProblem }),
   };
+}
+
+export function codexStartupProblem(
+  binary: string,
+  session: PreparedSession,
+  io: { cwd: string; env: NodeJS.ProcessEnv },
+) {
+  const subcommand = session.argv[1];
+  if (!session.argv.includes(APPROVE_FOR_ME)) return;
+  const command = ["codex", ...(subcommand === "exec" || subcommand === "resume" ? [subcommand] : [])];
+  const help = Bun.spawnSync([binary, ...command.slice(1), "--help"], {
+    ...io,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (help.exitCode !== 0 || !/^\s+--approve-for-me(?:\s|$)/m.test(help.stdout.toString()))
+    return `\`${command.join(" ")}\` must support ${APPROVE_FOR_ME}. Update Codex (verified with 0.174.0), or set explicit permissions in the Keylight profile.`;
 }
 
 interface CodexThread {

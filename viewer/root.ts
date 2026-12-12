@@ -3,7 +3,12 @@
 
 import { readdirSync, realpathSync, type Stats, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
-import { IMAGE_EXT } from "./render";
+import { BUILT_IN_KINDS, type DocumentName, documentParser } from "../core/documents";
+
+export const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
+
+const parseDocument = documentParser(BUILT_IN_KINDS.map(({ kind }) => kind));
+export const isDocumentExtension = (ext: string) => /^\.mdx?$/i.test(ext);
 
 export interface Entry {
   abs: string;
@@ -13,6 +18,8 @@ export interface Entry {
   kind: "dir" | "doc" | "html" | "image" | "file";
   mtime: number;
   size: number;
+  /** Classified for directory listings only. */
+  document?: DocumentName;
 }
 
 // Codes for a path that names no file: missing, removed while a request was in
@@ -55,7 +62,7 @@ function entry(base: string, abs: string, stat: Stats): Entry {
 function kindOf(name: string, isDir: boolean): Entry["kind"] {
   if (isDir) return "dir";
   const ext = extname(name).toLowerCase();
-  if (ext === ".md" || ext === ".mdx") return "doc";
+  if (isDocumentExtension(ext)) return "doc";
   if (ext === ".html" || ext === ".htm") return "html";
   if (IMAGE_EXT.has(ext)) return "image";
   return "file";
@@ -89,6 +96,7 @@ export function list(root: string, dir: string): Entry[] {
       // what it cannot describe, where a request for it reports the failure.
       continue;
     }
+    if (found.kind === "doc") found.document = parseDocument(found.name) ?? undefined;
     if (found.kind !== "file") out.push(found);
   }
   return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));

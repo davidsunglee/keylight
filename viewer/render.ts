@@ -11,6 +11,7 @@ import type { RenderRule } from "markdown-it/lib/renderer.mjs";
 import type StateCore from "markdown-it/lib/rules_core/state_core.mjs";
 import type Token from "markdown-it/lib/token.mjs";
 import { splitFrontmatter } from "../core/frontmatter";
+import { IMAGE_EXT, isDocumentExtension } from "./root";
 
 export interface OutlineItem {
   level: number;
@@ -35,8 +36,6 @@ interface Env {
 
 /** Sandbox for HTML artifacts, both as iframe attribute and as a CSP on the file itself. */
 export const EMBED_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals";
-
-export const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
 
 // Language tags agents use that highlight.js names differently.
 const LANG_ALIAS: Record<string, string> = {
@@ -293,7 +292,7 @@ function viewerHref(href: string, env: Env): string | null {
   const [path = "", fragment] = href.split("#");
   const rel = resolveRef(path, env);
   if (!rel) return null;
-  const prefix = /^\.mdx?$/i.test(extname(rel)) ? "/view/" : "/raw/";
+  const prefix = isDocumentExtension(extname(rel)) ? "/view/" : "/raw/";
   return prefix + urlPath(rel) + (fragment ? `#${fragment}` : "");
 }
 

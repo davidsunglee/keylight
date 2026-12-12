@@ -1,7 +1,7 @@
 // The runner selects a harness here. Each adapter owns its launch flags, hook interpretation and tell delivery.
 import type { Launch } from "../settings";
 import { claude } from "./claude";
-import { APPROVE_FOR_ME, codex } from "./codex";
+import { codex, codexStartupProblem } from "./codex";
 import { HARNESS_VAR, type Harness, type PreparedSession } from "./session";
 
 export { namingCommand } from "./claude";
@@ -97,19 +97,9 @@ export function sessionStartupProblem(
 ): string | undefined {
   if (session.launchProblem) return session.launchProblem;
   const program = session.argv[0]!;
-  const subcommand = session.argv[1];
   const binary = Bun.which(program, { PATH: io.env.PATH, cwd: io.cwd });
   if (!binary) return `\`${program}\` is not on PATH.`;
-  if (program !== "codex" || !session.argv.includes(APPROVE_FOR_ME)) return;
-  const command = [program, ...(subcommand === "exec" || subcommand === "resume" ? [subcommand] : [])];
-  const help = Bun.spawnSync([binary, ...command.slice(1), "--help"], {
-    ...io,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (help.exitCode !== 0 || !/^\s+--approve-for-me(?:\s|$)/m.test(help.stdout.toString()))
-    return `\`${command.join(" ")}\` must support ${APPROVE_FOR_ME}. Update Codex (verified with 0.174.0), or set explicit permissions in the Keylight profile.`;
+  if (program === "codex") return codexStartupProblem(binary, session, io);
 }
 
 export const HARNESSES: Record<Launch["harness"], Harness> = { claude, codex };
