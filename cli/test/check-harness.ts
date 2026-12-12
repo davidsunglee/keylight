@@ -1,18 +1,12 @@
 #!/usr/bin/env bun
 // bun run check:harness: every flag the CLI passes to Claude Code and Codex
 // is still one the installed CLI lists in its help, and so is each permission
-// mode keylight picks itself. The commands come from cli/harness.ts, the code
+// mode keylight picks itself. The commands come from cli/harness/, the code
 // the runner launches with, for each mode keylight uses, with every option
 // keylight itself can emit set. No session starts.
 
-import {
-  HARNESSES,
-  linearCommand,
-  namingCommand,
-  queueCommand,
-  type Resumption,
-  type SessionRequest,
-} from "../harness";
+import { HARNESSES, linearCommand, namingCommand, type SessionRequest } from "../harness";
+import { queueCommand } from "../harness/codex";
 import { reopenedSession } from "../reopen";
 import type { Launch, Step } from "../settings";
 
@@ -32,7 +26,7 @@ const EXPLICIT = { ...LAUNCH, permissions: "PERMISSIONS" };
 function sessionArgv(
   harness: Launch["harness"],
   mode: Step["mode"],
-  resume?: Resumption,
+  resume?: SessionRequest["resume"],
   supervised = false,
   {
     step = "STEP",

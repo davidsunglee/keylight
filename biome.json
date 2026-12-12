@@ -88,8 +88,8 @@
                     "message": "Only the runner, its hook handling, task seeding, reopening a session, the wait and the status reach a harness."
                   },
                   {
-                    "group": ["./step-progress/**", "../step-progress/**"],
-                    "message": "Reach the step progress module through its entrance only."
+                    "group": ["./step-progress/**", "../step-progress/**", "./harness/**", "../harness/**"],
+                    "message": "Reach step progress and harnesses through their entrances only."
                   },
                   {
                     "group": ["./record", "../record"],
@@ -121,8 +121,8 @@
                     "message": "Only the runner, its hook handling, task seeding, reopening a session, the wait and the status reach a harness."
                   },
                   {
-                    "group": ["./step-progress/**", "../step-progress/**"],
-                    "message": "Reach the step progress module through its entrance only."
+                    "group": ["./step-progress/**", "../step-progress/**", "./harness/**", "../harness/**"],
+                    "message": "Reach step progress and harnesses through their entrances only."
                   },
                   {
                     "group": ["./record", "../record"],
@@ -145,7 +145,6 @@
         "cli/hooks.ts",
         "cli/start.ts",
         "cli/linear.ts",
-        "cli/harness.ts",
         "cli/wait.ts",
         "cli/facts.ts"
       ],
@@ -161,8 +160,8 @@
                     "message": "Only the command tables and the viewer process reach the viewer."
                   },
                   {
-                    "group": ["./step-progress/**", "../step-progress/**"],
-                    "message": "Reach the step progress module through its entrance only."
+                    "group": ["./step-progress/**", "../step-progress/**", "./harness/**", "../harness/**"],
+                    "message": "Reach step progress and harnesses through their entrances only."
                   },
                   {
                     "group": ["./record", "../record"],
@@ -240,8 +239,33 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["../harness", "../rex", "../hooks", "../../viewer/**"],
+                    "group": ["../harness", "../rex", "../hooks", "../../viewer/**", "../harness/**"],
                     "message": "The step progress module never calls a harness or Rex."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["cli/harness/*.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../../viewer/**", "../step-progress/**"],
+                    "message": "Harnesses use the step progress entrance and never import the viewer."
+                  },
+                  {
+                    "group": ["../record"],
+                    "importNamePattern": "lendChange|lendSnapshot",
+                    "message": "Only step progress borrows the record."
                   }
                 ]
               }
