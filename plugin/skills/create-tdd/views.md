@@ -2,7 +2,7 @@
 
 Be concrete but selective. Include only the views that clarify this design. Do not add every view just to satisfy a checklist.
 
-**Call-stack tree** - for services, CLIs, workers, or any orchestration / control-flow change. Show the important calls, not every frame.
+**Call-stack tree** - for backend services, CLIs, daemons, workers, or any orchestration / control-flow change. Show the important calls, not every frame.
 ```text
 entrypoint
   runCommand

@@ -46,6 +46,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - State the question clearly
    - Provide 2-3 options with tradeoffs
    - Give your recommendation based on product patterns and user experience
+   - When you need more context about how the product or codebase works, [dispatch sub-agents](../keylight/SUBAGENTS.md#investigating-feedback) before presenting options.
    - **For UI questions, show the options as mockups**
    - Work back and forth until the decision is resolved - clarifying questions and pushback are part of the conversation, not a cue to patch the doc
 3. Once the decision is resolved:
@@ -62,30 +63,36 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Read ALL files in the task directory, including the current PRD and prior artifacts (`ticket.md` or `task.md`, research, mockups, etc.)
    - **IMPORTANT**: Read entire files, never partially
 
-2. **Verify feedback before accepting a correction.**
+2. **Verify the user's feedback.**
+   - For brief selection and dispatch, follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback).
 
 <important if="the user asks you to find how things work or add detail about existing functionality">
-  Prefer an initial pass with one or more sub-agents before reading the implementation yourself.
+  Prefer an initial pass with one or more sub-agents before exploring the codebase yourself.
   <else if="the user gives straightforward feedback that doesn't require loading more codebase context">
     Skip sub-agents if you already have the context.
   </else>
 </important>
 
-   - Read the specific files and directories the user mentions. If you don't have enough information, dispatch sub-agents to verify the facts. Follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback) for brief selection and dispatch.
-   - Only proceed once you've verified the facts yourself.
+   - Read the specific files and directories the user mentions.
+   - If you lack the information to verify a factual claim, dispatch sub-agents to investigate.
+   - Check the evidence yourself before incorporating the claim.
 
-3. **Update document** (if changes needed):
+3. **Optional — Dispatch parallel sub-agents for deeper research.**
+   - When the requested change needs more context, investigate relevant implementation details, dependencies, conventions and examples.
+   - Research independent questions concurrently. Verify the findings yourself before updating the document.
+
+4. **Update document** (if changes needed):
    - Update the PRD document at its original path by editing it in place (never rewrite entirely)
    - Update problem statement / proposed solution / success metrics if appropriate
    - Weave feedback into the Solution Details section
    - Weave each decision into the doc as it's resolved - don't leave a running question log in the document
 
-4. **Update mockups** (if feedback involves visual changes):
+5. **Update mockups** (if feedback involves visual changes):
    - Update the HTML mockup files to reflect the feedback
    - Re-embed updated mockups in the PRD using ```task-artifact blocks
    - If feedback introduces entirely new UI elements, create new mockup files
 
-5. **Stop and ask what's next**:
+6. **Stop and ask what's next**:
    - After incorporating the user's feedback, STOP
    - Present the change you made and ask: "What would you like to work on next?"
    - If parts of the solution are still unresolved, offer to work through them one at a time
@@ -111,7 +118,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
 
 </content_guidance>
 
-6. **When the user says they're done or the solution is fully fleshed out**, respond following [`../create-prd/final-answer.md`](../create-prd/final-answer.md) exactly. Do not include a summary or other information.
+7. **When the user says they're done or the solution is fully fleshed out**, respond following [`../create-prd/final-answer.md`](../create-prd/final-answer.md) exactly. Do not include a summary or other information.
 
 ## Document Precedence
 
