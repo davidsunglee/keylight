@@ -97,6 +97,14 @@ for (const [i, { file, fences }] of docs.entries()) {
   while (request?.redirectedFrom()) request = request.redirectedFrom();
   const status = (await request?.response())?.status();
   if (status !== 200) issues.push(`HTTP ${status ?? "no response"}`);
+  const overlaps = await page.locator("pre.code").evaluateAll((blocks) =>
+    blocks.some((block) => {
+      const button = block.querySelector(".copy");
+      const code = block.querySelector("code");
+      return button && code && button.getBoundingClientRect().bottom > code.getBoundingClientRect().top;
+    }),
+  );
+  if (overlaps) issues.push("copy button overlaps the first line of code");
   const disclosures = await page.evaluate(() => [...document.querySelectorAll("details")].map((d) => d.open));
   // Embedded artifacts load lazily, so each frame is scrolled to before its response is checked.
   for (const embed of await page.locator("iframe.embed-frame").all()) {
