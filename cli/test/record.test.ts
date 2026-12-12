@@ -196,6 +196,18 @@ describe("TaskRecord", () => {
     expect(TaskRecord.open(folder.path)?.stopped).toBeUndefined();
   });
 
+  test("abandoning a claim releases only an unoccupied place", () => {
+    using folder = tempDir();
+    const record = create(folder.path);
+    const claim = record.takeRunner(undefined, () => null);
+    record.settleClaim(claim, undefined);
+    expect(open(folder.path).runner).toBeUndefined();
+    const next = record.takeRunner(undefined, () => null);
+    open(folder.path).takeRunner("block:1", () => null);
+    record.settleClaim(next, undefined);
+    expect(open(folder.path).runner?.pane).toBe("block:1");
+  });
+
   test("a claim takes the pane opened for it unless a runner took the place first, and a runner taking its pane clears the stop", () => {
     using folder = tempDir();
     const opener = TaskRecord.create(folder.path, TARGET, settings)!;

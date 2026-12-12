@@ -225,7 +225,7 @@ ${nextLine("keylight task run")}`);
   // The claim read the record afresh: a step can finish while Rex is asked whether its runner's pane is live.
   const next = record.supervisedStep(target);
   if (!next) {
-    record.dropClaim(claim);
+    record.settleClaim(claim, undefined);
     return finished();
   }
   if (target.workflow !== record.workflow) {

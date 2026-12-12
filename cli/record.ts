@@ -495,14 +495,12 @@ export class TaskRecord {
 
   /** Records what was last reported to the supervisor, while the same session still supervises. */
   recordTold(pane: string, condition: string, session?: string): boolean {
-    let told = false;
-    this.change((stored) => {
+    return this.change((stored) => {
       const supervisor = stored.supervisor;
-      if (!sameRecipient(supervisor, pane, session)) return;
+      if (!sameRecipient(supervisor, pane, session)) return false;
       supervisor.told = condition;
-      told = true;
+      return true;
     });
-    return told;
   }
 
   /** Claims one outstanding prompt for this wait, without keeping the record locked while it wakes the supervisor. */
@@ -541,17 +539,11 @@ export class TaskRecord {
     });
   }
 
-  /** Gives `claim` the pane opened for it, unless a runner has taken the place since. */
-  settleClaim(claim: Runner, pane: string) {
+  /** A split can return after its runner took over. Only settle a claim that still owns the place. */
+  settleClaim(claim: Runner, pane: string | undefined) {
     this.change((stored) => {
-      if (stored.runner?.since === claim.since && !stored.runner.pane) stored.runner = { pane, since: now() };
-    });
-  }
-
-  /** Gives up `claim`, for which no pane is to be opened, unless a runner has taken the place since. */
-  dropClaim(claim: Runner) {
-    this.change((stored) => {
-      if (stored.runner?.since === claim.since && !stored.runner.pane) stored.runner = undefined;
+      if (stored.runner?.since !== claim.since || stored.runner.pane) return false;
+      stored.runner = pane === undefined ? undefined : { pane, since: now() };
     });
   }
 
