@@ -277,6 +277,7 @@ export function takeRunnerPane(ctx: RunContext) {
     const why = taken(runner, retained);
     return why && `${ctx.task} is already running: ${why}.`;
   });
+  return () => ctx.record.releaseRunner(pane);
 }
 
 export function handOff(ctx: RunContext, ended: string, next: string, until: string) {

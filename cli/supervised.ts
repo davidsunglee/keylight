@@ -190,7 +190,7 @@ async function runSession(run: SessionRun): Promise<Outcome> {
     start.do === "wait"
       ? undefined
       : start.do === "resume"
-        ? run.prepareResumed(start.session, run.resumedMessage(start.session, SENT_BACK, run.notes))
+        ? run.resume(start.session, SENT_BACK, run.notes).prepare()
         : run.session();
   const startupProblem = first && sessionStartupProblem(first, run);
   if (startupProblem) return { problem: startupProblem };
@@ -225,12 +225,12 @@ function resumeWithTells(
   const progress = ctx.steps.step(name);
   const launch = crypto.randomUUID();
   replayTellReports(ctx.folder, progress);
-  const after = run.resumedMessage(id, REVISE, notes);
-  const claimed = progress.claimResumeSubmission(token, { launch, after });
+  const resume = run.resume(id, REVISE, notes);
+  const claimed = progress.claimResumeSubmission(token, { launch, after: resume.message });
   if (!claimed) return;
   let live: LiveSession;
   try {
-    const next = run.prepareResumed(id, claimed.message);
+    const next = resume.prepare(claimed.message);
     const problem = sessionStartupProblem(next, run);
     if (problem) throw new TaskError(problem);
     live = launchSession(run, next, occurrence, true, notes, launch);
@@ -263,10 +263,7 @@ function launchAfterExit(
   const { session, occurrence } = action;
   const notes = ctx.record.notes(name);
   if (action.carrying === "tells") return resumeWithTells(run, action.token, session, occurrence, notes);
-  const next = run.prepareResumed(
-    session,
-    run.resumedMessage(session, action.carrying === "nothing" ? "" : SENT_BACK, notes),
-  );
+  const next = run.resume(session, action.carrying === "nothing" ? "" : SENT_BACK, notes).prepare();
   const problem = sessionStartupProblem(next, run);
   if (problem) return { problem };
   return launchSession(run, next, occurrence, step.mode === "headless", notes);
@@ -330,7 +327,7 @@ export const supervisedRun: RunMode = {
     return { ...request, resume: { ...request.resume, message } };
   },
   runSession,
-  async afterStep(ctx, ended, next, until) {
+  afterStep(ctx, ended, next, until) {
     const problem = handOff(ctx, ended, next, until);
     if (!problem) return "handed-off";
     ctx.record.recordStop(`${next} could not start: ${problem}`);
@@ -341,8 +338,5 @@ export const supervisedRun: RunMode = {
     const recorded = step !== undefined && ctx.steps.step(step).recordState({ is: "problem", problem });
     if (!recorded) ctx.record.recordStop(step ? `${step} could not start: ${problem}` : problem);
     reportStopped(ctx, step, problem);
-  },
-  end(ctx) {
-    ctx.record.releaseRunner(currentPane()!);
   },
 };
