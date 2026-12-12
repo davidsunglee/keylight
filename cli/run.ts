@@ -152,19 +152,19 @@ export interface SessionRun {
   /** The run's next step, if any. */
   next: string | undefined;
   ctx: RunContext;
-  /** The first message of a resumed session: `message`, then the `notes` it takes, then what the run adds. */
-  resumedMessage(id: string, message: string, notes: string[]): string;
-  /** The step's recorded session prepared for resuming with exactly `message` as its first message. */
-  prepareResumed(id: string, message: string): PreparedSession;
-  /** Concludes the occurrence the session ran in, once the session has ended. */
-  conclude(occurrence: string | undefined): Outcome;
+  /** A tell must claim the composed message before launch and submit exactly the recorded words. */
+  resume(
+    id: string,
+    message: string,
+    notes: string[],
+  ): { message: string; prepare(recorded?: string): PreparedSession };
 }
 
 /** What differs between a manual run and a supervised one. The loop and its steps never ask which it is. */
 export interface RunMode {
   sessionOptions: Pick<SessionRequest, "supervised">;
   /** Refuses a run this mode cannot carry out, before any step opens. */
-  begin(ctx: RunContext): void;
+  begin?(ctx: RunContext): () => void;
   /** The command that carries a stopped run on, unless its problem names another. */
   recovery: string;
   /** Whether a step's open session is resumed, rather than a new one started. */
@@ -180,11 +180,9 @@ export interface RunMode {
    * rest of the run, through `until`, to another, or record and return why it
    * stops.
    */
-  afterStep(ctx: RunContext, ended: string, next: string, until: string): Promise<"continue" | "handed-off" | Problem>;
+  afterStep?(ctx: RunContext, ended: string, next: string, until: string): "handed-off" | Problem;
   /** The run stops at `step` with a problem, or with none named before a step began. */
-  stopped(ctx: RunContext, step: string | undefined, problem: string): void;
-  /** The run ends in this process, however it ends, after `begin` let it start. */
-  end(ctx: RunContext): void;
+  stopped?(ctx: RunContext, step: string | undefined, problem: string): void;
 }
 
 interface StepRun {
@@ -333,12 +331,11 @@ function concludeStep(
 /** A run typed at a terminal: each session in the foreground, and an interactive step confirmed there. */
 const manualRun: RunMode = {
   sessionOptions: {},
-  begin() {},
   recovery: "keylight task run",
   resumes: (step) => step.mode === "interactive",
   openedStep: (configured) => configured,
   request: (request) => request,
-  async runSession({ name, step, launch, cwd, session: prepare, notes, env, ctx, conclude }) {
+  async runSession({ name, step, launch, cwd, session: prepare, notes, env, ctx, next }) {
     // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
     if (step.mode === "interactive" && !(process.stdin.isTTY && process.stdout.isTTY))
       return { problem: "it is interactive, and there is no terminal for its session" };
@@ -350,11 +347,8 @@ const manualRun: RunMode = {
     const occurrence = progress.open({ harness: launch.harness, id: session.id }, { taken: notes });
     const result = await HARNESSES[launch.harness].run(session, { ...io, log: () => logFile(ctx, name) });
     if (result.id) progress.recordSession(result.id, occurrence);
-    return result.problem ?? conclude(occurrence);
+    return result.problem ?? concludeStep(name, step, ctx, next, occurrence);
   },
-  afterStep: async () => "continue",
-  stopped() {},
-  end() {},
 };
 
 async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, mode: RunMode): Promise<Outcome> {
@@ -385,12 +379,6 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
     return "done";
   }
   const env = stepEnv(ctx, name);
-  const resumedMessage = (id: string, message: string, notes: string[]) => {
-    const first = [message, notesMessage(notes)].filter(Boolean).join("\n\n");
-    return mode.request({ ...target, resume: { id, message: first } }, step).resume?.message ?? "";
-  };
-  const prepareResumed = (id: string, message: string) =>
-    HARNESSES[launch.harness].prepare({ ...target, resume: { id, message } });
   return mode.runSession({
     name,
     step,
@@ -403,9 +391,15 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
     env,
     next: run.next,
     ctx,
-    resumedMessage,
-    prepareResumed,
-    conclude: (occurrence) => concludeStep(name, step, ctx, run.next, occurrence),
+    resume(id, instruction, notes) {
+      const first = [instruction, notesMessage(notes)].filter(Boolean).join("\n\n");
+      const message = mode.request({ ...target, resume: { id, message: first } }, step).resume?.message ?? "";
+      return {
+        message,
+        prepare: (recorded = message) =>
+          HARNESSES[launch.harness].prepare({ ...target, resume: { id, message: recorded } }),
+      };
+    },
   });
 }
 
@@ -482,7 +476,7 @@ function entryMode(first: boolean, options: RunOptions): EntryMode {
 }
 
 function stop(ctx: RunContext, mode: RunMode, step: string, outcome: Exclude<Outcome, "done">, next?: string): number {
-  if (typeof outcome === "object") mode.stopped(ctx, step, outcome.problem);
+  if (typeof outcome === "object") mode.stopped?.(ctx, step, outcome.problem);
   return reportStop(mode, step, outcome, next);
 }
 
@@ -528,22 +522,22 @@ function takeNote(ctx: RunContext, range: StepRange, note: string) {
 export async function runWorkflow(config: Config, settings: Settings, options: RunOptions): Promise<number> {
   const mode = options.supervised ? supervisedRun : manualRun;
   const ctx = runContext(config, settings, options);
-  mode.begin(ctx);
+  const end = mode.begin?.(ctx);
   try {
     return await runRange(ctx, mode, options);
   } catch (err) {
-    if (err instanceof TaskError || err instanceof ConfigError) mode.stopped(ctx, undefined, err.message);
+    if (err instanceof TaskError || err instanceof ConfigError) mode.stopped?.(ctx, undefined, err.message);
     throw err;
   } finally {
-    mode.end(ctx);
+    end?.();
   }
 }
 
 /** Before the range's step at `index`: the exit status when the run ends in this process, or null to carry on. */
-async function handOn(ctx: RunContext, mode: RunMode, range: StepRange, index: number): Promise<number | null> {
+function handOn(ctx: RunContext, mode: RunMode, range: StepRange, index: number): number | null {
   const next = range.steps[index]!;
-  const after = await mode.afterStep(ctx, range.steps[index - 1]!, next, range.last);
-  if (after === "continue") return null;
+  const after = mode.afterStep?.(ctx, range.steps[index - 1]!, next, range.last);
+  if (after === undefined) return null;
   return after === "handed-off" ? 0 : reportStop(mode, next, after, range.steps[index + 1]);
 }
 
@@ -566,7 +560,7 @@ async function runRange(ctx: RunContext, mode: RunMode, options: RunOptions): Pr
       mode,
     );
     if (outcome !== "done") return stop(ctx, mode, name, outcome, next);
-    const ended = next && !options.dryRun ? await handOn(ctx, mode, range, index + 1) : null;
+    const ended = next && !options.dryRun ? handOn(ctx, mode, range, index + 1) : null;
     if (ended !== null) return ended;
   }
   if (!options.dryRun) {
