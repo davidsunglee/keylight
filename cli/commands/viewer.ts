@@ -66,12 +66,14 @@ export const viewer: Entity = {
     open: {
       summary: "open an artifact (or the task index) in the viewer",
       args: "[path]",
+      maxArgs: 1,
       options: { "no-open": { about: "print the link and start the viewer without opening a browser" } },
       run: (invocation) => showLink(invocation, true),
     },
     url: {
       summary: "print the link without opening a browser",
       args: "[path]",
+      maxArgs: 1,
       run: (invocation) => showLink(invocation, false),
     },
   },

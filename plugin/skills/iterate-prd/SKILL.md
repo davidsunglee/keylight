@@ -46,6 +46,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - State the question clearly
    - Provide 2-3 options with tradeoffs
    - Give your recommendation based on product patterns and user experience
+   - When you need more context about how the product or codebase works, [dispatch sub-agents](../keylight/SUBAGENTS.md#investigating-feedback) before presenting options.
    - **For UI questions, show the options as mockups**
    - Work back and forth until the decision is resolved - clarifying questions and pushback are part of the conversation, not a cue to patch the doc
 3. Once the decision is resolved:
@@ -62,34 +63,23 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Read ALL files in the task directory, including the current PRD and prior artifacts (`ticket.md` or `task.md`, research, mockups, etc.)
    - **IMPORTANT**: Read entire files, never partially
 
-2. **If the user gives any input**:
-   - DO NOT just accept the correction blindly
-   - Read the specific files/directories they mention
-   - If you don't have enough info, dispatch sub-agents to verify the correct information
-   - Only proceed once you've verified the facts yourself
-
-3. **Optional - Dispatch parallel sub-agents for research**:
-   - If not clear from existing context, dispatch sub-agents to research different aspects concurrently
-   - Use the right brief for each type of research, dispatched as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes:
-
-   **For deeper investigation:**
-   - **codebase-locator** - To find more specific files (e.g., "find all files that handle [specific component]")
-   - **codebase-analyzer** - To understand implementation details (e.g., "analyze how [system] works")
-   - **codebase-pattern-finder** - To find similar implementation patterns we can model after
-
-   Each agent knows how to:
-   - Find the right files and code patterns
-   - Identify conventions and patterns to follow
-   - Look for integration points and dependencies
-   - Return specific file:line references
-   - Find tests and examples
+2. **Verify the user's feedback.**
+   - For brief selection and dispatch, follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback).
 
 <important if="the user asks you to find how things work or add detail about existing functionality">
-  prefer to use an initial pass with one or more sub-agents before reading files yourself
+  Prefer an initial pass with one or more sub-agents before exploring the codebase yourself.
   <else if="the user gives straightforward feedback that doesn't require loading more codebase context">
-      skip sub-agents if you already have the context
+    Skip sub-agents if you already have the context.
   </else>
 </important>
+
+   - Read the specific files and directories the user mentions.
+   - If you lack the information to verify a factual claim, dispatch sub-agents to investigate.
+   - Check the evidence yourself before incorporating the claim.
+
+3. **Optional — Dispatch parallel sub-agents for deeper research.**
+   - When the requested change needs more context, investigate relevant implementation details, dependencies, conventions and examples.
+   - Research independent questions concurrently. Verify the findings yourself before updating the document.
 
 4. **Update document** (if changes needed):
    - Update the PRD document at its original path by editing it in place (never rewrite entirely)

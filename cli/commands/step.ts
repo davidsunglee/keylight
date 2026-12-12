@@ -1,8 +1,7 @@
 import type { Command, Entity } from "../commands";
 import { TaskError } from "../errors";
 import { nextLine } from "../say";
-
-const TASK = { task: { value: "TASK", about: "the task, when several are linked here; KEYLIGHT_TASK" } };
+import { settingsIn, TASK } from "./shared";
 
 function holdCommand(action: "hold" | "release", summary: string, details: string[]): Command {
   return {
@@ -15,8 +14,8 @@ function holdCommand(action: "hold" | "release", summary: string, details: strin
         throw new TaskError(
           `keylight step ${action} takes one step name.\n${nextLine(`keylight step ${action} --help`)}`,
         );
-      const [{ loadSettings }, { setStepHold }] = await Promise.all([import("../settings"), import("../supervised")]);
-      return setStepHold(config, loadSettings(config.configDir), task, positionals[0]!, action === "hold");
+      const { setStepHold } = await import("../supervisor");
+      return setStepHold(config, await settingsIn(config), task, positionals[0]!, action === "hold");
     },
   };
 }
@@ -40,12 +39,9 @@ export const step: Entity = {
         "When a finished run keeps its last session open, the pane opens below it, and that session closes once the new step starts.",
       ],
       run: async (invocation) => {
-        const [{ loadSettings }, { openFirstStep }] = await Promise.all([
-          import("../settings"),
-          import("../supervised"),
-        ]);
+        const { openFirstStep } = await import("../panes");
         const { config, task } = invocation;
-        return openFirstStep(config, loadSettings(config.configDir), task, {
+        return openFirstStep(config, await settingsIn(config), task, {
           takeOver: invocation.has("take-over"),
           workflow: invocation.value("workflow"),
         });
@@ -55,13 +51,14 @@ export const step: Entity = {
       summary: "say the step's work is finished (run by its session)",
       details: ["Refused while the step's evidence is missing, with what is missing."],
       run: async ({ config }) => {
-        const [{ loadSettings }, { deliverStep }] = await Promise.all([import("../settings"), import("../supervised")]);
-        return deliverStep(loadSettings(config.configDir), process.env);
+        const { deliverStep } = await import("../supervisor");
+        return deliverStep(await settingsIn(config), process.env);
       },
     },
     answer: {
       summary: "give the person's answer to whether the open step is complete",
       args: "<done | done-stop | open>",
+      maxArgs: 1,
       options: TASK,
       details: [
         "done concludes the step and goes on, done-stop concludes it and stops, open sends its delivery back.",
@@ -69,8 +66,8 @@ export const step: Entity = {
         "Both completion answers require the step's evidence, even when its session never delivered.",
       ],
       run: async ({ config, task, positionals }) => {
-        const [{ loadSettings }, { answerStep }] = await Promise.all([import("../settings"), import("../supervised")]);
-        return answerStep(config, loadSettings(config.configDir), task, positionals[0] ?? "");
+        const { answerStep } = await import("../supervisor");
+        return answerStep(config, await settingsIn(config), task, positionals[0] ?? "");
       },
     },
     hold: holdCommand("hold", "hold the named running autonomous step", [
@@ -102,10 +99,10 @@ export const step: Entity = {
             `keylight step tell takes -- STEP TEXT with one quoted instruction, or STEP with --resend REF or --dismiss REF.
 ${nextLine("keylight step tell --help")}`,
           );
-        const [{ loadSettings }, { tellStep }] = await Promise.all([import("../settings"), import("../tell")]);
+        const { tellStep } = await import("../tell");
         return tellStep(
           config,
-          loadSettings(config.configDir),
+          await settingsIn(config),
           task,
           positionals[0]!,
           deciding ? { action: resend !== undefined ? "resend" : "dismiss", ref: resend ?? dismiss! } : positionals[1]!,
@@ -129,8 +126,8 @@ ${nextLine("keylight step tell --help")}`,
             `keylight step note takes the note as one quoted argument.\n${nextLine('keylight step note "TEXT"')}`,
           );
         }
-        const [{ loadSettings }, { noteStep }] = await Promise.all([import("../settings"), import("../supervised")]);
-        return noteStep(config, loadSettings(config.configDir), task, positionals[0]!, value("step"));
+        const { noteStep } = await import("../supervisor");
+        return noteStep(config, await settingsIn(config), task, positionals[0]!, value("step"));
       },
     },
     reopen: {
@@ -145,18 +142,19 @@ ${nextLine("keylight step tell --help")}`,
         "Nothing about the task's progress changes. When the session is already open, says in which pane and opens nothing.",
       ],
       run: async ({ config, task, positionals, value }) => {
-        const [{ loadSettings }, { reopenStep }] = await Promise.all([import("../settings"), import("../reopen")]);
+        const { reopenStep } = await import("../reopen");
         if (positionals.length !== 1) {
           throw new TaskError(
             `keylight step reopen takes the step to reopen.\n${nextLine("keylight step reopen --help")}`,
           );
         }
-        return reopenStep(config, loadSettings(config.configDir), task, positionals[0]!, value("note"));
+        return reopenStep(config, await settingsIn(config), task, positionals[0]!, value("note"));
       },
     },
     event: {
       summary: "append to the step's event log (run by its session's hooks)",
       args: "<kind>",
+      maxArgs: 1,
       details: ["Reads the harness's hook payload on standard input."],
       run: async ({ positionals }) => {
         const { recordHook } = await import("../hooks");
@@ -169,14 +167,11 @@ ${nextLine("keylight step tell --help")}`,
     gate: {
       summary: "print the prompt for a point inside a step",
       args: "[step] <gate>",
+      maxArgs: 2,
       details: ["The step is KEYLIGHT_STEP when only the gate is given."],
       run: async ({ config, positionals }) => {
-        const [{ gatePrompt }, { loadSettings }, { currentRepo }] = await Promise.all([
-          import("../run"),
-          import("../settings"),
-          import("../task"),
-        ]);
-        const settings = loadSettings(config.configDir);
+        const [{ gatePrompt }, { currentRepo }] = await Promise.all([import("../run"), import("../task")]);
+        const settings = await settingsIn(config);
         const [name = process.env.KEYLIGHT_STEP, point] =
           positionals.length > 1 ? positionals : [undefined, positionals[0]];
         if (!name || !point) {

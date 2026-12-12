@@ -53,33 +53,10 @@ Then wait for the user's feedback before proceeding.
 
 
 5. **Process the feedback**:
-   - If user requested phase changes: Reorganize phases as requested
+   - Before revising phases, read [Phase design](../create-structure-outline/phases.md). Reorganize phases as requested, keeping each independently verifiable and crossing multiple layers or module boundaries wherever feasible.
    - If user requested scope changes: Update "What we're not doing" and phase contents
    - If user answered open questions: Remove from open questions and incorporate into plan
    - Keep the same YAML frontmatter and format
-
-Each phase should ideally be a thin vertical slice that touches all / as many layers as possible for the desired end state. Avoid horizontal phases like 'add all types', 'add API endpoints', 'implement UI'.
-
-Try to find ways to structure the outline so that each phase cuts across multiple layers, services, or module boundaries at least > 1 if at all possible. Each phase should be independently verifiable based on typechecks, tests, build steps, and any other in-repo verification. Ensure you understand codebase patterns for testing and verification, and don't suggest manual testing for a step that could be automated w/ a script, an existing skill, etc.
-
-A horizontal breakdown looks like this:
-
-1. Build the schema
-2. Build the API
-3. Build the UI
-4. Add tests
-
-That creates handoff problems and partially finished work.
-
-A vertical slice cuts through the stack:
-
-1. User can create the simplest version of the thing end-to-end
-2. User can edit one field end-to-end
-3. User can see the first validation error end-to-end
-
-Each issue should include schema, API, UI, and tests if the slice needs them.
-
-These are intended to be **illustrative**. Not all work lends itself to this type of structure specifically, but you should try to cross module boundaries where able to surface surprises early. Do not structure a phase N such that Phase N+1 must be completed before Phase N can be verified.
 
 6. **Update document** (if changes needed):
    - Update the document at the same `docPath`

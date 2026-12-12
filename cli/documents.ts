@@ -2,9 +2,9 @@
 
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BUILT_IN_KINDS, builtInKind, newestDocument } from "../core/documents";
+import { BUILT_IN_KINDS, builtInKind, documentParser, newestDocuments } from "../core/documents";
 import { TaskError } from "./errors";
-import type { ResolvedStep, Settings } from "./settings";
+import type { ResolvedStep, Settings, Step } from "./settings";
 
 /** The built-in document kinds, and any other kind a step of the settings produces or tracks. */
 function documentKinds(settings: Settings): string[] {
@@ -16,13 +16,26 @@ function documentKinds(settings: Settings): string[] {
   return [...kinds];
 }
 
-/** The newest document of `kind` in the task folder, as a path inside it, or null when there is none. */
-export function findDocument(folder: string, kind: string, settings: Settings): string | null {
-  const inner = builtInKind(kind)?.folder?.name;
-  const dir = inner ? join(folder, inner) : folder;
-  if (!existsSync(dir)) return null;
-  const name = newestDocument(readdirSync(dir), kind, documentKinds(settings));
-  return name && (inner ? join(inner, name) : name);
+/** One operation's view. A later evidence check must see files written since this one. */
+export function documentsIn(folder: string, settings: Settings) {
+  const parse = documentParser(documentKinds(settings));
+  const directories = new Map<string, Map<string, string>>();
+  return (kind: string) => {
+    const inner = builtInKind(kind)?.folder?.name;
+    const dir = inner ? join(folder, inner) : folder;
+    let latest = directories.get(dir);
+    if (!latest) {
+      latest = newestDocuments(existsSync(dir) ? readdirSync(dir) : [], parse);
+      directories.set(dir, latest);
+    }
+    const name = latest.get(kind);
+    return name ? (inner ? join(inner, name) : name) : null;
+  };
+}
+
+export function stepDocument(step: Step, find: ReturnType<typeof documentsIn>) {
+  const kind = step.produces ?? step.phases;
+  return kind ? find(kind) : null;
 }
 
 /**
@@ -55,9 +68,10 @@ export function carriedDocuments(source: CarrySource, through: string, settings:
         `It can carry: ${carriable.join(", ") || "nothing"}.`,
     );
   }
+  const find = documentsIn(source.folder, settings);
   const documents = before.slice(0, last + 1).flatMap(({ name, step }) => {
     if (!step.produces) return [];
-    const document = findDocument(source.folder, step.produces, settings);
+    const document = find(step.produces);
     if (!document) throw new TaskError(`${task} has no ${step.produces} document, which its ${name} step writes.`);
     return [document];
   });

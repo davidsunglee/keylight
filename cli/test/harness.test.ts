@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeClaudeTellDirectory, openClaudeTellDirectory } from "../claude-tell";
 import {
@@ -12,13 +12,13 @@ import {
   LINEAR_TOOLS,
   linearCommand,
   namingCommand,
-  type Resumption,
   type SessionRequest,
+  startSession,
   stepHarness,
 } from "../harness";
 import { replayHook } from "../hooks";
 import type { Launch, Step } from "../settings";
-import { eventReader, fakeHarness, scopedEnv, tempDir } from "./support";
+import { eventReader, eventually, fakeHarness, scopedEnv, tempDir } from "./support";
 
 const CHECK = join(import.meta.dir, "check-harness.ts");
 
@@ -26,10 +26,30 @@ const CHECK = join(import.meta.dir, "check-harness.ts");
 const claudeSettings = (hooks?: object) =>
   JSON.stringify({ permissions: { additionalDirectories: ["/s"] }, ...(hooks && { hooks }) });
 
-function request(launch: Launch, mode: Step["mode"], resume?: Resumption): SessionRequest {
+function request(launch: Launch, mode: Step["mode"], resume?: SessionRequest["resume"]): SessionRequest {
   const target = { step: "tdd", task: "demo", folder: "/s", mode, launch };
   return resume ? { ...target, resume } : { ...target, start: { skill: "kl:create-tdd", parts: ["Go."] } };
 }
+
+test("ending a session forces a child that ignores SIGTERM to exit", async () => {
+  using folder = tempDir();
+  const child = startSession(
+    {
+      argv: [
+        process.execPath,
+        "-e",
+        `process.on("SIGTERM",()=>{}); await Bun.write("ready",""); await Bun.sleep(12000);`,
+      ],
+      label: "stubborn",
+      oneShot: true,
+      env: {},
+    },
+    { cwd: folder.path, env: {} },
+  );
+  await eventually(() => existsSync(join(folder.path, "ready")), "the child to install its signal handler");
+  await child.end();
+  expect(await child.exited).toBe(128 + constants.signals.SIGKILL);
+}, 20000);
 
 test("Claude distinguishes a settled offer, a lost take and a withdrawn offer", async () => {
   using folder = tempDir();
@@ -300,7 +320,7 @@ describe("a Claude Code session reading a Linear ticket", () => {
 });
 
 describe("preparing a supervised session", () => {
-  const supervised = (launch: Launch, mode: Step["mode"], resume?: Resumption) => ({
+  const supervised = (launch: Launch, mode: Step["mode"], resume?: SessionRequest["resume"]) => ({
     ...request(launch, mode, resume),
     supervised: true,
   });

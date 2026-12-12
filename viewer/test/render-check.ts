@@ -14,11 +14,11 @@
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import MarkdownIt from "markdown-it";
-import { devices, webkit } from "playwright";
+import { webkit } from "playwright";
 import { loadConfig } from "../../cli/config";
 import { splitFrontmatter } from "../../core/frontmatter";
 import { urlPath } from "../render";
-import { flag } from "./support";
+import { flag, viewportOptions } from "./support";
 
 const argv = process.argv.slice(2);
 const config = loadConfig({ root: flag(argv, "root"), port: flag(argv, "port") });
@@ -71,9 +71,7 @@ if (docs.length === 0) {
 if (shots) mkdirSync(shots, { recursive: true });
 
 const browser = await webkit.launch();
-const context = await browser.newContext(
-  mobile ? { ...devices["iPhone 15"] } : { viewport: { width: 1360, height: 900 } },
-);
+const context = await browser.newContext(viewportOptions(mobile));
 
 let diagrams = 0;
 let failed = 0;
@@ -99,6 +97,14 @@ for (const [i, { file, fences }] of docs.entries()) {
   while (request?.redirectedFrom()) request = request.redirectedFrom();
   const status = (await request?.response())?.status();
   if (status !== 200) issues.push(`HTTP ${status ?? "no response"}`);
+  const overlaps = await page.locator("pre.code").evaluateAll((blocks) =>
+    blocks.some((block) => {
+      const button = block.querySelector(".copy");
+      const code = block.querySelector("code");
+      return button && code && button.getBoundingClientRect().bottom > code.getBoundingClientRect().top;
+    }),
+  );
+  if (overlaps) issues.push("copy button overlaps the first line of code");
   const disclosures = await page.evaluate(() => [...document.querySelectorAll("details")].map((d) => d.open));
   // Embedded artifacts load lazily, so each frame is scrolled to before its response is checked.
   for (const embed of await page.locator("iframe.embed-frame").all()) {

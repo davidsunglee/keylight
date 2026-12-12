@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runCommand } from "../commands";
 import { fakeHarness, keylight, tempRepo } from "./support";
 
 const refused = (message: string, next: string) => ({
@@ -192,9 +191,29 @@ describe.serial("dispatch", () => {
     expect(existsSync(join(repo.folder("demo"), ".keylight.json"))).toBe(false);
   });
 
-  test("an invalid port is not a command failure and reaches the caller as an error", async () => {
+  test.each([
+    ["task link", "demo"],
+    ["task next", "tdd design"],
+    ["step answer", "done"],
+    ["step gate", "tdd system-design"],
+    ["step event", "prompt"],
+    ["viewer url", "code.md"],
+    ["viewer open", "code.md"],
+  ])("%s refuses extra words before acting", async (command, args) => {
     using _repo = tempRepo();
-    expect(runCommand(["viewer", "stop", "--port", "0"])).rejects.toThrow("Invalid port: 0");
+    const result = await keylight(...command.split(" "), ...args.split(" "), "extra");
+    expect(result.code).toBe(1);
+    expect(result.stderr).toStartWith(`keylight: too many arguments for keylight ${command} `);
+    expect(result.stderr).toEndWith(`Next:  keylight ${command} --help\n`);
+  });
+
+  test("an invalid port is reported as a configuration error", async () => {
+    using _repo = tempRepo();
+    expect(await keylight("viewer", "stop", "--port", "0")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: "keylight: Invalid port: 0\n",
+    });
   });
 
   test("a broken settings file is reported as one line and exit 1", async () => {

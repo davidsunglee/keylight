@@ -8,9 +8,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Browser, type BrowserContext, devices, type Page, webkit } from "playwright";
+import type { Page } from "playwright";
 import { startViewer } from "../server";
-import { freePort } from "./support";
+import { type BrowserCase, freePort, runCases } from "./support";
 
 const mobile = process.argv.includes("--mobile");
 const base = mkdtempSync(join(tmpdir(), "keylight-live-check-"));
@@ -75,33 +75,36 @@ async function changedUnreportedAfterTheStreamOpens(page: Page): Promise<string 
   return streams === 1 ? null : `the stream was opened ${streams} times, so a reconnection may have shown the change`;
 }
 
-const cases: [string, (page: Page) => Promise<string | null>][] = [
+const cases: BrowserCase[] = [
   ["a change made before the stream opens", changedBeforeTheStreamOpens],
   ["a change the stream never reports", changedUnreportedAfterTheStreamOpens],
 ];
 
-async function failures(context: BrowserContext): Promise<number> {
-  let failed = 0;
-  for (const [name, check] of cases) {
-    const page = await context.newPage();
-    const problem = await check(page);
-    await page.close();
-    console.log(`${problem ? "✗" : "✓"} ${name}${problem ? `: ${problem}` : ""}`);
-    if (problem) failed += 1;
-  }
-  return failed;
+if (!mobile) {
+  cases.push([
+    "sidebar switches from drawer to persistent column",
+    async (page) => {
+      await page.setViewportSize({ width: 900, height: 800 });
+      await page.goto(address);
+      const toggle = page.locator("#sidebar-toggle");
+      const expanded = () => toggle.getAttribute("aria-expanded");
+      if ((await expanded()) !== "false") return "drawer starts open";
+      await toggle.click();
+      if ((await expanded()) !== "true") return "drawer did not open";
+      await page.keyboard.press("Escape");
+      if ((await expanded()) !== "false") return "Escape did not dismiss drawer";
+      await page.setViewportSize({ width: 901, height: 800 });
+      await page.waitForSelector('#sidebar-toggle[aria-expanded="true"]');
+      await toggle.click();
+      await page.reload();
+      return (await expanded()) === "false" ? null : "collapsed column reopened";
+    },
+  ]);
 }
 
-let failed = 1;
-let browser: Browser | undefined;
 try {
-  browser = await webkit.launch();
-  failed = await failures(
-    await browser.newContext(mobile ? { ...devices["iPhone 15"] } : { viewport: { width: 1360, height: 900 } }),
-  );
+  process.exitCode = await runCases(mobile, cases);
 } finally {
-  await browser?.close();
   await viewer.stop();
   rmSync(base, { recursive: true, force: true });
 }
-process.exit(failed ? 1 : 0);

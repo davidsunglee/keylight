@@ -8,6 +8,10 @@ A personal research, design, and implement (RDI) workflow for coding agents
 ```text
 keylight/
 ├── cli/        # the `keylight` command: workflow runner, task folders, viewer links
+│   └── step-progress/  # an open step's transitions, observations and event log
+├── core/       # document names and frontmatter shared by CLI and viewer
+├── checks/     # repository checks and plugin tests
+├── docs/adr/   # architectural decisions
 ├── viewer/     # local artifact viewer
 └── plugin/     # the `kl` plugin, installed in Claude Code and Codex
     ├── .claude-plugin/  .codex-plugin/   # one manifest per tool
@@ -18,6 +22,7 @@ keylight/
         ├── show-me/    # visual conventions, used by other skills and on its own
         ├── create-*/   # one per document kind, each with its template and final answer
         ├── iterate-*/  # revise a document in place
+        ├── review-loop/  # review and remediation rounds
         ├── run/        # kl:run: runs a task's workflow from one supervisor session
         └── setup-worktree/  implement-outline/  implement-decisions/  open-pr/
 ```
@@ -61,7 +66,9 @@ keylight task scratch            # the task's scratch page (see Workflows)
 A shared checkout can have several tasks linked; name one with `--task <task>`
 or `KEYLIGHT_TASK`. Every command names what it acts on, `keylight <entity>
 <command>`: `keylight --help` lists them, and `keylight task --help` or
-`keylight task run --help` goes one level deeper.
+`keylight task run --help` goes one level deeper. Quote paths with spaces.
+Commands that take a fixed number of arguments reject extra words before acting.
+`task seed` and `task start` still accept a description across several words.
 
 ## Workflows
 
@@ -543,7 +550,7 @@ can bypass. Before pushing, run the ones a change touches:
 | `bun run check:browser` | The viewer's render check at desktop and phone width | WebKit (below) |
 | `bun run check:audit` | No locked dependency has a known advisory | The network |
 | `bun run check:commits [base]` | Each commit subject in `<base>..HEAD` is `type(scope): subject`; the base defaults to `origin/main` | The branch's history |
-| `bun run check:harness` | Every flag keylight passes Claude Code and Codex is in their `--help` | `claude` and `codex` installed |
+| `bun run check:harness` | Flags built by the CLI for Claude Code and Codex appear in their `--help`. The plugin reviewer has separate tests in `check` | `claude` and `codex` installed |
 
 `check:harness` also runs weekly, since a CLI release can drop a flag without a
 change here.

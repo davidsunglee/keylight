@@ -79,7 +79,7 @@ export class StepContext {
     return openedStep(this.configured().step, recordedSession(step));
   }
 
-  /** What the step should have left behind and has not, or null when it is all there. ADR 0004. */
+  /** What the step should have left behind and has not, or null when it is all there. */
   missingEvidence(step: Step): string | null {
     const { folder, settings, record } = this;
     const { task } = this.owner;

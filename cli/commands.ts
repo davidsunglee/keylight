@@ -21,6 +21,8 @@ export interface Command {
   summary: string;
   /** The positional arguments, e.g. "<kind> <slug>". Without them, the command takes none. */
   args?: string;
+  /** Omit for free text or when the handler validates a more specific argument shape. */
+  maxArgs?: number;
   options?: Record<string, Option>;
   /** Lines printed after the options in the command's own help. */
   details?: string[];
@@ -131,6 +133,10 @@ function parseInvocation(path: string, command: Command, args: string[]): Invoca
         nextLine(`keylight ${path} --help`),
     );
   }
+  if (command.maxArgs !== undefined && positionals.length > command.maxArgs)
+    throw new TaskError(
+      `too many arguments for keylight ${path} ${command.args}.\n${nextLine(`keylight ${path} --help`)}`,
+    );
   const value = (name: string) => {
     const option = values[name];
     if (Array.isArray(option) && option.length > 1) throw new TaskError(`--${name} can be given only once.`);

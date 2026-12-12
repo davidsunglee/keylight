@@ -69,12 +69,10 @@ export class TaskStep {
     return recordState(this.ctx, state);
   }
 
-  /** The runner's pass over the step. */
   track(seen: { sessionRunning: boolean }) {
     return track(this.ctx, seen);
   }
 
-  /** How a runner starts on the step. */
   recover(start: { fresh: boolean; resumeId?: string }) {
     return recover(this.ctx, start);
   }
@@ -170,8 +168,7 @@ export class TaskStep {
 
 /** The steps of one task, over one task record. */
 export class TaskSteps implements StepOwner {
-  private readonly contexts = new Map<string, StepContext>();
-  private readonly handles = new Map<string, TaskStep>();
+  private readonly entries = new Map<string, { context: StepContext; handle: TaskStep }>();
   private resolved?: ResolvedWorkflow;
 
   constructor(
@@ -200,23 +197,19 @@ export class TaskSteps implements StepOwner {
     this.resolved = workflow;
   }
 
-  private context(name: string): StepContext {
-    let ctx = this.contexts.get(name);
-    if (!ctx) {
-      ctx = new StepContext(this, name);
-      this.contexts.set(name, ctx);
+  private entry(name: string) {
+    let entry = this.entries.get(name);
+    if (!entry) {
+      const context = new StepContext(this, name);
+      entry = { context, handle: new TaskStep(context) };
+      this.entries.set(name, entry);
     }
-    return ctx;
+    return entry;
   }
 
   /** The same handle each time. Reads nothing. */
   step(name: string): TaskStep {
-    let handle = this.handles.get(name);
-    if (!handle) {
-      handle = new TaskStep(this.context(name));
-      this.handles.set(name, handle);
-    }
-    return handle;
+    return this.entry(name).handle;
   }
 
   /**
@@ -228,7 +221,7 @@ export class TaskSteps implements StepOwner {
     const steps = new Set<string>();
     for (const attempt of lendSnapshot<StoredProgress>(this.record).tellAttempts ?? [])
       if (!attempt.endedAt) steps.add(attempt.step);
-    for (const name of steps) this.context(name).reconcile();
+    for (const name of steps) this.entry(name).context.reconcile();
   }
 
   /** The next tell outcome the supervisor has not heard, once every step's unended attempts are reconciled. */
@@ -245,7 +238,7 @@ export class TaskSteps implements StepOwner {
   nextPermissionPrompt(reported: Readonly<Record<string, string>>): PermissionPrompt | undefined {
     let earliest: PermissionPrompt | undefined;
     for (const name of this.record.recordedSteps()) {
-      const next = permissionPromptIn(this.context(name).log().events, name, reported[name]);
+      const next = permissionPromptIn(this.entry(name).context.log().events, name, reported[name]);
       if (next && (!earliest || next.at < earliest.at)) earliest = next;
     }
     return earliest;

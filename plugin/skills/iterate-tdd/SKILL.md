@@ -71,33 +71,23 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Read [`../create-tdd/lenses-and-gates.md`](../create-tdd/lenses-and-gates.md), then the `CODING_STANDARDS.md` it sends you to
    - **IMPORTANT**: Read entire files, never partially
 
-2. **If the user gives any input**:
-   - DO NOT just accept the correction blindly
-   - Read the specific files/directories they mention
-   - If you don't have enough info, dispatch sub-agents to verify the correct information
-   - Only proceed once you've verified the facts yourself
-
-3. **Optional - Dispatch parallel sub-agents for research**:
-   - If not clear from existing context, dispatch sub-agents to research different aspects concurrently
-   - Use the right brief for each type of research, dispatched as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes:
-
-   **For deeper investigation:**
-   - **codebase-locator** - To find more specific files (e.g., "find all files that handle [specific component]")
-   - **codebase-analyzer** - To understand implementation details (e.g., "analyze how [system] works")
-   - **codebase-pattern-finder** - To find similar implementation patterns we can model after
-
-   Each agent knows how to:
-   - Find the right files and code patterns
-   - Identify conventions and patterns to follow
-   - Look for integration points and dependencies
-   - Return specific file:line references
+2. **Verify the user's feedback.**
+   - For brief selection and dispatch, follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback).
 
 <important if="the user asks you to find how things work or add detail about existing functionality">
-  prefer to use an initial pass with one or more sub-agents before reading files yourself
+  Prefer an initial pass with one or more sub-agents before exploring the codebase yourself.
   <else if="the user gives straightforward feedback that doesn't require loading more codebase context">
-      skip sub-agents if you already have the context
+    Skip sub-agents if you already have the context.
   </else>
 </important>
+
+   - Read the specific files and directories the user mentions.
+   - If you lack the information to verify a factual claim, dispatch sub-agents to investigate.
+   - Check the evidence yourself before incorporating the claim.
+
+3. **Optional — Dispatch parallel sub-agents for deeper research.**
+   - When the requested change needs more context, investigate relevant implementation details, dependencies, conventions and examples.
+   - Research independent questions concurrently. Verify the findings yourself before updating the document.
 
 4. **Update document** (if changes needed):
    - Update the TDD document at its original path, editing in place rather than rewriting it wholesale
@@ -184,64 +174,7 @@ Use HTML artifacts when a concept is too complex for Mermaid or plain text, espe
 </guidance>
 
 <guidance>
-## Program Design Views
-
-Program design views should be concrete but selective. Include the views that clarify this TDD; do not add every view just to satisfy a checklist.
-
-**Call-stack tree:** use for backend, CLI, daemon, worker, or orchestration changes.
-```text
-entrypoint.ts
-  handleUserIntent
-    orchestrateChange
-      validateInput
-      persistChange
-```
-
-Use `diff` syntax for call-stack trees only when it helps highlight changed, added, or removed calls. If most of the snippet is net-new, plain `text` is usually clearer.
-```diff
- entrypoint.ts
-   handleUserIntent
-+    orchestrateChange
--    legacyChangeFlow
-```
-
-**Frontend component tree:** use for UI changes. Show production components, hooks, state/action changes, and package boundaries.
-```tsx
-<ResourcePage> (apps/example/src/routes/resource.tsx)
-  useResourceActions()
-  <ResourceToolbar>
-    <CreateResourceDialog> (packages/ui)
-```
-
-Use `diff` syntax for frontend component trees only when it helps highlight changed, added, or removed components, hooks, props, or state. If most of the snippet is net-new, plain `tsx` or `text` is usually clearer.
-```diff
- <ResourcePage> (apps/example/src/routes/resource.tsx)
-   useResourceActions()
-+  useOptimisticResourceState()
-   <ResourceToolbar>
-+    <CreateResourceDialog> (packages/ui)
-```
-
-**File-tree diff:** use for broad refactors or when file responsibility is a design decision. Format this like `tree` output so directory depth is easy to scan. Use `diff` syntax when it helps distinguish changed, added, or removed files; if most of the tree is net-new, plain `text` is usually clearer. Keep it high-level; exhaustive file changes belong in the structure outline and plan.
-```diff
- src
- └── resource
-+    ├── resource-client.ts      # NEW - wraps API contract calls
-~    └── resource-route.tsx      # MODIFIED - wires create action into UI
-```
-
-**Dependency-injection map:** use when reviewers need to understand seams and injected dependencies. Group dependencies by the object or workflow that receives them, and explain what each dependency lets the code do.
-```text
-createResourceWorkflow
-  receives resourceStore    -> persists resources
-  receives eventPublisher   -> emits resource-created events after commit
-  receives clock            -> makes timestamps deterministic
-
-ResourcePage
-  receives createResource   -> UI does not know transport details
-  receives queryClient      -> updates cached resource list after success
-```
-
+Before revising the Program Design, read [Program design views](../create-tdd/views.md) and choose the views that clarify the change.
 </guidance>
 
 <guidance>

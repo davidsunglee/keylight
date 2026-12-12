@@ -1,6 +1,7 @@
 // Helpers shared by the viewer's tests and checks.
 
 import { createServer } from "node:net";
+import { devices, type Page, webkit } from "playwright";
 
 /** A loopback port the operating system reports free right now. */
 export function freePort(): Promise<number> {
@@ -22,4 +23,28 @@ export function flag(argv: string[], name: string): string | undefined {
   if (i !== -1) return argv[i + 1];
   const inline = argv.find((a) => a.startsWith(`--${name}=`));
   return inline?.slice(name.length + 3);
+}
+
+export function viewportOptions(mobile: boolean) {
+  return mobile ? devices["iPhone 15"]! : { viewport: { width: 1360, height: 900 } };
+}
+
+export type BrowserCase = [string, (page: Page) => Promise<string | null>];
+
+export async function runCases(mobile: boolean, cases: BrowserCase[]) {
+  const browser = await webkit.launch();
+  try {
+    const context = await browser.newContext(viewportOptions(mobile));
+    let failed = false;
+    for (const [name, check] of cases) {
+      const page = await context.newPage();
+      const problem = await check(page);
+      await page.close();
+      console.log(`${problem ? "✗" : "✓"} ${name}${problem ? `: ${problem}` : ""}`);
+      if (problem) failed = true;
+    }
+    return failed ? 1 : 0;
+  } finally {
+    await browser.close();
+  }
 }

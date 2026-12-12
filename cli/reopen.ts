@@ -7,13 +7,13 @@ import type { Config } from "./config";
 import { TaskError } from "./errors";
 import { stepCwd, stepVars, worktreeProblem } from "./evidence";
 import { HARNESSES, isCodexSandbox, type PreparedSession, type SessionRequest, sessionStartupProblem } from "./harness";
+import { paneEnv } from "./panes";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce, splitPane } from "./rex";
 import { nextLine } from "./say";
 import { type Launch, resolveStep, type Settings, type Step } from "./settings";
 import { taskSteps } from "./step-progress";
-import { paneEnv } from "./supervised";
-import { currentRepo, currentTask, taskFolder } from "./task";
+import { locateTask } from "./task";
 
 const REOPENED =
   "keylight reopened this session for the person after its step was done. It is outside the run, so there is nothing to deliver. They ask:";
@@ -91,9 +91,7 @@ export function reopenStep(
 ): number {
   const here = currentPane();
   if (!here) throw new TaskError("keylight step reopen opens a pane beside this one, and this is not a Rex pane.");
-  const repo = currentRepo();
-  const task = currentTask(repo, named);
-  const folder = taskFolder(repo, config, task);
+  const { task, folder } = locateTask(config, named);
   const record = TaskRecord.open(folder);
   const { session, open: stepOpen } = recordedSession(record, task, settings, name);
   const step = Object.hasOwn(settings.steps, name) ? settings.steps[name] : undefined;

@@ -12,9 +12,9 @@
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Browser, type BrowserContext, devices, type Locator, type Page, webkit } from "playwright";
+import type { Locator, Page } from "playwright";
 import { startViewer } from "../server";
-import { freePort } from "./support";
+import { type BrowserCase, freePort, runCases } from "./support";
 
 const mobile = process.argv.includes("--mobile");
 const base = mkdtempSync(join(tmpdir(), "keylight-filter-check-"));
@@ -229,7 +229,7 @@ async function headersPinBelowTopbar(page: Page): Promise<string | null> {
   return Math.abs(gap) <= 1 ? null : `the scrolled header sits ${gap}px from the topbar's bottom`;
 }
 
-const pageCases: [string, (page: Page) => Promise<string | null>][] = [
+const pageCases: BrowserCase[] = [
   ["the arrangement survives a reload without a flash", arrangementSurvivesReload],
   ["the toggle fits beside the heading", toggleFitsBesideHeading],
   ["groups with no match hide", unmatchedGroupsHide],
@@ -239,37 +239,16 @@ const pageCases: [string, (page: Page) => Promise<string | null>][] = [
   ["group headers pin below the topbar", headersPinBelowTopbar],
 ];
 
-async function failures(context: BrowserContext): Promise<number> {
-  const all: [string, (page: Page) => Promise<string | null>][] = [
-    ...targets.flatMap((target) =>
-      filterCases.map(([name, check]): [string, (page: Page) => Promise<string | null>] => [
-        `${target.name}: ${name}`,
-        (page) => check(page, target),
-      ]),
-    ),
-    ...pageCases,
-  ];
-  let failed = 0;
-  for (const [name, check] of all) {
-    const page = await context.newPage();
-    const problem = await check(page);
-    await page.close();
-    console.log(`${problem ? "✗" : "✓"} ${name}${problem ? `: ${problem}` : ""}`);
-    if (problem) failed += 1;
-  }
-  return failed;
-}
+const cases: BrowserCase[] = [
+  ...targets.flatMap((target) =>
+    filterCases.map(([name, check]): BrowserCase => [`${target.name}: ${name}`, (page) => check(page, target)]),
+  ),
+  ...pageCases,
+];
 
-let failed = 1;
-let browser: Browser | undefined;
 try {
-  browser = await webkit.launch();
-  failed = await failures(
-    await browser.newContext(mobile ? { ...devices["iPhone 15"] } : { viewport: { width: 1360, height: 900 } }),
-  );
+  process.exitCode = await runCases(mobile, cases);
 } finally {
-  await browser?.close();
   await viewer.stop();
   rmSync(base, { recursive: true, force: true });
 }
-process.exit(failed ? 1 : 0);

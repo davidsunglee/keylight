@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { git, keylight, type TempRepo, tempRepo } from "./support";
+import { emptyCommit, git, keylight, type TempRepo, tempRepo } from "./support";
 
 function workspace(repo: TempRepo, settings: object, file = ".keylight/workspace.json") {
   mkdirSync(join(repo.checkout, file, ".."), { recursive: true });
@@ -130,31 +130,9 @@ describe.serial("keylight task worktree", () => {
     const sibling = join(repo.outside, "sibling");
     mkdirSync(sibling);
     git(sibling, "init", "-q", "-b", "main");
-    git(
-      sibling,
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "one",
-    );
+    emptyCommit(sibling, "one");
     const first = git(sibling, "rev-parse", "HEAD");
-    git(
-      sibling,
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "two",
-    );
+    emptyCommit(sibling, "two");
     workspace(repo, {
       pathTemplate: join(repo.outside, "wt/{{ TASKSLUG }}/{{ REPOBASENAME }}"),
       repos: [{ localPath: sibling, sourceRef: first }, { localPath: "." }],
@@ -174,18 +152,7 @@ describe.serial("keylight task worktree", () => {
     const sibling = join(repo.outside, "sibling");
     mkdirSync(sibling);
     git(sibling, "init", "-q", "-b", "main");
-    git(
-      sibling,
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "one",
-    );
+    emptyCommit(sibling, "one");
     workspace(repo, { pathTemplate: join(repo.outside, "wt/{{ REPOBASENAME }}"), repos: [{ localPath: sibling }] });
     expect((await keylight("task", "worktree")).stderr).toBe(
       'keylight: workspace settings need a repos entry with "localPath": "."\n',

@@ -7,9 +7,7 @@ import type { RunOptions } from "../run";
 import { nextLine } from "../say";
 import type { ResolvedStep, Settings } from "../settings";
 
-const settingsIn = async (config: Config) => (await import("../settings")).loadSettings(config.configDir);
-
-const TASK = { task: { value: "TASK", about: "the task, when several are linked here; KEYLIGHT_TASK" } };
+import { settingsIn, TASK } from "./shared";
 
 const RUN_OPTIONS = {
   until: { value: "STEP", about: "stop after this step" },
@@ -231,6 +229,7 @@ const commands: Record<string, Command> = {
   link: {
     summary: "create the task folder (or reuse it) and link it here",
     args: "<task>",
+    maxArgs: 1,
     run: async ({ config, positionals }) => {
       const { currentRepo, linkTask } = await import("../task");
       linkTask(currentRepo(), config, positionals[0]);
@@ -240,6 +239,7 @@ const commands: Record<string, Command> = {
   next: {
     summary: "path for the next numbered document, e.g. next tdd retry-policy",
     args: "<kind> <slug>",
+    maxArgs: 2,
     options: TASK,
     run: async ({ task, positionals }) => {
       const { currentRepo, nextDocument } = await import("../task");

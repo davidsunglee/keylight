@@ -233,3 +233,9 @@ export function nextDocument(
   mkdirSync(dir, { recursive: true });
   console.log(show(join(dir, nextDocumentName(readdirSync(dir), kind, slug))));
 }
+
+export function locateTask(config: Config, named: string | undefined) {
+  const repo = currentRepo();
+  const task = currentTask(repo, named);
+  return { task, folder: taskFolder(repo, config, task) };
+}
