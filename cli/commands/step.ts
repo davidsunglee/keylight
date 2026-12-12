@@ -58,6 +58,7 @@ export const step: Entity = {
     answer: {
       summary: "give the person's answer to whether the open step is complete",
       args: "<done | done-stop | open>",
+      maxArgs: 1,
       options: TASK,
       details: [
         "done concludes the step and goes on, done-stop concludes it and stops, open sends its delivery back.",
@@ -153,6 +154,7 @@ ${nextLine("keylight step tell --help")}`,
     event: {
       summary: "append to the step's event log (run by its session's hooks)",
       args: "<kind>",
+      maxArgs: 1,
       details: ["Reads the harness's hook payload on standard input."],
       run: async ({ positionals }) => {
         const { recordHook } = await import("../hooks");
@@ -165,6 +167,7 @@ ${nextLine("keylight step tell --help")}`,
     gate: {
       summary: "print the prompt for a point inside a step",
       args: "[step] <gate>",
+      maxArgs: 2,
       details: ["The step is KEYLIGHT_STEP when only the gate is given."],
       run: async ({ config, positionals }) => {
         const [{ gatePrompt }, { currentRepo }] = await Promise.all([import("../run"), import("../task")]);

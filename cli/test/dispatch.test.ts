@@ -191,6 +191,22 @@ describe.serial("dispatch", () => {
     expect(existsSync(join(repo.folder("demo"), ".keylight.json"))).toBe(false);
   });
 
+  test.each([
+    ["task link", "demo"],
+    ["task next", "tdd design"],
+    ["step answer", "done"],
+    ["step gate", "tdd system-design"],
+    ["step event", "prompt"],
+    ["viewer url", "code.md"],
+    ["viewer open", "code.md"],
+  ])("%s refuses extra words before acting", async (command, args) => {
+    using _repo = tempRepo();
+    const result = await keylight(...command.split(" "), ...args.split(" "), "extra");
+    expect(result.code).toBe(1);
+    expect(result.stderr).toStartWith(`keylight: too many arguments for keylight ${command} `);
+    expect(result.stderr).toEndWith(`Next:  keylight ${command} --help\n`);
+  });
+
   test("an invalid port is reported as a configuration error", async () => {
     using _repo = tempRepo();
     expect(await keylight("viewer", "stop", "--port", "0")).toEqual({
