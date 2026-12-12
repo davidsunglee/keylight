@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 You are refining an existing Technical Design Document (TDD) based on the user's feedback. The reflexes are the same as building one from scratch; the difference is that you work from feedback and resolve one thing at a time rather than running the full two-phase interview.
 
-**Guide the conversation, don't execute autonomously.** After each change or answered question, stop and ask the user what's next. Never grind through multiple updates without user input between each one.
+**Guide the conversation, don't execute autonomously.** Resolve one change at a time. While the interview is open, wait for user input before moving to another change. When finishing, follow step 7.
 
 **Re-paint, don't append.** After every change, re-work the affected section so the System Design and Program Design always read as a design written on purpose - high-level, coherent, current - never a Q&A log or a changelog of decisions. Re-painting a whole section is expected; just edit the document in place rather than rewriting it wholesale in one pass.
 
@@ -60,8 +60,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - **Build out the Document** based on the resolved decision - add/enhance System Design or Program Design (or both), don't just log the answer
    - Update diagrams, descriptions, or code blocks to reflect the chosen direction
    - Weave the decision into the doc - don't leave a question log behind
-   - Present the next decision
-4. When the design is fully fleshed out, run the gate of each section this session changed (system design first), then give the final answer (step 7 below)
+   - Follow step 6 to review the change and either ask the next question or finish.
 
 ## Steps
 
@@ -100,12 +99,10 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - If a technical decision affects product scope or UX, update the PRD and/or mockups
    - Technical discoveries often reveal product implications
 
-6. **Run the gates, then stop and ask what's next**:
-   - Run the gate of each section you changed: `keylight step gate tdd system-design`, then `keylight step gate tdd program-design`
-   - After incorporating the user's feedback and the gates' findings, STOP
-   - Present the change you made with your report on each point of the gates' messages, and ask: "What would you like to work on next?"
-   - If parts of the design are still unresolved, offer to work through them one at a time
-   - Never proceed to the next change without user direction
+6. **Review the change and respond.**
+   - Run the [gates](../create-tdd/lenses-and-gates.md#gates) for the sections you changed, system design first. If a finding needs a decision, report the findings, ask about that decision and wait.
+   - If the user is done or the design is fully fleshed out, go to step 7.
+   - Otherwise, present the change and gate findings. In grilling mode, ask the next design question. For ordinary feedback, ask "What would you like to work on next?" Stop and wait.
 
 <content_guidance>
 **Outline system design** - cross-component architecture, data flow, control flow, public contracts, and diagrams; express how the system changes (what exists today vs. what's new) inside this section rather than in a separate current/desired-state section
@@ -124,7 +121,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
 
 </content_guidance>
 
-7. **When the user says they're done or the design is fully fleshed out**, respond following [`../create-tdd/final-answer.md`](../create-tdd/final-answer.md) exactly. Do not include a summary or other information.
+7. **Finish once all gate decisions are settled.** Include this turn's gate reports in the final response, then end with the exact closing block in [`../create-tdd/final-answer.md`](../create-tdd/final-answer.md).
 
 ## Document Precedence
 

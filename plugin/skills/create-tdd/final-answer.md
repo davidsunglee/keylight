@@ -1,4 +1,6 @@
-Respond with exactly the text in the block below, replacing `<link>` with the link that `keylight viewer url <path>` prints for the document.
+If you ran a gate on this turn, include its [report](lenses-and-gates.md#gates) in the final response, followed by the exact closing block below. If all findings were reported on earlier turns, send only the block.
+
+Replace `<link>` with the link that `keylight viewer url <path>` prints for the document.
 
 ```markdown
 ### Next Steps

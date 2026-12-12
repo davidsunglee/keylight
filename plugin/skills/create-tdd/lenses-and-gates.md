@@ -23,11 +23,10 @@ A **gate** delivers a message from the user at a set point in the session. You r
 | System design | `keylight step gate tdd system-design` | the System Design is settled, or you have changed it |
 | Program design | `keylight step gate tdd program-design` | the Program Design is settled, or you have changed it |
 
-At a gate:
+When both sections change, run the system-design gate first. Run each gate once per revision. A later change to a reviewed section requires a fresh check.
 
-1. Carry out the message in full, exactly as if the user had sent it.
-2. Fix what it turns up in the document.
-3. Report on each of its points in your next message.
-4. Put any decision it gives reason to reconsider to the user as a question.
+1. Carry out the gate's message in full, exactly as if the user had sent it. Fix any issues you can resolve in the document.
+2. **Report each point in your response for this turn, even when finishing.** Give the finding, any fix and any remaining concern. Include checks that found no issue. Group related points if each outcome stays clear.
+3. If a finding calls for a user decision, present the report, ask one question and wait. Resolve it before continuing or closing.
 
-A session that changed both sections runs both gates, system design first.
+Report each gate result once. If the user simply approves a reviewed section, move on without rerunning the gate or repeating its report.

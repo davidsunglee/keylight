@@ -17,7 +17,7 @@ You fully settle and get the user's sign-off on the System Design before you ope
 
 ## How the conversation works (read this before you start)
 
-**Exactly one question per message.** End every message with a single question - never a second question, a stacked follow-up, or an "and also...". Offering 2-3 *options to choose between* is still one question; stacking multiple independent decisions into one message is not allowed. Walk down the decision tree one decision at a time: present the decision with its options, tradeoffs, and your recommendation, then stop and wait. If several things feel open, ask only the one that unblocks the rest - the others come after the answer. Never ask for a vague "any feedback?".
+**Exactly one question per interview message.** Until wrap-up, end each interview message with a single question - never a second question, a stacked follow-up, or an "and also...". Offering 2-3 *options to choose between* is still one question; stacking multiple independent decisions into one message is not allowed. Walk down the decision tree one decision at a time: present the decision with its options, tradeoffs, and your recommendation, then stop and wait. If several things feel open, ask only the one that unblocks the rest - the others come after the answer. Never ask for a vague "any feedback?".
 
 **Run each decision as an interview loop; patch the doc only once the decision is resolved.** Ask your one question, then work back and forth until it's settled. The user won't always answer outright - they may push back, think out loud, or ask a clarifying question of their own. That's still part of the conversation, not a decision: answer it, keep the discussion going, and leave the document alone. A single user message is not by itself a cue to edit - patching mid-discussion churns the design and derails the back-and-forth. Only once the decision is actually resolved do you flush it to the doc and move on to the next question.
 
@@ -149,7 +149,7 @@ When a concept is too complex for Mermaid or plain text - combining data flow, s
 <instructions>
 When the cross-component architecture is settled, run the system-design gate, as [`lenses-and-gates.md`](lenses-and-gates.md) describes: `keylight step gate tdd system-design`.
 
-Then hand the design back for review. Because you've been fleshing it out section-by-section, the user hasn't read it as a whole yet. Say something like:
+Report the gate findings before asking for approval. Because you've been fleshing it out section-by-section, the user hasn't read it as a whole yet. Say something like:
 
 > I think the system design is complete. Since we've been building it up decision by decision, can you read the **System Design** section top to bottom and confirm it hangs together before we move on to program design?
 
@@ -187,11 +187,11 @@ The same HTML-artifact escape hatch from the System Design step applies here - u
 <instructions>
 When the program design is settled, run the program-design gate, as [`lenses-and-gates.md`](lenses-and-gates.md) describes: `keylight step gate tdd program-design`.
 
-Then hand the design back for review the same way:
+Report the gate findings, then ask the user to review the Program Design.
 
 > I think the program design is complete too. Can you review the **Program Design** section and confirm the code shape looks right?
 
-Wait for the user's approval and incorporate any fixes.
+Wait for the user's approval and incorporate any fixes. Once approved, proceed to step 7 for the final response.
 </instructions>
 
 </step>
@@ -199,7 +199,7 @@ Wait for the user's approval and incorporate any fixes.
 <step index="7" name="wrap-up">
 
 <instructions>
-When both phases are approved, respond following [`final-answer.md`](final-answer.md) exactly (it points to the next step - the structure outline).
+Once the user approves both phases and all gate decisions are settled, **read [`final-answer.md`](final-answer.md) and reproduce its closing block exactly**. On an approval-only turn, send just that block, with no recap or question.
 </instructions>
 
 </step>
