@@ -61,7 +61,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Update diagrams, descriptions, or code blocks to reflect the chosen direction
    - Weave the decision into the doc - don't leave a question log behind
    - Present the next decision
-4. When the design is fully fleshed out, run the gate of each section this session changed (system design first), then give the final answer (step 7 below)
+4. When the design is fully fleshed out, run the gate of each section this session changed (system design first), then give the final answer (step 6 below)
 
 ## Steps
 
@@ -71,21 +71,20 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Read [`../create-tdd/lenses-and-gates.md`](../create-tdd/lenses-and-gates.md), then the `CODING_STANDARDS.md` it sends you to
    - **IMPORTANT**: Read entire files, never partially
 
-2. **Verify feedback.** Read the files the person names and check the facts before accepting a correction.
-3. **Investigate missing context.** Follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback) when the change depends on existing behavior.
+2. **Verify feedback.** Follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback) for corrections, questions about existing behavior and straightforward edits.
 
-4. **Update document** (if changes needed):
+3. **Update document** (if changes needed):
    - Update the TDD document at its original path, editing in place rather than rewriting it wholesale
    - Re-work the System Design or Program Design as needed, preserving the distinction between cross-component behavior and in-code structure
    - Express how the system changes (what exists today vs. what's new) inside the System Design itself - there is no separate current-state / desired-end-state section
    - Update mermaid diagrams to reflect architectural changes
    - Update patterns with new code examples if discovered
 
-5. **Update PRD/mockups** (if technical decisions affect product):
+4. **Update PRD/mockups** (if technical decisions affect product):
    - If a technical decision affects product scope or UX, update the PRD and/or mockups
    - Technical discoveries often reveal product implications
 
-6. **Run the gates, then stop and ask what's next**:
+5. **Run the gates, then stop and ask what's next**:
    - Run the gate of each section you changed: `keylight step gate tdd system-design`, then `keylight step gate tdd program-design`
    - After incorporating the user's feedback and the gates' findings, STOP
    - Present the change you made with your report on each point of the gates' messages, and ask: "What would you like to work on next?"
@@ -109,7 +108,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
 
 </content_guidance>
 
-7. **When the user says they're done or the design is fully fleshed out**, respond following [`../create-tdd/final-answer.md`](../create-tdd/final-answer.md) exactly. Do not include a summary or other information.
+6. **When the user says they're done or the design is fully fleshed out**, respond following [`../create-tdd/final-answer.md`](../create-tdd/final-answer.md) exactly. Do not include a summary or other information.
 
 ## Document Precedence
 

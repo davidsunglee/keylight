@@ -175,11 +175,7 @@ export interface RunMode {
   request(request: SessionRequest, step: Step): SessionRequest;
   /** From the session's launch until the step is concluded or left open. */
   runSession(run: SessionRun): Promise<Outcome>;
-  /**
-   * After `ended` is done, before `next`: carry on in this process, hand the
-   * rest of the run, through `until`, to another, or record and return why it
-   * stops.
-   */
+  /** Without a hand-off the loop continues in this process. */
   afterStep?(ctx: RunContext, ended: string, next: string, until: string): "handed-off" | Problem;
   /** The run stops at `step` with a problem, or with none named before a step began. */
   stopped?(ctx: RunContext, step: string | undefined, problem: string): void;

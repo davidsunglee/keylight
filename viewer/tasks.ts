@@ -1,9 +1,6 @@
 import { basename, sep } from "node:path";
-import { BUILT_IN_KINDS, builtInKind, type DocumentKind, documentParser } from "../core/documents";
+import { builtInKind, type DocumentKind } from "../core/documents";
 import { type Entry, list } from "./root";
-
-const KINDS = BUILT_IN_KINDS.map(({ kind }) => kind);
-export const docKind = documentParser(KINDS);
 
 export interface Task {
   rel: string;
@@ -61,16 +58,14 @@ function taskFrom(dir: Entry, project: string, entries: Entry[]): Task | null {
   if (!files.some((f) => f.kind === "doc")) return null;
   const chips = new Map<DocumentKind, Entry>();
   let other = 0;
-  let slug: string | undefined;
   // Listings arrive in numeric name order, so the last file of each kind wins.
   for (const file of files) {
-    const doc = docKind(file.name);
-    slug ||= doc?.slug;
+    const doc = file.document;
     const kind = doc && builtInKind(doc.kind);
     if (kind && !kind.folder) chips.set(kind, file);
     else other++;
   }
-  const name = (isId(dir.name) && slug) || dir.name;
+  const name = readableName(dir.abs, files) ?? dir.name;
   return {
     rel: dir.rel,
     name,
@@ -87,5 +82,5 @@ const isId = (name: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(name);
 /** Directories named by ID get a readable name from the first numbered document with a slug. */
 export function readableName(dir: string, entries: Entry[]): string | undefined {
   if (!isId(basename(dir))) return undefined;
-  return entries.map((e) => docKind(e.name)?.slug).find(Boolean);
+  return entries.find((e) => e.document?.slug)?.document?.slug;
 }

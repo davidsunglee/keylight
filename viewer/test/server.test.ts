@@ -77,6 +77,7 @@ function buildFixture() {
         .map((color, i) => `palette = ${i}=${color}`)
         .join("\n"),
   );
+  mkdirSync(join(root, "keylight", OPAQUE, "00-prd-misleading.md"), { recursive: true });
   mkdirSync(join(outside, "dir"), { recursive: true });
   writeFileSync(join(outside, "secret.md"), "# Secret");
   writeFileSync(join(outside, "dir", "secret.txt"), "secret");
