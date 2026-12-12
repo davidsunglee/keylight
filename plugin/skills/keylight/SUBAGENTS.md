@@ -25,3 +25,14 @@ The sub-agent reads the brief itself, so the brief's text stays out of your prom
 Wait for each result before you continue: run sub-agents in the foreground, and in parallel when their questions are independent. The four research briefs are read-only, so give them a faster model when the host lets you choose.
 
 On a host without sub-agents, read the brief and do its work in this session.
+
+## Investigating feedback
+
+For straightforward edits with enough context, proceed directly. When asked to
+explain existing behavior or add implementation detail, prefer an initial pass
+with the research briefs before exploring further yourself. Dispatch independent
+questions in parallel using the procedure above.
+
+Use the locator to find files, the analyzer to trace behavior and dependencies,
+and the pattern finder to locate examples, conventions and tests. Ask for file
+and line references. Verify the relevant evidence yourself before updating the document.
