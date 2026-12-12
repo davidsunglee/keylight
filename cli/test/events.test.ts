@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HARNESSES, type HookKind } from "../harness";
+import { HARNESSES, type hookKinds } from "../harness";
 import { hasActiveTurn, interruptedTurns } from "../step-progress";
 import type { StepEvent } from "../step-progress/log";
 import { writeRecord, writeWorkflows } from "./run-support";
@@ -160,7 +160,7 @@ describe("keylight step event", () => {
 });
 
 describe("hook payloads recorded from live sessions", () => {
-  const read = (harness: "claude" | "codex", kind: HookKind, name: string = kind) => {
+  const read = (harness: "claude" | "codex", kind: (typeof hookKinds)[number], name: string = kind) => {
     const { session: _, ...observed } = HARNESSES[harness].readHook(
       kind,
       JSON.parse(readFileSync(join(FIXTURES, "hooks", harness, `${name}.json`), "utf8")),

@@ -7,15 +7,7 @@ import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeClaudeTellDirectory, openClaudeTellDirectory } from "../claude-tell";
-import {
-  HARNESSES,
-  LINEAR_TOOLS,
-  linearCommand,
-  namingCommand,
-  type Resumption,
-  type SessionRequest,
-  stepHarness,
-} from "../harness";
+import { HARNESSES, LINEAR_TOOLS, linearCommand, namingCommand, type SessionRequest, stepHarness } from "../harness";
 import { replayHook } from "../hooks";
 import type { Launch, Step } from "../settings";
 import { eventReader, fakeHarness, scopedEnv, tempDir } from "./support";
@@ -26,7 +18,7 @@ const CHECK = join(import.meta.dir, "check-harness.ts");
 const claudeSettings = (hooks?: object) =>
   JSON.stringify({ permissions: { additionalDirectories: ["/s"] }, ...(hooks && { hooks }) });
 
-function request(launch: Launch, mode: Step["mode"], resume?: Resumption): SessionRequest {
+function request(launch: Launch, mode: Step["mode"], resume?: SessionRequest["resume"]): SessionRequest {
   const target = { step: "tdd", task: "demo", folder: "/s", mode, launch };
   return resume ? { ...target, resume } : { ...target, start: { skill: "kl:create-tdd", parts: ["Go."] } };
 }
@@ -300,7 +292,7 @@ describe("a Claude Code session reading a Linear ticket", () => {
 });
 
 describe("preparing a supervised session", () => {
-  const supervised = (launch: Launch, mode: Step["mode"], resume?: Resumption) => ({
+  const supervised = (launch: Launch, mode: Step["mode"], resume?: SessionRequest["resume"]) => ({
     ...request(launch, mode, resume),
     supervised: true,
   });
