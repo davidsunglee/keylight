@@ -17,7 +17,8 @@ const doc = join(task, "doc.md");
 const outside = join(base, "outside");
 mkdirSync(task, { recursive: true });
 mkdirSync(outside);
-for (const name of ["other.md", "page.html", "pic.png", "notes.txt", "my file.md"]) writeFileSync(join(task, name), "");
+for (const name of ["guide.mdx", "other.md", "page.html", "pic.png", "notes.txt", "my file.md"])
+  writeFileSync(join(task, name), "");
 writeFileSync(join(outside, "secret.md"), "");
 
 const render = (source: string) => renderMarkdown(source, doc, root);
@@ -163,6 +164,7 @@ describe("renderMarkdown", () => {
   });
 
   test("points local links at the viewer, documents to /view/ and other files to /raw/", () => {
+    expect(html("[guide](guide.mdx#part)")).toContain('href="/view/repo/task/guide.mdx#part"');
     expect(html("[o](other.md#part) [p](page.html) [n](notes.txt) [s](my%20file.md)")).toBe(
       '<p><a href="/view/repo/task/other.md#part">o</a> <a href="/raw/repo/task/page.html">p</a> ' +
         '<a href="/raw/repo/task/notes.txt">n</a> <a href="/view/repo/task/my%20file.md">s</a></p>\n',
