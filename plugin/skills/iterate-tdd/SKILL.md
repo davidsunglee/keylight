@@ -61,7 +61,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Update diagrams, descriptions, or code blocks to reflect the chosen direction
    - Weave the decision into the doc - don't leave a question log behind
    - Present the next decision
-4. When the design is fully fleshed out, run the gate of each section this session changed (system design first), then give the final answer (step 6 below)
+4. When the design is fully fleshed out, run the gate of each section this session changed (system design first), then give the final answer (step 7 below)
 
 ## Steps
 
@@ -71,30 +71,36 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Read [`../create-tdd/lenses-and-gates.md`](../create-tdd/lenses-and-gates.md), then the `CODING_STANDARDS.md` it sends you to
    - **IMPORTANT**: Read entire files, never partially
 
-2. **Verify feedback before accepting a correction.**
+2. **Verify the user's feedback.**
+   - For brief selection and dispatch, follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback).
 
 <important if="the user asks you to find how things work or add detail about existing functionality">
-  Prefer an initial pass with one or more sub-agents before reading the implementation yourself.
+  Prefer an initial pass with one or more sub-agents before exploring the codebase yourself.
   <else if="the user gives straightforward feedback that doesn't require loading more codebase context">
     Skip sub-agents if you already have the context.
   </else>
 </important>
 
-   - Read the specific files and directories the user mentions. If you don't have enough information, dispatch sub-agents to verify the facts. Follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback) for brief selection and dispatch.
-   - Only proceed once you've verified the facts yourself.
+   - Read the specific files and directories the user mentions.
+   - If you lack the information to verify a factual claim, dispatch sub-agents to investigate.
+   - Check the evidence yourself before incorporating the claim.
 
-3. **Update document** (if changes needed):
+3. **Optional — Dispatch parallel sub-agents for deeper research.**
+   - When the requested change needs more context, investigate relevant implementation details, dependencies, conventions and examples.
+   - Research independent questions concurrently. Verify the findings yourself before updating the document.
+
+4. **Update document** (if changes needed):
    - Update the TDD document at its original path, editing in place rather than rewriting it wholesale
    - Re-work the System Design or Program Design as needed, preserving the distinction between cross-component behavior and in-code structure
    - Express how the system changes (what exists today vs. what's new) inside the System Design itself - there is no separate current-state / desired-end-state section
    - Update mermaid diagrams to reflect architectural changes
    - Update patterns with new code examples if discovered
 
-4. **Update PRD/mockups** (if technical decisions affect product):
+5. **Update PRD/mockups** (if technical decisions affect product):
    - If a technical decision affects product scope or UX, update the PRD and/or mockups
    - Technical discoveries often reveal product implications
 
-5. **Run the gates, then stop and ask what's next**:
+6. **Run the gates, then stop and ask what's next**:
    - Run the gate of each section you changed: `keylight step gate tdd system-design`, then `keylight step gate tdd program-design`
    - After incorporating the user's feedback and the gates' findings, STOP
    - Present the change you made with your report on each point of the gates' messages, and ask: "What would you like to work on next?"
@@ -118,7 +124,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
 
 </content_guidance>
 
-6. **When the user says they're done or the design is fully fleshed out**, respond following [`../create-tdd/final-answer.md`](../create-tdd/final-answer.md) exactly. Do not include a summary or other information.
+7. **When the user says they're done or the design is fully fleshed out**, respond following [`../create-tdd/final-answer.md`](../create-tdd/final-answer.md) exactly. Do not include a summary or other information.
 
 ## Document Precedence
 
