@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Screenshot one viewer page in headless WebKit, for checking a change by eye.
 //
-//   bun test/shot.ts <url-path> <out.png> [--port N] [--mobile] [--dark]
+//   bun run shot <url-path> <out.png> [--port N] [--mobile] [--dark]
 //                    [--at CSS] [--full] [--drawer] [--click CSS] [--wait MS]
 //                    [--theme NAME] [--menu]
 
@@ -12,7 +12,7 @@ const argv = process.argv.slice(2);
 const [path, out] = argv.filter(
   (a, i) => !a.startsWith("--") && !["--port", "--at", "--click", "--wait", "--theme"].includes(argv[i - 1] ?? ""),
 );
-if (!path || !out) throw new Error("usage: bun test/shot.ts <url-path> <out.png>");
+if (!path || !out) throw new Error("usage: bun run shot <url-path> <out.png>");
 
 const browser = await webkit.launch();
 const context = await browser.newContext({

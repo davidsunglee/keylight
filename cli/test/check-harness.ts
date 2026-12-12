@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// bun run check:harness: every flag keylight passes to Claude Code and Codex
+// bun run check:harness: every flag the CLI passes to Claude Code and Codex
 // is still one the installed CLI lists in its help, and so is each permission
 // mode keylight picks itself. The commands come from cli/harness.ts, the code
 // the runner launches with, for each mode keylight uses, with every option
