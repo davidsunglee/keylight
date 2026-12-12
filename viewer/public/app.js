@@ -309,106 +309,80 @@ function keepFolds(container, key, sectionOf) {
   };
 }
 
-// The document and the outline fold separately: tidying the outline should not move the page.
-const foldDocument = keepFolds(doc, "keylight-folded", (details) =>
-  details.matches("details.section") ? details.querySelector(":scope > summary > [id]")?.id : undefined,
-);
-const foldOutline = keepFolds(document.getElementById("outline"), "keylight-outline-folded", (details) =>
-  details.querySelector(":scope > summary > a")?.getAttribute("href").slice(1),
-);
+function setupSidebar() {
+  const sidebar = document.getElementById("sidebar");
+  const sidebarToggle = document.getElementById("sidebar-toggle");
+  const resizer = document.getElementById("sidebar-resizer");
+  // Matches the stylesheet: a column beside the document when wide, a drawer over it when narrow.
+  const wide = window.matchMedia("(min-width: 901px)");
 
-/** Opens the folded section around a link's target, since a browser cannot scroll to hidden content. */
-function reveal(hash) {
-  let target = null;
-  try {
-    target = document.getElementById(decodeURIComponent(hash.slice(1)));
-  } catch {
-    // Not a valid fragment.
+  function markSidebar() {
+    const shown = wide.matches ? root.dataset.sidebar !== "collapsed" : document.body.classList.contains("drawer-open");
+    sidebarToggle?.setAttribute("aria-expanded", String(shown));
   }
-  const section = target?.closest("summary") ? null : target?.closest("details.section:not([open])");
-  if (!section) return;
-  section.open = true;
-  target.scrollIntoView();
-}
 
-document.addEventListener("click", (event) => {
-  const link = event.target.closest('a[href^="#"]');
-  if (link) reveal(link.hash);
-});
-window.addEventListener("hashchange", () => reveal(location.hash));
+  function setDrawer(open) {
+    document.body.classList.toggle("drawer-open", open);
+    markSidebar();
+  }
 
-const sidebar = document.getElementById("sidebar");
-const sidebarToggle = document.getElementById("sidebar-toggle");
-const resizer = document.getElementById("sidebar-resizer");
-// Matches the stylesheet: a column beside the document when wide, a drawer over it when narrow.
-const wide = window.matchMedia("(min-width: 901px)");
+  function setCollapsed(collapsed) {
+    if (collapsed) root.dataset.sidebar = "collapsed";
+    else delete root.dataset.sidebar;
+    remember("keylight-sidebar", collapsed ? "collapsed" : null);
+    markSidebar();
+  }
 
-function markSidebar() {
-  const shown = wide.matches ? root.dataset.sidebar !== "collapsed" : document.body.classList.contains("drawer-open");
-  sidebarToggle?.setAttribute("aria-expanded", String(shown));
-}
+  function toggleSidebar() {
+    if (wide.matches) setCollapsed(root.dataset.sidebar !== "collapsed");
+    else setDrawer(!document.body.classList.contains("drawer-open"));
+  }
 
-function setDrawer(open) {
-  document.body.classList.toggle("drawer-open", open);
+  sidebarToggle?.addEventListener("click", toggleSidebar);
+  document.getElementById("scrim")?.addEventListener("click", () => setDrawer(false));
+  sidebar?.addEventListener("click", (event) => {
+    if (event.target.closest("a")) setDrawer(false);
+  });
+  wide.addEventListener("change", () => setDrawer(false));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setDrawer(false);
+    const chord = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+    if (sidebar && chord && event.key.toLowerCase() === "b") {
+      event.preventDefault();
+      toggleSidebar();
+    }
+  });
   markSidebar();
-}
 
-function setCollapsed(collapsed) {
-  if (collapsed) root.dataset.sidebar = "collapsed";
-  else delete root.dataset.sidebar;
-  remember("keylight-sidebar", collapsed ? "collapsed" : null);
-  markSidebar();
-}
+  const SIDEBAR_WIDTHS = { min: 180, max: 640, step: 16 };
 
-function toggleSidebar() {
-  if (wide.matches) setCollapsed(root.dataset.sidebar !== "collapsed");
-  else setDrawer(!document.body.classList.contains("drawer-open"));
-}
+  function setSidebarWidth(px) {
+    const width = Math.round(Math.min(SIDEBAR_WIDTHS.max, Math.max(SIDEBAR_WIDTHS.min, px)));
+    root.style.setProperty("--sidebar-width", `${width}px`);
+    remember("keylight-sidebar-width", String(width));
+  }
 
-sidebarToggle?.addEventListener("click", toggleSidebar);
-document.getElementById("scrim")?.addEventListener("click", () => setDrawer(false));
-sidebar?.addEventListener("click", (event) => {
-  if (event.target.closest("a")) setDrawer(false);
-});
-wide.addEventListener("change", () => setDrawer(false));
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") setDrawer(false);
-  const chord = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
-  if (sidebar && chord && event.key.toLowerCase() === "b") {
+  resizer?.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
     event.preventDefault();
-    toggleSidebar();
-  }
-});
-markSidebar();
-
-const SIDEBAR_WIDTHS = { min: 180, max: 640, step: 16 };
-
-function setSidebarWidth(px) {
-  const width = Math.round(Math.min(SIDEBAR_WIDTHS.max, Math.max(SIDEBAR_WIDTHS.min, px)));
-  root.style.setProperty("--sidebar-width", `${width}px`);
-  remember("keylight-sidebar-width", String(width));
+    resizer.setPointerCapture(event.pointerId);
+    document.body.classList.add("resizing");
+  });
+  resizer?.addEventListener("pointermove", (event) => {
+    if (resizer.hasPointerCapture(event.pointerId)) setSidebarWidth(event.clientX);
+  });
+  resizer?.addEventListener("lostpointercapture", () => document.body.classList.remove("resizing"));
+  resizer?.addEventListener("dblclick", () => {
+    root.style.removeProperty("--sidebar-width");
+    remember("keylight-sidebar-width", null);
+  });
+  resizer?.addEventListener("keydown", (event) => {
+    const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    setSidebarWidth(sidebar.offsetWidth + direction * SIDEBAR_WIDTHS.step);
+  });
 }
-
-resizer?.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0) return;
-  event.preventDefault();
-  resizer.setPointerCapture(event.pointerId);
-  document.body.classList.add("resizing");
-});
-resizer?.addEventListener("pointermove", (event) => {
-  if (resizer.hasPointerCapture(event.pointerId)) setSidebarWidth(event.clientX);
-});
-resizer?.addEventListener("lostpointercapture", () => document.body.classList.remove("resizing"));
-resizer?.addEventListener("dblclick", () => {
-  root.style.removeProperty("--sidebar-width");
-  remember("keylight-sidebar-width", null);
-});
-resizer?.addEventListener("keydown", (event) => {
-  const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-  if (!direction) return;
-  event.preventDefault();
-  setSidebarWidth(sidebar.offsetWidth + direction * SIDEBAR_WIDTHS.step);
-});
 
 // The pick is kept per device: a phone and a laptop can differ, and "Auto"
 // follows whatever the theme tool on the host has set.
@@ -456,34 +430,59 @@ function reloadThemeCss() {
 
 darkQuery.addEventListener("change", () => recolorDiagrams());
 
-function decorate() {
-  foldDocument();
-  foldOutline();
-  scanDiagrams();
-  addCopyButtons();
-  watchOutline();
-}
+function setupDocument(events) {
+  setupSidebar();
+  // The document and the outline fold separately: tidying the outline should not move the page.
+  const foldDocument = keepFolds(doc, "keylight-folded", (details) =>
+    details.matches("details.section") ? details.querySelector(":scope > summary > [id]")?.id : undefined,
+  );
+  const foldOutline = keepFolds(document.getElementById("outline"), "keylight-outline-folded", (details) =>
+    details.querySelector(":scope > summary > a")?.getAttribute("href").slice(1),
+  );
 
-async function refresh() {
-  const response = await fetch(`/frag/${docPath}`, { cache: "no-store" });
-  if (!response.ok) return;
-  const view = await response.json();
-  document.getElementById("files").innerHTML = view.files;
-  if (view.version === doc.dataset.version) return;
-  const scroll = window.scrollY;
-  doc.dataset.version = view.version;
-  doc.innerHTML = view.html;
-  document.getElementById("outline").innerHTML = view.outline;
-  document.title = view.title;
-  decorate();
-  window.scrollTo({ top: scroll });
-}
+  /** Opens the folded section around a link's target, since a browser cannot scroll to hidden content. */
+  function reveal(hash) {
+    let target = null;
+    try {
+      target = document.getElementById(decodeURIComponent(hash.slice(1)));
+    } catch {
+      // Not a valid fragment.
+    }
+    const section = target?.closest("summary") ? null : target?.closest("details.section:not([open])");
+    if (!section) return;
+    section.open = true;
+    target.scrollIntoView();
+  }
 
-const watching = Boolean(doc && docPath);
-const events = new EventSource(watching ? `/events?path=${docPath}` : "/events");
-events.addEventListener("theme", reloadThemeCss);
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest('a[href^="#"]');
+    if (link) reveal(link.hash);
+  });
+  window.addEventListener("hashchange", () => reveal(location.hash));
 
-if (watching) {
+  function decorate() {
+    foldDocument();
+    foldOutline();
+    scanDiagrams();
+    addCopyButtons();
+    watchOutline();
+  }
+
+  async function refresh() {
+    const response = await fetch(`/frag/${docPath}`, { cache: "no-store" });
+    if (!response.ok) return;
+    const view = await response.json();
+    document.getElementById("files").innerHTML = view.files;
+    if (view.version === doc.dataset.version) return;
+    const scroll = window.scrollY;
+    doc.dataset.version = view.version;
+    doc.innerHTML = view.html;
+    document.getElementById("outline").innerHTML = view.outline;
+    document.title = view.title;
+    decorate();
+    window.scrollTo({ top: scroll });
+  }
+
   const live = document.getElementById("live");
   const catchUp = () => refresh().catch(console.error);
   events.addEventListener("open", () => {
@@ -499,55 +498,64 @@ if (watching) {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") catchUp();
   });
+
+  decorate();
+  if (location.hash) reveal(location.hash);
 }
 
-// Recent is the default and is never stored, so only By project needs remembering.
-const arrangementChoices = document.querySelectorAll("[data-arrangement-choice]");
+function setupListing(filter) {
+  // Recent is the default and is never stored, so only By project needs remembering.
+  const arrangementChoices = document.querySelectorAll("[data-arrangement-choice]");
 
-function markArrangement() {
-  const current = root.dataset.arrangement ?? "recent";
-  for (const choice of arrangementChoices) {
-    choice.setAttribute("aria-pressed", String(choice.dataset.arrangementChoice === current));
+  function markArrangement() {
+    const current = root.dataset.arrangement ?? "recent";
+    for (const choice of arrangementChoices) {
+      choice.setAttribute("aria-pressed", String(choice.dataset.arrangementChoice === current));
+    }
   }
-}
 
-for (const choice of arrangementChoices) {
-  choice.addEventListener("click", () => {
-    const byProject = choice.dataset.arrangementChoice === "projects";
-    if (byProject) root.dataset.arrangement = "projects";
-    else delete root.dataset.arrangement;
-    remember("keylight-arrangement", byProject ? "projects" : null);
-    markArrangement();
+  for (const choice of arrangementChoices) {
+    choice.addEventListener("click", () => {
+      const byProject = choice.dataset.arrangementChoice === "projects";
+      if (byProject) root.dataset.arrangement = "projects";
+      else delete root.dataset.arrangement;
+      remember("keylight-arrangement", byProject ? "projects" : null);
+      markArrangement();
+    });
+  }
+  markArrangement();
+
+  const projects = document.getElementById("projects");
+  projects?.addEventListener("click", (event) => {
+    const fold = event.target.closest(".project-fold");
+    if (fold) fold.setAttribute("aria-expanded", String(!fold.closest(".project").classList.toggle("folded")));
+    event.target.closest(".show-all")?.closest(".project").classList.add("expanded");
+  });
+
+  const noMatch = document.getElementById("no-match");
+  filter.addEventListener("input", () => {
+    const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+    for (const task of document.querySelectorAll("#tasks .task, #projects .task")) {
+      task.hidden = !words.every((w) => task.dataset.search.includes(w));
+    }
+    projects?.classList.toggle("filtering", words.length > 0);
+    for (const group of projects?.querySelectorAll(".project") ?? []) {
+      const count = group.querySelector(".project-count");
+      count.dataset.total ??= count.textContent;
+      const shown = group.querySelectorAll(".task:not([hidden])").length;
+      group.hidden = shown === 0;
+      count.textContent = words.length ? `${shown} of ${count.dataset.total}` : count.dataset.total;
+    }
+    if (!noMatch) return;
+    const anyShown = document.querySelector("#tasks .task:not([hidden])");
+    noMatch.textContent = anyShown ? "" : `No tasks match "${filter.value.trim()}"`;
   });
 }
-markArrangement();
 
-const projects = document.getElementById("projects");
-projects?.addEventListener("click", (event) => {
-  const fold = event.target.closest(".project-fold");
-  if (fold) fold.setAttribute("aria-expanded", String(!fold.closest(".project").classList.toggle("folded")));
-  event.target.closest(".show-all")?.closest(".project").classList.add("expanded");
-});
+const watching = Boolean(doc && docPath);
+const events = new EventSource(watching ? `/events?path=${docPath}` : "/events");
+events.addEventListener("theme", reloadThemeCss);
 
+if (watching) setupDocument(events);
 const filter = document.getElementById("filter");
-const noMatch = document.getElementById("no-match");
-filter?.addEventListener("input", () => {
-  const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
-  for (const task of document.querySelectorAll("#tasks .task, #projects .task")) {
-    task.hidden = !words.every((w) => task.dataset.search.includes(w));
-  }
-  projects?.classList.toggle("filtering", words.length > 0);
-  for (const group of projects?.querySelectorAll(".project") ?? []) {
-    const count = group.querySelector(".project-count");
-    count.dataset.total ??= count.textContent;
-    const shown = group.querySelectorAll(".task:not([hidden])").length;
-    group.hidden = shown === 0;
-    count.textContent = words.length ? `${shown} of ${count.dataset.total}` : count.dataset.total;
-  }
-  if (!noMatch) return;
-  const anyShown = [...document.querySelectorAll("#tasks .task")].some((task) => !task.hidden);
-  noMatch.textContent = anyShown ? "" : `No tasks match "${filter.value.trim()}"`;
-});
-
-decorate();
-if (location.hash) reveal(location.hash);
+if (filter) setupListing(filter);

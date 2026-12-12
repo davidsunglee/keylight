@@ -744,7 +744,7 @@ a.chip:hover {
 pre.code {
   position: relative;
   margin: 0 0 18px;
-  padding: 14px 16px;
+  padding: 32px 16px 14px;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border);
@@ -791,7 +791,8 @@ pre.code .copy:focus-visible {
   opacity: 1;
 }
 
-pre.code:hover::before {
+pre.code:hover::before,
+pre.code:focus-within::before {
   opacity: 0;
 }
 
@@ -1336,12 +1337,17 @@ pre.diff .hunk {
     font-size: 1.1rem;
   }
 
-  pre.code {
+  pre.code,
+  .mermaid-block,
+  .table-wrap {
     margin-left: -16px;
     margin-right: -16px;
     border-left: 0;
     border-right: 0;
     border-radius: 0;
+  }
+
+  pre.code {
     font-size: 12.5px;
   }
 
@@ -1351,15 +1357,6 @@ pre.diff .hunk {
 
   pre.code[data-lang]::before {
     display: none;
-  }
-
-  .mermaid-block,
-  .table-wrap {
-    margin-left: -16px;
-    margin-right: -16px;
-    border-left: 0;
-    border-right: 0;
-    border-radius: 0;
   }
 
   .table-wrap table {
