@@ -55,7 +55,7 @@ describe.serial("the keylight executable", () => {
     expect((await spawnKeylight(["task", "next", "tdd"])).code).toBe(1);
   });
 
-  test("an unexpected error exits 1", async () => {
+  test("an invalid port exits 1", async () => {
     using _repo = tempRepo();
     const result = await spawnKeylight(["viewer", "stop", "--port", "0"]);
     expect(result.code).toBe(1);

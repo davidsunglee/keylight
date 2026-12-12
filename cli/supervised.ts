@@ -46,7 +46,7 @@ import {
   type TaskStep,
   taskSteps,
 } from "./step-progress";
-import { currentRepo, currentTask, taskFolder } from "./task";
+import { currentRepo, currentTask, locateTask, taskFolder } from "./task";
 import { submitWaitingTell } from "./tell";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
@@ -319,9 +319,7 @@ interface OpenStep {
 
 /** The task's open step, for what the person says about it; refused when it has none. */
 function findOpenStep(config: Config, settings: Settings, named: string | undefined, target?: string): OpenStep {
-  const repo = currentRepo();
-  const task = currentTask(repo, named);
-  const folder = taskFolder(repo, config, task);
+  const { task, folder } = locateTask(config, named);
   const record = TaskRecord.open(folder);
   const workflow = record?.resolved(settings);
   const step =
