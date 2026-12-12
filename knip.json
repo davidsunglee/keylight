@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/knip/schema.json",
   "entry": [
+    "plugin/skills/review-loop/scripts/reviewer-mcp.ts!",
     "viewer/public/app.js!",
     "viewer/public/prefs-init.js!",
     "checks/commit-subjects.ts!",
@@ -16,6 +17,7 @@
   ],
   "includeEntryExports": true,
   "project": [
+    "plugin/skills/**/*.ts!",
     "core/**/*.ts!",
     "cli/**/*.ts!",
     "viewer/**/*.ts!",
