@@ -85,24 +85,17 @@ export function git(cwd: string, ...args: string[]): string {
 
 let template: string | undefined;
 
+export function emptyCommit(dir: string, message: string) {
+  git(dir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", message);
+}
+
 /** A repository with one empty commit, built once and copied for each fixture, because git is slow to start. */
 function copyRepository(to: string) {
   if (!template) {
     const dir = makeTempDir();
     removeAfterRun.push(dir);
     git(dir, "init", "-q", "-b", "main");
-    git(
-      dir,
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "init",
-    );
+    emptyCommit(dir, "init");
     template = dir;
   }
   cpSync(template, to, { recursive: true });

@@ -1,5 +1,5 @@
 {
-  "path": ["core", "cli", "viewer", "checks"],
+  "path": ["core", "cli", "viewer", "checks", "plugin/skills"],
   "format": ["typescript", "javascript", "css"],
   "ignore": ["**/test/**"],
   "threshold": 0,
