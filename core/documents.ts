@@ -39,28 +39,30 @@ export interface DocumentName {
   slug: string;
 }
 
-/**
- * What a file name says it is, among `kinds`; null when it is not a document of one of them.
- * The longest kind wins, so `research-questions-x` is a `research-questions` document, not a `research` one.
- */
-export function parseDocumentName(name: string, kinds: readonly string[]): DocumentName | null {
-  const stem = /^(.+)\.md$/.exec(name)?.[1];
-  if (stem === undefined) return null;
-  if (kinds.includes(stem)) return { kind: stem, slug: "" };
-  const rest = /^\d+-(.+)$/.exec(stem)?.[1];
-  if (rest === undefined) return null;
-  const kind = [...kinds]
-    .sort((a, b) => b.length - a.length)
-    .find((known) => rest === known || rest.startsWith(`${known}-`));
-  return kind === undefined ? null : { kind, slug: rest.slice(kind.length + 1) };
+/** Match longer kinds first so research-questions never becomes research with a questions slug. */
+export function documentParser(kinds: readonly string[]) {
+  const ordered = [...kinds].sort((a, b) => b.length - a.length);
+  return (name: string): DocumentName | null => {
+    const stem = /^(.+)\.md$/.exec(name)?.[1];
+    if (stem === undefined) return null;
+    if (kinds.includes(stem)) return { kind: stem, slug: "" };
+    const rest = /^\d+-(.+)$/.exec(stem)?.[1];
+    if (rest === undefined) return null;
+    const kind = ordered.find((known) => rest === known || rest.startsWith(`${known}-`));
+    return kind === undefined ? null : { kind, slug: rest.slice(kind.length + 1) };
+  };
 }
 
-/** The newest document of `kind` among `names`, or null when there is none. */
-export function newestDocument(names: readonly string[], kind: string, kinds: readonly string[]): string | null {
-  const matches = names
-    .filter((name) => parseDocumentName(name, kinds)?.kind === kind)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  return matches.at(-1) ?? null;
+/** The latest file of each kind by numeric filename order, independent of modification time. */
+export function newestDocuments(names: readonly string[], parse: ReturnType<typeof documentParser>) {
+  const latest = new Map<string, string>();
+  for (const name of names) {
+    const doc = parse(name);
+    if (!doc) continue;
+    const previous = latest.get(doc.kind);
+    if (!previous || previous.localeCompare(name, undefined, { numeric: true }) <= 0) latest.set(doc.kind, name);
+  }
+  return latest;
 }
 
 /** The name for a new document among `names`: numbered one past the highest number there. */

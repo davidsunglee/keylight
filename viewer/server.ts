@@ -2,7 +2,7 @@
 
 import { existsSync, type FSWatcher, readFileSync, watch } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
-import { BUILT_IN_KINDS, builtInKind, type DocumentName, kindOfFolder, parseDocumentName } from "../core/documents";
+import { BUILT_IN_KINDS, builtInKind, type DocumentName, documentParser, kindOfFolder } from "../core/documents";
 import { EMBED_SANDBOX, escapeHtml, type OutlineItem, renderMarkdown, urlPath } from "./render";
 import { type Entry, isNoSuchPath, list, lookup } from "./root";
 
@@ -162,7 +162,7 @@ function themePicker(set: ThemeSet): string {
 }
 
 const KINDS = BUILT_IN_KINDS.map(({ kind }) => kind);
-const docKind = (name: string) => parseDocumentName(name, KINDS);
+const docKind = documentParser(KINDS);
 const kindLabel = (kind: string) => builtInKind(kind)?.label ?? kind;
 
 interface Task {

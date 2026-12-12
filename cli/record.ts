@@ -6,7 +6,7 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { findDocument } from "./documents";
+import { documentsIn } from "./documents";
 import { ConfigError, TaskError } from "./errors";
 import { withRecordLock } from "./record-lock";
 import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
@@ -212,9 +212,10 @@ export function checkTarget(settings: Settings, { workflow, profile }: Target): 
 
 /** The leading steps of the workflow whose documents are already in the task folder, which a new record counts as done. */
 export function documentedSteps(folder: string, workflow: ResolvedWorkflow, settings: Settings): string[] {
+  const find = documentsIn(folder, settings);
   const documented: string[] = [];
   for (const { name, step } of workflow.steps) {
-    if (!step.produces || !findDocument(folder, step.produces, settings)) break;
+    if (!step.produces || !find(step.produces)) break;
     documented.push(name);
   }
   return documented;

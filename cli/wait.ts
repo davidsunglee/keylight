@@ -4,7 +4,7 @@
 // permission prompt reported from each step's event log. Tell reports are acknowledged by attempt and outcome.
 
 import type { Config } from "./config";
-import { findDocument } from "./documents";
+import { documentsIn, stepDocument } from "./documents";
 import { TaskError } from "./errors";
 import { currentSession } from "./harness";
 import { TaskRecord } from "./record";
@@ -62,8 +62,7 @@ function openStepCondition(
 }
 
 function deliveryCondition(task: string, name: string, step: Step, folder: string, settings: Settings) {
-  const kind = step.produces ?? step.phases;
-  const document = kind ? findDocument(folder, kind, settings) : null;
+  const document = stepDocument(step, documentsIn(folder, settings));
   return {
     line: `${name} is delivered and awaits the person's confirmation${document ? `: ${document}` : ""}.`,
     next: stepAnswerCommand(task),
