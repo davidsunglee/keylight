@@ -1,4 +1,5 @@
 import type { Entity } from "../commands";
+import { settingsIn } from "./shared";
 
 export const workflow: Entity = {
   commands: {
@@ -11,8 +12,8 @@ export const workflow: Entity = {
         },
       },
       run: async ({ config, task }) => {
-        const [{ loadSettings }, { printWorkflows }] = await Promise.all([import("../settings"), import("../facts")]);
-        return printWorkflows(config, loadSettings(config.configDir), task);
+        const { printWorkflows } = await import("../facts");
+        return printWorkflows(config, await settingsIn(config), task);
       },
     },
   },

@@ -72,3 +72,7 @@ export function stepAnswerCommand(task: string, answer = "<done | done-stop | op
 export function stepReleaseCommand(task: string, name: string): string {
   return shellQuote(["keylight", "step", "release", "--task", task, ...(name.startsWith("-") ? ["--"] : []), name]);
 }
+
+export function stepReopenCommand(task: string, name: string) {
+  return shellQuote(["keylight", "step", "reopen", "--task", task, ...(name.startsWith("-") ? ["--"] : []), name]);
+}

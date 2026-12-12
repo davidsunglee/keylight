@@ -4,6 +4,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { ConfigError } from "./errors";
 
 export interface Config {
   /** Real path of the artifact root. Nothing outside it is ever served. */
@@ -29,7 +30,7 @@ export function loadConfig(flags: ConfigFlags): Config {
   const rootInput = flags.root ?? process.env.KEYLIGHT_ROOT ?? resolve(homedir(), "Artifacts");
   const rootPath = resolve(rootInput.replace(/^~(?=\/|$)/, homedir()));
   const port = Number(flags.port ?? process.env.KEYLIGHT_PORT ?? 4747);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid port: ${port}`);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError(`Invalid port: ${port}`);
   const publicUrl = (flags["public-url"] ?? process.env.KEYLIGHT_PUBLIC_URL ?? "").replace(/\/+$/, "") || null;
   const configHome = process.env.XDG_CONFIG_HOME || resolve(homedir(), ".config");
   const configDir = resolve(

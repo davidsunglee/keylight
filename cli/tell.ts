@@ -6,10 +6,10 @@ import { replayTellReports } from "./hooks";
 import { documentedSteps, TaskRecord } from "./record";
 import { isPaneAlive } from "./rex";
 import type { SessionRun } from "./run";
-import { nextLine, shellQuote, stepOpenCommand } from "./say";
+import { nextLine, shellQuote, stepOpenCommand, stepReopenCommand } from "./say";
 import { type Launch, resolveWorkflow, type Settings, type Step } from "./settings";
 import { type LiveTell, type RunnerAction, type TaskStep, taskSteps } from "./step-progress";
-import { currentRepo, currentTask, taskFolder } from "./task";
+import { locateTask } from "./task";
 
 /**
  * Whether the live session a tell would reach can take one: its runner's pane
@@ -43,9 +43,7 @@ export async function tellStep(
   name: string,
   instruction: string | { action: "resend" | "dismiss"; ref: string },
 ) {
-  const repo = currentRepo();
-  const task = currentTask(repo, named);
-  const folder = taskFolder(repo, config, task);
+  const { task, folder } = locateTask(config, named);
   const record = TaskRecord.open(folder);
   if (typeof instruction !== "string") {
     if (!record) throw new TaskError(`No tell attempt ${instruction.ref} was recorded for ${name}.`);
@@ -55,10 +53,6 @@ export async function tellStep(
     return 0;
   }
   return acceptStepTell(record, settings, folder, task, name, instruction);
-}
-
-function stepReopenCommand(task: string, name: string) {
-  return shellQuote(["keylight", "step", "reopen", "--task", task, ...(name.startsWith("-") ? ["--"] : []), name]);
 }
 
 async function acceptStepTell(
