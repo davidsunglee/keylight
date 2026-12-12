@@ -173,7 +173,7 @@ Use the views in the guidance below that fit the change.
 </instructions>
 
 <guidance>
-When illustrating the program design, read [Program design views](views.md) and choose only the views that clarify this decision.
+Before choosing how to show the program design, read [Program design views](views.md) and choose only the views that clarify this decision.
 
 ## HTML artifacts for complex concepts
 

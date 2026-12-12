@@ -28,12 +28,7 @@ On a host without sub-agents, read the brief and do its work in this session.
 
 ## Investigating feedback
 
-Read the files the person names and check the facts before accepting a correction.
-For straightforward edits with enough context, proceed directly. When asked to
-explain existing behavior or add implementation detail, prefer an initial pass
-with the research briefs before exploring further yourself. Dispatch independent
-questions in parallel using the procedure above.
-
-Use the locator to find files, the analyzer to trace behavior and dependencies,
-and the pattern finder to locate examples, conventions and tests. Ask for file
-and line references. Verify the relevant evidence yourself before updating the document.
+Use the [dispatch procedure](#dispatch) above. Choose `codebase-locator` to find
+files, `codebase-analyzer` to trace behavior and dependencies, and
+`codebase-pattern-finder` to locate examples, conventions and tests.
+Ask for file and line references so you can check the evidence yourself.

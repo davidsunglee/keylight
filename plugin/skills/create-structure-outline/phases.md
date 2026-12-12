@@ -1,7 +1,8 @@
 # Phase design
 
-Prefer thin vertical slices. Cross module seams early where that reveals integration risks.
-Include the schema, implementation, UI and tests that the slice needs. Grouping all
+Aim for a thin end-to-end slice in every phase. Cross as many layers, services
+or module boundaries as the behavior needs to expose integration risks early.
+Include the schema, API, UI and tests that the slice needs. Grouping all
 schemas together, then all endpoints, then all UI would defer verification.
 
 For example, a sequence for a new editing workflow could be
