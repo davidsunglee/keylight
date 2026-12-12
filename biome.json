@@ -140,6 +140,8 @@
       "includes": [
         "cli/run.ts",
         "cli/supervised.ts",
+        "cli/panes.ts",
+        "cli/supervisor.ts",
         "cli/tell.ts",
         "cli/reopen.ts",
         "cli/hooks.ts",

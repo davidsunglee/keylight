@@ -14,7 +14,7 @@ function holdCommand(action: "hold" | "release", summary: string, details: strin
         throw new TaskError(
           `keylight step ${action} takes one step name.\n${nextLine(`keylight step ${action} --help`)}`,
         );
-      const { setStepHold } = await import("../supervised");
+      const { setStepHold } = await import("../supervisor");
       return setStepHold(config, await settingsIn(config), task, positionals[0]!, action === "hold");
     },
   };
@@ -39,7 +39,7 @@ export const step: Entity = {
         "When a finished run keeps its last session open, the pane opens below it, and that session closes once the new step starts.",
       ],
       run: async (invocation) => {
-        const { openFirstStep } = await import("../supervised");
+        const { openFirstStep } = await import("../panes");
         const { config, task } = invocation;
         return openFirstStep(config, await settingsIn(config), task, {
           takeOver: invocation.has("take-over"),
@@ -51,7 +51,7 @@ export const step: Entity = {
       summary: "say the step's work is finished (run by its session)",
       details: ["Refused while the step's evidence is missing, with what is missing."],
       run: async ({ config }) => {
-        const { deliverStep } = await import("../supervised");
+        const { deliverStep } = await import("../supervisor");
         return deliverStep(await settingsIn(config), process.env);
       },
     },
@@ -65,7 +65,7 @@ export const step: Entity = {
         "Both completion answers require the step's evidence, even when its session never delivered.",
       ],
       run: async ({ config, task, positionals }) => {
-        const { answerStep } = await import("../supervised");
+        const { answerStep } = await import("../supervisor");
         return answerStep(config, await settingsIn(config), task, positionals[0] ?? "");
       },
     },
@@ -125,7 +125,7 @@ ${nextLine("keylight step tell --help")}`,
             `keylight step note takes the note as one quoted argument.\n${nextLine('keylight step note "TEXT"')}`,
           );
         }
-        const { noteStep } = await import("../supervised");
+        const { noteStep } = await import("../supervisor");
         return noteStep(config, await settingsIn(config), task, positionals[0]!, value("step"));
       },
     },

@@ -7,12 +7,12 @@ import type { Config } from "./config";
 import { TaskError } from "./errors";
 import { stepCwd, stepVars, worktreeProblem } from "./evidence";
 import { HARNESSES, isCodexSandbox, type PreparedSession, type SessionRequest, sessionStartupProblem } from "./harness";
+import { paneEnv } from "./panes";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce, splitPane } from "./rex";
 import { nextLine } from "./say";
 import { type Launch, resolveStep, type Settings, type Step } from "./settings";
 import { taskSteps } from "./step-progress";
-import { paneEnv } from "./supervised";
 import { locateTask } from "./task";
 
 const REOPENED =
