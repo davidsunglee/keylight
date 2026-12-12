@@ -4,8 +4,9 @@
 // handed. The test plays the supervisor and reads the task record.
 
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { closeClaudeTellDirectory, openClaudeTellDirectory } from "../claude-tell";
 import { readRecord, stepRecords, valueAfter, writeRecord } from "./run-support";
 import { delivers, PAIR, SUPERVISOR, supervised } from "./supervised-support";
 import {
@@ -503,6 +504,34 @@ describe.serial("keylight task run --supervised", () => {
     expect(stepRecords(repo).research?.state).toBeUndefined();
   }, 30_000);
 
+  test("sending back an exited delivery resumes its session with the person's note", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = inPane(repo, "default: one\nworkflows:\n  one: {description: Design, steps: [tdd]}\n");
+    const { harness } = fixture;
+    harness.plan({
+      tdd: [{ session: delivers("01-tdd-demo.md", { exit: 0 }) }, { session: delivers("01-tdd-demo.md", { exit: 0 }) }],
+    });
+    const events = eventReader(repo.folder("demo"), "tdd");
+    const run = keylight("task", "run", "--supervised");
+    await eventually(
+      () => events().some((e) => e.event === "exit") && stepRecords(repo).tdd?.state?.is === "delivered",
+      "the first delivery to exit",
+    );
+    readRecord(repo).keepNote("tdd", "Show the call tree.");
+    expect((await spawnKeylight(["step", "answer", "open"])).code).toBe(0);
+    await eventually(
+      () => events().filter((e) => e.event === "exit").length === 2 && stepRecords(repo).tdd?.state?.is === "delivered",
+      "the revised delivery",
+    );
+    expect((await spawnKeylight(["step", "answer", "done"])).code).toBe(0);
+    expect((await run).code).toBe(0);
+    const [first, revised] = harness.launches();
+    expect(valueAfter(revised!, "--resume")).toBe(valueAfter(first!, "--session-id"));
+    expect(revised?.argv[2]).toContain("Show the call tree.");
+    expect(revised?.argv[2]).toContain("Ask them what is missing.");
+    expect(readRecord(repo).notes("tdd")).toEqual([]);
+  }, 30000);
+
   test("keeps the last step's session open until the person quits it", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = inPane(repo);
@@ -575,11 +604,25 @@ describe.serial("keylight task run --supervised", () => {
     writeRecord(repo, { "research-questions": { harness: "claude", session: "s1" } }, { workflow: "pair" });
     const folder = repo.folder("demo");
     appendFileSync(join(folder, "01-research-questions-demo.md"), "# Questions\n");
+    const previous = crypto.randomUUID();
+    const directory = openClaudeTellDirectory(previous, repo.root, folder)!;
+    appendEvent(folder, "research-questions", {
+      event: "launch",
+      session: "s1",
+      launch: previous,
+      directory,
+      prompted: true,
+    });
     appendEvent(folder, "research-questions", { event: "delivery", session: "s1" });
     appendEvent(folder, "research-questions", { event: "turn-end", session: "s1", background: 0 });
     fixture.harness.plan({ "research-questions": [{ session: delivers("01-research-questions-demo.md") }] });
 
-    expect((await keylight("task", "run", "--supervised", "--from", "research-questions")).code).toBe(0);
+    try {
+      expect((await keylight("task", "run", "--supervised", "--from", "research-questions")).code).toBe(0);
+      expect(existsSync(directory)).toBe(false);
+    } finally {
+      closeClaudeTellDirectory(previous, directory, folder);
+    }
     const [launch] = fixture.harness.launches();
     expect(valueAfter(launch!, "--resume")).toBe("s1");
   }, 30_000);
