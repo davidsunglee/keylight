@@ -47,10 +47,7 @@ You are creating a phased implementation plan based on research findings and des
    - Add short notes only where they help explain ownership or behavior
    - Keep the tree small enough to scan. Group related files under their shared directory and omit unchanged paths unless they give needed context
    - Break the work into logical phases
-   - Each phase should be independently testable
-   - Order phases vertically rather than horizontally - wire everything together in a testable way and then add functionality incrementally
-
-   - Apply [Phase design](phases.md) to split work into independently verifiable vertical slices.
+   - Before dividing the work, read [Phase design](phases.md). Make each phase an independently verifiable vertical slice that crosses multiple layers or module boundaries wherever feasible.
 
 5. **For each phase, specify**:
    - Overview of what's being built

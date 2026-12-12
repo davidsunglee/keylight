@@ -53,12 +53,10 @@ Then wait for the user's feedback before proceeding.
 
 
 5. **Process the feedback**:
-   - If user requested phase changes: Reorganize phases as requested
+   - Before revising phases, read [Phase design](../create-structure-outline/phases.md). Reorganize phases as requested, keeping each independently verifiable and crossing multiple layers or module boundaries wherever feasible.
    - If user requested scope changes: Update "What we're not doing" and phase contents
    - If user answered open questions: Remove from open questions and incorporate into plan
    - Keep the same YAML frontmatter and format
-
-   - When revising phases, follow [Phase design](../create-structure-outline/phases.md). Preserve independent verification for each phase.
 
 6. **Update document** (if changes needed):
    - Update the document at the same `docPath`

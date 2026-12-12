@@ -146,7 +146,7 @@ prose it illustrates — never let the text become a wall with all the visuals p
 - BAD: `- \`src/app.ts:57\` creates WorkosService` / `- \`src/app.ts:58\` creates S3Service` / `- \`src/app.ts:59\` creates JiraService`
 - GOOD: "Services are module-level singletons created at startup in `src/app.ts:57-80`: WorkosService, S3Service, JiraService, LinearService, StripeService, and two Drizzle database handles."
 
-Before illustrating the findings, read [Research views](views.md) and choose the clearest views for the current behavior.
+Before choosing how to present the findings, read [Research views](views.md) and choose the clearest views for the current behavior.
 
 ### Code References section
 - Should be **very comprehensive** — a developer should be able to navigate the entire researched

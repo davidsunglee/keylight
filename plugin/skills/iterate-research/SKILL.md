@@ -112,7 +112,7 @@ to assert its takeaway.
 Keep paragraphs short, and place each diagram, signature, table, or snippet immediately beside the
 prose it illustrates — never let the text become a wall with all the visuals piled at the end.
 
-Before revising visuals, read [Research views](../create-research/views.md). Show the current system without diff blocks or change markers.
+Before revising findings, read [Research views](../create-research/views.md). Every view describes the system **as it exists today**. Omit `diff` blocks and `+`/`-` change markers because there is no proposed change to show.
 
 <guidance>
 ## Important notes:

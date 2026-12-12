@@ -71,7 +71,17 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Read [`../create-tdd/lenses-and-gates.md`](../create-tdd/lenses-and-gates.md), then the `CODING_STANDARDS.md` it sends you to
    - **IMPORTANT**: Read entire files, never partially
 
-2. **Verify feedback.** Follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback) for corrections, questions about existing behavior and straightforward edits.
+2. **Verify feedback before accepting a correction.**
+
+<important if="the user asks you to find how things work or add detail about existing functionality">
+  Prefer an initial pass with one or more sub-agents before reading the implementation yourself.
+  <else if="the user gives straightforward feedback that doesn't require loading more codebase context">
+    Skip sub-agents if you already have the context.
+  </else>
+</important>
+
+   - Read the specific files and directories the user mentions. If you don't have enough information, dispatch sub-agents to verify the facts. Follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback) for brief selection and dispatch.
+   - Only proceed once you've verified the facts yourself.
 
 3. **Update document** (if changes needed):
    - Update the TDD document at its original path, editing in place rather than rewriting it wholesale
@@ -158,7 +168,7 @@ Use HTML artifacts when a concept is too complex for Mermaid or plain text, espe
 </guidance>
 
 <guidance>
-Before changing a program design view, read [Program design views](../create-tdd/views.md) and use the relevant examples.
+Before revising the Program Design, read [Program design views](../create-tdd/views.md) and choose the views that clarify the change.
 </guidance>
 
 <guidance>

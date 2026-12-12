@@ -1,6 +1,6 @@
 ## Program Design views
 
-Be concrete but selective - include the views that clarify the design.
+Be concrete but selective. Include only the views that clarify this design. Do not add every view just to satisfy a checklist.
 
 **Call-stack tree** - for services, CLIs, workers, or any orchestration / control-flow change. Show the important calls, not every frame.
 ```text
@@ -19,7 +19,7 @@ Use `diff` syntax only when it highlights changed/added/removed calls; if most o
 -    legacyCreateFlow
 ```
 
-**Frontend component tree** - UI changes. Show production components, their state/local data, and module/package boundaries (the example below is React/TSX - adapt to whatever UI framework the codebase uses).
+**Frontend component tree** - UI changes. Show production components, hooks, local data, state and action changes, and module/package boundaries (the example below is React/TSX - adapt to whatever UI framework the codebase uses).
 ```tsx
 <ResourcePage> (apps/example/src/routes/resource.tsx)
   useResourceActions()
@@ -27,7 +27,7 @@ Use `diff` syntax only when it highlights changed/added/removed calls; if most o
     <CreateResourceDialog> (packages/ui)
       useFormState()
 ```
-Use `diff` syntax only when it highlights changed/added/removed components, props, or state.
+Use `diff` syntax only when it highlights changed, added or removed components, hooks, props or state. If most of the tree is new, use plain `tsx` or `text`.
 ```diff
  <ResourcePage> (apps/example/src/routes/resource.tsx)
    useResourceActions()
@@ -36,7 +36,7 @@ Use `diff` syntax only when it highlights changed/added/removed components, prop
 +    <CreateResourceDialog> (packages/ui)
 ```
 
-**File-tree diff** - broad refactors or when file responsibility is a design decision. Format like `tree` output so depth is easy to scan; keep it high-level.
+**File-tree diff** - broad refactors or when file responsibility is a design decision. Format like `tree` output so depth is easy to scan. Use `diff` to highlight changed, added or removed files and plain `text` when most of the tree is new. Keep it high-level. Exhaustive file changes belong in the structure outline and plan.
 ```diff
  src
  └── resource
