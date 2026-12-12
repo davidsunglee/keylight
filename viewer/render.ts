@@ -293,7 +293,7 @@ function viewerHref(href: string, env: Env): string | null {
   const [path = "", fragment] = href.split("#");
   const rel = resolveRef(path, env);
   if (!rel) return null;
-  const prefix = extname(rel).toLowerCase() === ".md" ? "/view/" : "/raw/";
+  const prefix = /^\.mdx?$/i.test(extname(rel)) ? "/view/" : "/raw/";
   return prefix + urlPath(rel) + (fragment ? `#${fragment}` : "");
 }
 

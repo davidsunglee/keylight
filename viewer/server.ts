@@ -1,13 +1,14 @@
 // The artifact viewer: serves one artifact root over loopback HTTP.
 
 import { existsSync, type FSWatcher, readFileSync, watch } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
-import { BUILT_IN_KINDS, builtInKind, type DocumentName, documentParser, kindOfFolder } from "../core/documents";
+import { dirname, join, sep } from "node:path";
+import { BUILT_IN_KINDS, builtInKind, kindOfFolder } from "../core/documents";
 import { EMBED_SANDBOX, escapeHtml, type OutlineItem, renderMarkdown, urlPath } from "./render";
 import { type Entry, isNoSuchPath, list, lookup } from "./root";
 
 export { relativeInRoot } from "./root";
 
+import { docKind, projectAt, readableName, scanTasks, type Task } from "./tasks";
 import { loadThemes, type ThemeSet, themeCss } from "./themes";
 
 const HERE = import.meta.dir;
@@ -161,78 +162,6 @@ function themePicker(set: ThemeSet): string {
   );
 }
 
-const KINDS = BUILT_IN_KINDS.map(({ kind }) => kind);
-const docKind = documentParser(KINDS);
-const kindLabel = (kind: string) => builtInKind(kind)?.label ?? kind;
-
-interface Task {
-  rel: string;
-  name: string;
-  /** The project folder holding the task, or "" for a task directly under the root. */
-  project: string;
-  mtime: number;
-  files: Entry[];
-}
-
-/**
- * Every task, newest first. A child of the root that directly holds documents is a task with no project; any other
- * child is a project, and each of its children that directly holds documents is one of its tasks.
- */
-function scanTasks(root: string): Task[] {
-  const tasks: Task[] = [];
-  for (const child of list(root, root)) {
-    if (child.kind !== "dir") continue;
-    const entries = list(root, child.abs);
-    const task = taskFrom(child, "", entries);
-    if (task) tasks.push(task);
-    else tasks.push(...projectTasks(root, child, entries));
-  }
-  return byRecency(tasks);
-}
-
-/** The tasks among a project's `entries`. */
-function projectTasks(root: string, project: Entry, entries: Entry[]): Task[] {
-  const tasks: Task[] = [];
-  for (const child of entries) {
-    const task = child.kind === "dir" ? taskFrom(child, project.name, list(root, child.abs)) : null;
-    if (task) tasks.push(task);
-  }
-  return tasks;
-}
-
-/**
- * The tasks of the project `dir` names, newest first, or null when it is not a project: not one folder below the
- * root, or a task.
- */
-function projectAt(root: string, dir: Entry): Task[] | null {
-  if (!dir.rel || dir.rel.includes(sep)) return null;
-  const entries = list(root, dir.abs);
-  return taskFrom(dir, "", entries) ? null : byRecency(projectTasks(root, dir, entries));
-}
-
-function byRecency(tasks: Task[]): Task[] {
-  return tasks.sort((a, b) => b.mtime - a.mtime);
-}
-
-/** The task `dir` holds, given its `entries`, or null when it directly holds no documents. */
-function taskFrom(dir: Entry, project: string, entries: Entry[]): Task | null {
-  const files = entries.filter((e) => e.kind !== "dir");
-  if (!files.some((f) => f.kind === "doc")) return null;
-  return {
-    rel: dir.rel,
-    name: readableName(dir.abs, files) ?? dir.name,
-    project,
-    mtime: Math.max(...files.map((f) => f.mtime)),
-    files,
-  };
-}
-
-/** Directories named by ID get a readable name from the first numbered document with a slug. */
-function readableName(dir: string, entries: Entry[]): string | undefined {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(basename(dir))) return undefined;
-  return entries.map((e) => docKind(e.name)?.slug).find(Boolean);
-}
-
 const modificationTimeTitleFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -335,29 +264,27 @@ function crumbs(rel: string, taskName?: string): string {
  * Where an entry sits in a task's file list: numbered documents in the order they were written, then the folders
  * and unnumbered documents of built-in kinds in workflow order, then everything else.
  */
-function fileRank(e: Entry): [group: number, position: number] {
-  if (e.kind !== "dir" && /^\d+-/.test(e.name)) return [0, 0];
-  const kind = e.kind === "dir" ? kindOfFolder(e.name) : builtInKind(docKind(e.name)?.kind ?? "");
-  return kind ? [1, BUILT_IN_KINDS.indexOf(kind)] : [2, 0];
-}
-
-function fileLabel(e: Entry, number: string): string {
-  if (e.kind === "dir") return kindOfFolder(e.name)?.folder?.label ?? `${e.name}/`;
-  const doc = docKind(e.name);
-  return doc ? kindLabel(doc.kind) : e.name.replace(/\.(md|mdx)$/, "").slice(number ? number.length + 1 : 0);
+function sidebarEntry(e: Entry) {
+  const number = e.kind === "dir" ? "" : (/^(\d+)-/.exec(e.name)?.[1] ?? "");
+  const folder = e.kind === "dir";
+  const kind = folder ? kindOfFolder(e.name) : builtInKind(docKind(e.name)?.kind ?? "");
+  const rank = number ? ([0, 0] as const) : kind ? ([1, BUILT_IN_KINDS.indexOf(kind)] as const) : ([2, 0] as const);
+  const label = folder
+    ? (kind?.folder?.label ?? `${e.name}/`)
+    : (kind?.label ?? e.name.replace(/\.(md|mdx)$/i, "").slice(number ? number.length + 1 : 0));
+  return { e, rank, number, label };
 }
 
 function fileList(entries: Entry[], current: string): string {
-  const ranked = entries.map((e) => ({ e, rank: fileRank(e) }));
+  const ranked = entries.map(sidebarEntry);
   ranked.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
-  const items = ranked.map(({ e }) => {
-    const number = e.kind === "dir" ? "" : (/^(\d+)-/.exec(e.name)?.[1] ?? "");
+  const items = ranked.map(({ e, number, label }) => {
     const opensHere = e.kind === "doc" || e.kind === "dir";
     const active = e.rel === current ? ' class="active" aria-current="page"' : "";
     const external = opensHere ? "" : ' target="_blank" rel="noopener"';
     return (
       `<li><a href="${entryHref(e)}"${active}${external} title="${escapeHtml(e.name)}">` +
-      `<span class="num">${number}</span><span class="label">${escapeHtml(fileLabel(e, number))}</span>` +
+      `<span class="num">${number}</span><span class="label">${escapeHtml(label)}</span>` +
       `${opensHere ? "" : `<span class="tag">${e.kind}</span>`}</a></li>`
     );
   });
@@ -428,8 +355,7 @@ async function docPage(site: Site, doc: Entry): Promise<string> {
   });
 }
 
-function dirPage(site: Site, dir: Entry): string {
-  const entries = list(site.root, dir.abs);
+function dirPage(site: Site, dir: Entry, entries: Entry[]): string {
   const rows = entries.map(
     (e) =>
       `<li><a href="${entryHref(e)}"><span class="label">${escapeHtml(e.name)}${e.kind === "dir" ? "/" : ""}</span>` +
@@ -450,23 +376,16 @@ interface CardOptions {
 }
 
 function taskCard(t: Task, { showProject = false, beyond = false }: CardOptions = {}): string {
-  // A kind kept in its own folder is a minor one: its documents count among the other files.
-  const main = t.files
-    .map((f) => ({ f, doc: docKind(f.name) }))
-    .filter((x): x is { f: Entry; doc: DocumentName } => x.doc !== null && !builtInKind(x.doc.kind)?.folder);
-  // One chip per main document kind, pointing at the latest document of that kind.
-  const byKind = new Map(main.map((x) => [x.doc.kind, x.f]));
-  const chips = [...byKind].map(
-    ([kind, f]) => `<a class="chip" href="${entryHref(f)}">${escapeHtml(kindLabel(kind))}</a>`,
+  const { other } = t;
+  const chips = [...t.chips].map(
+    ([{ label }, file]) => `<a class="chip" href="${entryHref(file)}">${escapeHtml(label)}</a>`,
   );
-  const other = t.files.length - main.length;
-  const search = escapeHtml(`${t.name} ${t.project} ${t.rel}`.toLowerCase());
   const project =
     showProject && t.project
       ? `<a class="task-project" href="${viewPath(t.project)}">${escapeHtml(t.project)}</a> &middot; `
       : "";
   return (
-    `<li class="task${beyond ? " beyond" : ""}" data-search="${search}"><div class="task-head">` +
+    `<li class="task${beyond ? " beyond" : ""}" data-search="${escapeHtml(t.search)}"><div class="task-head">` +
     `<a class="task-name" href="${viewPath(t.rel)}">${escapeHtml(t.name)}</a>` +
     `<span class="when">${project}${renderModificationTime(t.mtime)}</span></div>` +
     `<div class="chips">${chips.join("")}${other > 0 ? `<a class="chip more" href="${viewPath(t.rel)}">+${other}</a>` : ""}</div></li>`
@@ -707,8 +626,9 @@ function artifactRoute(prefix: string, serve: (site: Site, entry: Entry) => Resp
 
 async function serveView(site: Site, found: Entry): Promise<Response> {
   if (found.kind === "dir") {
-    const project = projectAt(site.root, found);
-    return html(project ? projectPage(site, found, project) : dirPage(site, found));
+    const entries = list(site.root, found.abs);
+    const project = projectAt(site.root, found, entries);
+    return html(project ? projectPage(site, found, project) : dirPage(site, found, entries));
   }
   if (found.kind === "doc") return html(await docPage(site, found));
   return Response.redirect(`/raw/${urlPath(found.rel)}`, 302);
