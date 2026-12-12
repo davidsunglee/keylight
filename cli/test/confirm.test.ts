@@ -654,7 +654,11 @@ describe.serial("revising a delivery after a clean exit", () => {
     using fixture = supervised(repo, profile(""));
     fixture.harness.plan({ tdd: [{ session: delivers("03-tdd-demo.md", { exit: 0 }) }] });
     expect((await keylight("step", "open")).code).toBe(0);
-    await eventually(() => readRecord(repo).step("tdd")?.state?.is === "delivered", "the quit delivery");
+    const events = eventReader(repo.folder("demo"), "tdd");
+    await eventually(
+      () => events().some((event) => event.event === "exit") && readRecord(repo).step("tdd")?.state?.is === "delivered",
+      "the quit delivery",
+    );
     fixture.rex.close("block:fake-1");
     await eventually(() => !fixture.rex.alive("block:fake-1"), "the runner to exit");
     writeWorkflows(repo, profile(", args: [--sandbox, read-only]"));
