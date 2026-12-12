@@ -66,7 +66,9 @@ keylight task scratch            # the task's scratch page (see Workflows)
 A shared checkout can have several tasks linked; name one with `--task <task>`
 or `KEYLIGHT_TASK`. Every command names what it acts on, `keylight <entity>
 <command>`: `keylight --help` lists them, and `keylight task --help` or
-`keylight task run --help` goes one level deeper.
+`keylight task run --help` goes one level deeper. Quote paths with spaces.
+Commands that take a fixed number of arguments reject extra words before acting.
+`task seed` and `task start` still accept a description across several words.
 
 ## Workflows
 
