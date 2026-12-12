@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { phaseProgress } from "../core/documents";
-import { findDocument } from "./documents";
+import { documentsIn } from "./documents";
 import type { TaskRecord } from "./record";
 import { REX_SESSION_VARS } from "./rex";
 import type { Settings, Step } from "./settings";
@@ -46,11 +46,12 @@ export function stepEnv(
 
 /** What step `name` should have left behind. Returns the problem, or null when it is all there. */
 export function missingEvidence(name: string, step: Step, ctx: EvidenceContext, cwd: string): string | null {
-  if (step.produces && !findDocument(ctx.folder, step.produces, ctx.settings)) {
+  const find = documentsIn(ctx.folder, ctx.settings);
+  if (step.produces && !find(step.produces)) {
     return `no ${step.produces} document was written to the task folder`;
   }
   if (step.phases) {
-    const doc = findDocument(ctx.folder, step.phases, ctx.settings);
+    const doc = find(step.phases);
     if (!doc) return `there is no ${step.phases} document`;
     const { total, done } = phaseProgress(readFileSync(join(ctx.folder, doc), "utf8"));
     if (!total) return `${doc} has no phases`;

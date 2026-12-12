@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { phaseProgress } from "../core/documents";
 import { splitFrontmatter } from "../core/frontmatter";
 import type { Config } from "./config";
-import { findDocument } from "./documents";
+import { documentsIn, stepDocument } from "./documents";
 import { ConfigError, TaskError } from "./errors";
 import { HARNESSES } from "./harness";
 import { documentedSteps, TaskRecord } from "./record";
@@ -56,9 +56,12 @@ interface TaskFacts {
   next?: string[];
 }
 
-function documentFacts(step: Step, folder: string, settings: Settings): Pick<StepFacts, "document" | "phases"> {
-  const kind = step.produces ?? step.phases;
-  const document = kind ? findDocument(folder, kind, settings) : null;
+function documentFacts(
+  step: Step,
+  folder: string,
+  find: ReturnType<typeof documentsIn>,
+): Pick<StepFacts, "document" | "phases"> {
+  const document = stepDocument(step, find);
   if (!document) return {};
   if (!step.phases) return { document };
   const { total, done } = phaseProgress(readFileSync(join(folder, document), "utf8"));
@@ -89,7 +92,7 @@ function stepFacts(
   progress: TaskStep,
   pane: string | undefined,
   record: TaskRecord,
-  settings: Settings,
+  find: ReturnType<typeof documentsIn>,
   alive: Liveness,
   problems: Set<string>,
 ) {
@@ -100,7 +103,7 @@ function stepFacts(
   if (state) facts.state = state;
   if (problem) facts.problem = problem;
   if (pane) facts.pane = paneFacts(pane, alive);
-  if (status.is !== "absent") Object.assign(facts, documentFacts(step, record.folder, settings));
+  if (status.is !== "absent") Object.assign(facts, documentFacts(step, record.folder, find));
   else facts.launch = launchLabel(resolved, record.folder, problems);
   const notes = record.notes(name);
   if (notes.length) facts.notes = notes;
@@ -146,9 +149,10 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
   const running = record.runningStep(workflow);
   const problems = new Set<string>();
   const progress = taskSteps(record, { task, settings, workflow });
+  const find = documentsIn(record.folder, settings);
   const steps = workflow.steps.map((resolved) => {
     const pane = running?.name === resolved.name ? running.pane : undefined;
-    return stepFacts(resolved, progress.step(resolved.name), pane, record, settings, alive, problems);
+    return stepFacts(resolved, progress.step(resolved.name), pane, record, find, alive, problems);
   });
   const next = [
     ...(condition?.next ? [condition.next] : []),
