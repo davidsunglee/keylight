@@ -3,7 +3,10 @@
 Before dividing the work, trace the finished behavior through the existing code.
 Identify which module will own each shared rule and each piece of mutable state.
 Reuse the owner's data structures where the meaning and lifetime match.
-Similar fields alone are a poor reason to share a type.
+Share a rule when its uses must change together. Keep independently chosen
+limits and similarly shaped data with different meanings separate. Preserve
+checks with distinct purposes, such as immediate UI feedback and server
+enforcement.
 
 Prefer thin vertical slices. Wire the simplest behavior end to end first.
 Cross as many layers, services or module boundaries as the behavior needs
@@ -28,3 +31,7 @@ one validator and running both callers' existing tests.
 Find the repository's existing type checks, tests, build commands, scripts and skills.
 Automate verification wherever possible and reserve manual checks for what remains.
 Leave manual verification empty when automation covers the phase.
+
+Before writing or revising the outline, walk through the proposed phases
+together. If two paths would duplicate a decision, maintain competing
+copies of state or repeat work, adjust the phase that introduces the overlap.
