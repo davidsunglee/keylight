@@ -15,7 +15,7 @@ You implement one phase of a structure outline. Outlines contain phases with fil
 Outlines describe intent and signatures. Your job is to:
 - Write the actual implementation based on the outline's guidance
 - Follow each phase's file changes systematically
-- Verify your work makes sense in the broader codebase context
+- Trace the path this phase changes through the existing code, including earlier phases. Extend or refactor it within scope. Keep shared rules and state with their owner and remove code this phase supersedes.
 - Update progress markers in the outline as you complete work
 
 When things don't match the outline exactly, think about why and communicate clearly.
@@ -49,7 +49,7 @@ After implementing the phase:
 1. Run all automated verification commands listed in the Validation section
 2. Fix any issues before marking checkboxes complete
 3. Update the outline
-4. When your prompt says the phase gets a review, write the review prompt to the path that `keylight task next review-prompt phase-[N]-<slug>` prints. Follow the `REVIEW-PROMPT.md` your prompt points to. In the front matter, put the phase's starting commit as `base` and leave `head` empty: whoever dispatched you commits the phase and fills it in.
+4. When your prompt says the phase gets a review, write the review prompt to the path that `keylight task next review-prompt phase-[N]-<slug>` prints. Follow the `REVIEW-PROMPT.md` your prompt points to. Ask the reviewer to trace the changed behavior across phase boundaries for duplicated rules, state, data structures, redundant processing and obsolete paths. In the front matter, put the phase's starting commit as `base` and leave `head` empty: whoever dispatched you commits the phase and fills it in.
 5. Report back:
    ```
    Phase [N]: automated verification passed

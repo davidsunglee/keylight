@@ -46,8 +46,7 @@ You are creating a phased implementation plan based on research findings and des
    - In `diff` blocks, start added and changed (`~`) lines with `+`, removed lines with `-`, and unchanged context lines with a space
    - Add short notes only where they help explain ownership or behavior
    - Keep the tree small enough to scan. Group related files under their shared directory and omit unchanged paths unless they give needed context
-   - Break the work into logical phases
-   - Before dividing the work, read [Phase design](phases.md). Make each phase an independently verifiable vertical slice that crosses multiple layers or module boundaries wherever feasible.
+   - Before dividing the work, read [Phase design](phases.md) and plan independently verifiable phases that build on each other.
 
 5. **For each phase, specify**:
    - Overview of what's being built
@@ -96,12 +95,6 @@ Each phase has a `### Validation` section with three subsections:
 - `#### Review`: yes or no, and why in a few words. On yes, the implementation runs `kl:review-loop` on the phase once it is committed.
 
 **Review rule**: a phase gets a review when any part of it changes behavior, test infrastructure or CI. A phase that only formats, renames or moves code does not.
-
-Not every phase requires manual validation — don't add manual steps just to have them. 
-If a phase cannot be manually checked, it may be too small or not vertical enough.
-The goal is to catch issues early, not at the end of a 1000+ line change.
-
-Automated testing is always better than manual testing.
 
 A phase that acts outside the repository (a push, a publication, a change to repository or account settings) names the action and its destination exactly, because the implementation performs what the outline spells out without asking. Where the destination or the authority to act is not settled, make it a manual check.
 
