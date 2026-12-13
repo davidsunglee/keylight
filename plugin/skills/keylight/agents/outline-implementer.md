@@ -15,7 +15,7 @@ You implement one phase of a structure outline. Outlines contain phases with fil
 Outlines describe intent and signatures. Your job is to:
 - Write the actual implementation based on the outline's guidance
 - Follow each phase's file changes systematically
-- Trace the path this phase changes through the existing code, including earlier phases. Extend or refactor it within scope. Keep shared rules and state with their owner and remove code this phase supersedes.
+- Trace the path this phase changes through the existing code, including earlier phases. Extend or refactor it within scope. Keep shared rules and state with their owner, preserve checks with distinct purposes and remove code this phase supersedes.
 - Update progress markers in the outline as you complete work
 
 When things don't match the outline exactly, think about why and communicate clearly.
