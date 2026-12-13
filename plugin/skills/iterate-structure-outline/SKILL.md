@@ -53,7 +53,7 @@ Then wait for the user's feedback before proceeding.
 
 
 5. **Process the feedback**:
-   - Before revising phases, read [Phase design](../create-structure-outline/phases.md). Reorganize phases as requested, keeping each independently verifiable and crossing multiple layers or module boundaries wherever feasible.
+   - Before revising phases, read [Phase design](../create-structure-outline/phases.md). Check how the requested changes affect what later phases build on.
    - If user requested scope changes: Update "What we're not doing" and phase contents
    - If user answered open questions: Remove from open questions and incorporate into plan
    - Keep the same YAML frontmatter and format
@@ -83,15 +83,6 @@ Be tasteful and thoughtful about how and where you include code snippets, and pr
 
 
 ## Phase Validation Design
-
-Not every phase requires manual validation, don't put steps for manual validation just to have them.
-
-There's a good chance that if a phase cannot be manually checked, its either too small
-or not vertical enough. The goal of manual validation is to avoid getting to the end of a 1000+ line
-code change and then having to figure out which part went wrong.
-
-Automated testing is always better than manual testing - be thoughtful based on your knowledge
-of the codebase and testing patterns, and be clear about which tests are manual versus automated.
 
 Each phase's `#### Review` follows the review rule in [`../create-structure-outline/SKILL.md`](../create-structure-outline/SKILL.md).
 </guidance>
