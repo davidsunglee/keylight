@@ -122,12 +122,50 @@ async function clearedFilterHidesNoMatch(page: Page, target: Target): Promise<st
   return cards === before ? null : `${cards} cards are shown, not the ${before} shown before filtering`;
 }
 
+async function openResearch(page: Page): Promise<void> {
+  await page.locator(".task:visible a.chip").first().click();
+  await page.waitForURL("**/*.md");
+}
+
+async function filterFollowsHistory(page: Page, target: Target): Promise<string | null> {
+  const query = "proj ALPHA";
+  await typed(page, target, "proj", query);
+  const filter = page.locator("#filter");
+  await openResearch(page);
+  await page.goBack();
+  if ((await filter.inputValue()) !== query) return "Back lost the filter";
+  if ((await shownCards(page)) !== 1 || (await page.locator(".task:visible .task-name").textContent()) !== "alpha") {
+    return "Back did not restore the matching task";
+  }
+  if (target.byProject && (await group(page, "proj").locator(".project-count").textContent()) !== "1 of 2 tasks") {
+    return "Back did not restore the project count";
+  }
+  await openResearch(page);
+  await page.goto(target.address);
+  return (await filter.inputValue()) || (await shownCards(page)) < 2 ? "a fresh visit kept the filter" : null;
+}
+
+async function latestFilterSurvivesBack(page: Page): Promise<string | null> {
+  await open(page, targets[0]!);
+  const filter = page.locator("#filter");
+  await filter.pressSequentially("x".repeat(110));
+  await filter.fill("beta");
+  await openResearch(page);
+  await page.goBack();
+  if ((await filter.inputValue()) !== "beta") return "Back restored an older query after rapid typing";
+  await filter.clear();
+  await openResearch(page);
+  await page.goBack();
+  return (await filter.inputValue()) || (await shownCards(page)) !== tasks.length ? "Back undid a clear" : null;
+}
+
 const filterCases: [string, (page: Page, target: Target) => Promise<string | null>][] = [
   ["a filter that matches nothing says so", unmatchedFilterShowsNoMatch],
   ["the line takes the first card's place", noMatchTakesTheFirstCardsPlace],
   ["a long unmatched filter stays on the page", longUnmatchedFilterFits],
   ["a matching filter hides the line", matchingFilterHidesNoMatch],
   ["clearing the filter hides the line", clearedFilterHidesNoMatch],
+  ["Back restores the filter and a fresh visit starts unfiltered", filterFollowsHistory],
 ];
 
 async function arrangementSurvivesReload(page: Page): Promise<string | null> {
@@ -230,6 +268,7 @@ async function headersPinBelowTopbar(page: Page): Promise<string | null> {
 }
 
 const pageCases: BrowserCase[] = [
+  ["Back keeps the latest filter after rapid edits and clearing", latestFilterSurvivesBack],
   ["the arrangement survives a reload without a flash", arrangementSurvivesReload],
   ["the toggle fits beside the heading", toggleFitsBesideHeading],
   ["groups with no match hide", unmatchedGroupsHide],
