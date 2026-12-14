@@ -1,7 +1,5 @@
 #!/usr/bin/env bun
-// Live-update check, in headless WebKit: a document page must show a change
-// its stream never reports. Starts its own viewer over a scratch root, and
-// exits 1 when a page stays stale.
+// Document navigation and live updates in headless WebKit, over a scratch root.
 //
 //   bun viewer/test/live-check.ts [--mobile]
 
@@ -75,9 +73,100 @@ async function changedUnreportedAfterTheStreamOpens(page: Page): Promise<string 
   return streams === 1 ? null : `the stream was opened ${streams} times, so a reconnection may have shown the change`;
 }
 
+const paragraphs = "A paragraph in the document.\n\n".repeat(32);
+
+async function openLive(page: Page, source: string) {
+  writeFileSync(file, source);
+  await page.goto(address);
+  await page.waitForSelector("#live:visible");
+}
+
+async function readingPosition(page: Page): Promise<string | null> {
+  const intro = `# Notes\n\n## Background\n\n${paragraphs}`;
+  const section = `## Design\n\n### Details\n\n${paragraphs}`;
+  await openLive(page, intro + section);
+  const heading = page.locator("#doc #details");
+  await heading.evaluate((el) => el.scrollIntoView());
+  await page.evaluate(() => window.scrollBy(0, 120));
+  const offset = () => heading.evaluate((el) => el.getBoundingClientRect().top);
+  const before = await offset();
+
+  for (const [i, extra] of [paragraphs, "", paragraphs].entries()) {
+    const label = `Revision ${i}`;
+    writeFileSync(file, `${intro}${label}\n\n${extra}${section}`);
+    const problem = await shows(page, label);
+    if (problem) return problem;
+    const shift = (await offset()) - before;
+    if (Math.abs(shift) > 1) return `the heading moved by ${shift}px after ${label}`;
+  }
+
+  const scroll = await page.evaluate(() => window.scrollY);
+  writeFileSync(file, intro + section.replace("Details", "Revised") + paragraphs);
+  await page.waitForSelector("#doc #revised");
+  const drift = (await page.evaluate(() => window.scrollY)) - scroll;
+  return Math.abs(drift) > 1 ? `losing the heading changed the scroll position by ${drift}px` : null;
+}
+
+async function lateDiagram(page: Page, move: boolean): Promise<string | null> {
+  const intro = `## Background\n\n${paragraphs}`;
+  const section = `## Reading\n\n${paragraphs}`;
+  const draw = Promise.withResolvers<void>();
+  await page.route("**/mermaid.esm.min.mjs", async (route) => {
+    await draw.promise;
+    await route.continue();
+  });
+  await openLive(page, intro + section);
+  const heading = page.locator("#doc #reading");
+  await heading.evaluate((el) => el.scrollIntoView());
+  const before = await heading.evaluate((el) => el.getBoundingClientRect().top);
+  writeFileSync(file, `${intro}\`\`\`mermaid\nflowchart TD\n A --> B --> C --> D\n\`\`\`\n\n${section}`);
+  await page.waitForSelector('.mermaid-block[data-state="rendering"]', { timeout: 5000 });
+  if (move) await page.evaluate(() => window.scrollTo(0, 0));
+  draw.resolve();
+  await page.waitForSelector('.mermaid-block[data-state="done"]', { timeout: 15000 });
+  if (move) return (await page.evaluate(() => window.scrollY)) === 0 ? null : "pulled the reader back to the section";
+  const shift = (await heading.evaluate((el) => el.getBoundingClientRect().top)) - before;
+  return Math.abs(shift) > 1 ? `the heading moved by ${shift}px after rendering` : null;
+}
+
+async function foldedSection(page: Page): Promise<string | null> {
+  const intro = `## Introduction\n\n${paragraphs}`;
+  const section = `## Fold me\n\n### Hidden\n\n${paragraphs}## Last\n\n${paragraphs}`;
+  await openLive(page, intro + section);
+  await page.click("#doc #fold-me");
+  await page.waitForSelector("#doc #hidden", { state: "hidden" });
+  const heading = page.locator("#doc #last");
+  await heading.evaluate((el) => el.scrollIntoView());
+  const before = await heading.evaluate((el) => el.getBoundingClientRect().top);
+  writeFileSync(file, `${intro}Earlier edit\n\n${section}`);
+  const problem = await shows(page, "Earlier edit");
+  if (problem) return problem;
+  if (await page.isVisible("#doc #hidden")) return "the folded section reopened";
+  const shift = (await heading.evaluate((el) => el.getBoundingClientRect().top)) - before;
+  return Math.abs(shift) > 1 ? `the heading after the fold moved by ${shift}px` : null;
+}
+
+async function editsBelowReader(page: Page): Promise<string | null> {
+  const intro = `## Current\n\n${paragraphs}`;
+  const next = `## Next\n\n${paragraphs}`;
+  await openLive(page, intro + next);
+  await page.locator("#doc #next").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const before = await page.evaluate(() => window.scrollY);
+  writeFileSync(file, `${intro}More below\n\n${next}`);
+  const problem = await shows(page, "More below");
+  if (problem) return problem;
+  const drift = (await page.evaluate(() => window.scrollY)) - before;
+  return Math.abs(drift) > 1 ? `an edit below the reader scrolled the page by ${drift}px` : null;
+}
+
 const cases: BrowserCase[] = [
   ["a change made before the stream opens", changedBeforeTheStreamOpens],
   ["a change the stream never reports", changedUnreportedAfterTheStreamOpens],
+  ["live edits keep the reader's offset into a section, with a fallback for a removed heading", readingPosition],
+  ["the reader stays in place after a folded section", foldedSection],
+  ["an edit before the next heading leaves the current section in place", editsBelowReader],
+  ["a diagram rendering above the reader keeps the same heading in place", (page) => lateDiagram(page, false)],
+  ["a late diagram respects the reader scrolling away", (page) => lateDiagram(page, true)],
   [
     "document navigation distinguishes repeated kinds inline and keeps parent folders reachable",
     async (page) => {

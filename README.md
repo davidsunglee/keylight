@@ -459,8 +459,10 @@ worktree:
 
 Renders the artifacts in a browser: GitHub-flavored Markdown, Mermaid
 diagrams, highlighted code, line-colored diffs, frontmatter, task lists, and
-HTML artifacts embedded inline from `task-artifact` fences. Pages reload when
-the file changes on disk. The layout works on a phone.
+HTML artifacts embedded inline from `task-artifact` fences. When a document changes
+on disk, the viewer keeps your place relative to the last heading you reached.
+If that heading disappears or you haven't reached one, it keeps the previous
+scroll position. The layout works on a phone.
 
 Every top-level section folds from its heading (the top level is the highest
 heading level below the title), and its entry in the sidebar's outline folds

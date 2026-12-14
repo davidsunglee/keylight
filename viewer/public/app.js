@@ -430,8 +430,64 @@ function reloadThemeCss() {
 
 darkQuery.addEventListener("change", () => recolorDiagrams());
 
+const HEADING = ":is(h1,h2,h3,h4,h5,h6)[id]";
+
+// Use the last heading the reader has reached. The next one may move
+// when an edit lands entirely below the text being read.
+function readingAnchor() {
+  if (window.scrollY <= 0) return null;
+  const line = Number.parseFloat(getComputedStyle(root).scrollPaddingTop) || 0;
+  let anchor = null;
+  for (const heading of doc.querySelectorAll(HEADING)) {
+    const rect = heading.getBoundingClientRect();
+    if (!rect.height) continue;
+    const top = Math.round(rect.top);
+    if (top > line) break;
+    anchor = { id: heading.id, top };
+  }
+  return anchor;
+}
+
+function keepReadingPosition() {
+  let observer;
+  function release() {
+    observer?.disconnect();
+    observer = null;
+  }
+  window.addEventListener("pointerdown", release);
+  window.addEventListener("keydown", release);
+  window.addEventListener("resize", release);
+
+  return (replace) => {
+    release();
+    const anchor = readingAnchor();
+    const scroll = window.scrollY;
+    replace();
+    const heading = anchor && doc.querySelector(`${HEADING}#${CSS.escape(anchor.id)}`);
+    if (!heading?.getClientRects().length) {
+      window.scrollTo({ top: scroll });
+      return;
+    }
+
+    // Images and diagrams can change height after the new document is in place.
+    // Stop correcting as soon as the reader moves on.
+    let expected = window.scrollY;
+    function restore() {
+      if (window.scrollY !== expected) return release();
+      // Round both offsets independently so subpixel differences don't accumulate across edits.
+      const top = Math.round(heading.getBoundingClientRect().top);
+      if (top !== anchor.top) window.scrollBy({ top: top - anchor.top });
+      expected = window.scrollY;
+    }
+    restore();
+    observer = new ResizeObserver(restore);
+    observer.observe(doc);
+  };
+}
+
 function setupDocument(events) {
   setupSidebar();
+  const preservePosition = keepReadingPosition();
   // The document and the outline fold separately: tidying the outline should not move the page.
   const foldDocument = keepFolds(doc, "keylight-folded", (details) =>
     details.matches("details.section") ? details.querySelector(":scope > summary > [id]")?.id : undefined,
@@ -474,13 +530,13 @@ function setupDocument(events) {
     const view = await response.json();
     document.getElementById("files").innerHTML = view.files;
     if (view.version === doc.dataset.version) return;
-    const scroll = window.scrollY;
-    doc.dataset.version = view.version;
-    doc.innerHTML = view.html;
-    document.getElementById("outline").innerHTML = view.outline;
-    document.title = view.title;
-    decorate();
-    window.scrollTo({ top: scroll });
+    preservePosition(() => {
+      doc.dataset.version = view.version;
+      doc.innerHTML = view.html;
+      document.getElementById("outline").innerHTML = view.outline;
+      document.title = view.title;
+      decorate();
+    });
     if (!live.hidden && window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
       live.animate([{ backgroundColor: "color-mix(in oklab, var(--green) 36%, var(--bg))" }, {}], {
         duration: 850,
