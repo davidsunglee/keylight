@@ -82,6 +82,23 @@ const cases: BrowserCase[] = [
 
 if (!mobile) {
   cases.push([
+    "wide content shares the reading column's left edge and can use more space",
+    async (page) => {
+      writeFileSync(file, "# Title\n\n## Section\n\nText\n\n| Name |\n| --- |\n| Item |\n\n```\ncode\n```\n");
+      await page.setViewportSize({ width: 1920, height: 1000 });
+      await page.goto(address);
+      const prose = await page.locator("#doc p").boundingBox();
+      if (!prose) return "missing paragraph";
+      for (const selector of ["h1", "h2", ".table-wrap", "pre.code"]) {
+        const box = await page.locator(`#doc ${selector}`).boundingBox();
+        if (!box || box.x !== prose.x) return `${selector} does not align with the paragraph`;
+        if (box.width <= prose.width && !selector.startsWith("h"))
+          return `${selector} is confined to the reading column`;
+      }
+      return null;
+    },
+  ]);
+  cases.push([
     "sidebar switches from drawer to persistent column",
     async (page) => {
       await page.setViewportSize({ width: 900, height: 800 });

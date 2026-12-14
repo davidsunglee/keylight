@@ -479,15 +479,26 @@ a.chip:hover {
 
 /* ---------------------------------------------------------- document */
 
-.doc,
 .listing {
   max-width: 920px;
   margin: 0 auto;
 }
 
 .doc {
+  margin: 0 auto;
+  max-width: 1200px;
   /* Long URLs, paths, and identifiers wrap instead of widening the page. */
   overflow-wrap: break-word;
+}
+
+@media (min-width: 901px) {
+  .doc {
+    font-size: 1.125rem;
+  }
+
+  .doc :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, summary) {
+    max-width: 47.25rem;
+  }
 }
 
 .doc > :first-child,
