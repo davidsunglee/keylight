@@ -35,7 +35,7 @@ _Avoid_: fixed point, starting commit
 ## Definitions
 
 **Settings**:
-The workflows, steps and profiles keylight runs: the built-in definitions with the user's overrides merged over them.
+The defaults, workflows, steps and profiles Keylight loads in order from its built-in file, the user's file and the project's file.
 _Avoid_: config, workflows (for the whole)
 
 **Workflow**:
@@ -66,7 +66,7 @@ What a step must leave behind to count as finished: its document, all its phases
 _Avoid_: unmet, requirements
 
 **Profile**:
-A named set of launch settings, given for every step, per harness, and per step.
+A named choice of harness, with launch defaults for each harness and overrides for individual steps. A task keeps its profile name across runs.
 
 **Launch**:
 A profile resolved for one step: the harness, model, effort, permissions and arguments its session starts with.

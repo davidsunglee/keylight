@@ -23,7 +23,7 @@ describe.serial("keylight task status", () => {
     expect(await statusFacts()).toEqual({
       task: "demo",
       workflow: "design",
-      profile: "default",
+      profile: "claude",
       folder: "../artifacts/demo-repo/demo",
       needs: "Stopped before research.",
       steps: [
@@ -45,7 +45,10 @@ describe.serial("keylight task status", () => {
 
   test("shows each step's document, phase progress and settings, and the worktree", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    writeWorkflows(repo, 'profiles:\n  default:\n    "*": { model: opus, subagents: { effort: low } }\n');
+    writeWorkflows(
+      repo,
+      "profiles:\n  claude:\n    harness-defaults:\n      claude: { model: opus, subagents: { effort: low } }\n",
+    );
     const folder = repo.folder("demo");
     writeFileSync(join(folder, "03-decisions-demo.md"), "## ✅ Phase 1: a\n## Phase 2: b\n");
     writeRecord(
@@ -68,7 +71,7 @@ describe.serial("keylight task status", () => {
 
   test("a started or finished step shows its document even when its launch settings are no longer valid", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    writeWorkflows(repo, 'profiles:\n  default:\n    "*": { harness: gemini }\n');
+    writeWorkflows(repo, "profiles:\n  claude:\n    harness: gemini\n");
     writeFileSync(join(repo.folder("demo"), "03-decisions-demo.md"), "## ✅ Phase 1: a\n");
     writeRecord(
       repo,
@@ -113,20 +116,23 @@ describe.serial("keylight task status", () => {
       { step: "research", status: "not started" },
       { step: "tdd", status: "not started" },
     ]);
-    expect(gone.problems).toEqual(['no profile named "old". Known: default, codex']);
-    expect(gone.next).toEqual(["keylight step open", "keylight task run --profile default"]);
+    expect(gone.problems).toEqual(['no profile named "old". Known: claude, codex']);
+    expect(gone.next).toEqual(["keylight step open", "keylight task run --profile claude"]);
 
-    writeWorkflows(repo, "profiles:\n  default:\n    review: { harness: gemini }\n");
+    writeWorkflows(repo, "profiles:\n  claude:\n    steps:\n      review: { harness: gemini }\n");
     writeRecord(repo, done("grill", "worktree", "implement-decisions"), { workflow: "direct" });
     const wrong = await statusFacts();
     expect(wrong.steps.slice(3)).toEqual([
       { step: "review", status: "not started" },
       { step: "pr", status: "not started", launch: "claude · opus · high · headless" },
     ]);
-    expect(wrong.problems).toEqual(['profile "default", step "review": harness must be claude or codex, not "gemini"']);
+    expect(wrong.problems).toEqual(['profile "claude", step "review": harness must be claude or codex, not "gemini"']);
     expect(wrong.next).toEqual(["keylight step open"]);
 
-    writeWorkflows(repo, 'profiles:\n  default:\n    pr: { harness: codex, args: ["--sandbox=read-only"] }\n');
+    writeWorkflows(
+      repo,
+      'profiles:\n  claude:\n    steps:\n      pr: { harness: codex, args: ["--sandbox=read-only"] }\n',
+    );
     const conflict = await statusFacts();
     expect(conflict.needs).toBe("Stopped before review.");
     expect(conflict.steps.slice(3)).toEqual([

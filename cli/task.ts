@@ -42,8 +42,12 @@ export interface Repo {
   name: string;
 }
 
+export function checkoutRoot(dir?: string): string | null {
+  return git(["rev-parse", "--show-toplevel"], dir);
+}
+
 export function currentRepo(dir?: string): Repo {
-  const checkout = git(["rev-parse", "--show-toplevel"], dir);
+  const checkout = checkoutRoot(dir);
   if (!checkout) throw new TaskError("not inside a git repository");
   // Worktrees share one common git directory; its parent names the repository.
   const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], dir);

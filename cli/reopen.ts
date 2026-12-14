@@ -6,7 +6,7 @@
 import type { Config } from "./config";
 import { TaskError } from "./errors";
 import { stepCwd, stepVars, worktreeProblem } from "./evidence";
-import { HARNESSES, isCodexSandbox, type PreparedSession, type SessionRequest, sessionStartupProblem } from "./harness";
+import { HARNESSES, type PreparedSession, type SessionRequest, sessionStartupProblem } from "./harness";
 import { paneEnv } from "./panes";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce, splitPane } from "./rex";
@@ -58,12 +58,7 @@ function launchOf(record: TaskRecord, settings: Settings, name: string, harness:
   const { launch } = resolveStep(settings, name, record.profile);
   if (launch?.harness === harness) return launch;
   if (harness === "claude") return { harness };
-  const profile = settings.profiles[record.profile];
-  const wildcard = profile?.["*"]?.permissions;
-  const codex = profile?.codex;
-  const permissions =
-    codex && Object.hasOwn(codex, "permissions") ? codex.permissions : isCodexSandbox(wildcard) ? wildcard : undefined;
-  return { harness, permissions };
+  return { harness, permissions: settings.profiles[record.profile]?.["harness-defaults"].codex?.permissions };
 }
 
 function recordedSession(record: TaskRecord | null, task: string, settings: Settings, name: string) {

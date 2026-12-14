@@ -1,10 +1,10 @@
-# Built-in workflows, steps and profiles.
-#
-# Override any of it in ~/.config/keylight/workflows.yaml: the same shape, merged
-# over this file one workflow, one step field and one profile entry at a time.
+# Keylight loads this file, the user's config.yaml, then .keylight/config.yaml
+# at the Git checkout root. A named workflow replaces the whole workflow.
+# Defaults, steps and profile entries merge field by field.
 
-default: design      # workflow for `keylight task start` when none is named
-profile: default
+defaults:
+  workflow: design
+  profile: claude
 
 # A workflow says when it fits and lists its steps in order. Each session step
 # runs in a new session. Both fields are required, in your file too.
@@ -116,12 +116,9 @@ steps:
     in: worktree
     produces: pr-description
 
-# A profile says how each step's session is launched. Entries combine field by
-# field, the most specific winning:
-#   <step>          that step
-#   claude, codex   every session in that harness
-#   "*"             every step
-#   harness      claude (default) or codex; set it in "*" or on a step
+# A profile names the harness for steps that do not choose one. Each step
+# starts with that harness's defaults, then applies its own launch settings.
+# Changing a step's harness discards inherited launch settings for that step.
 #   model        passed to the harness; omitted, the harness uses its own default
 #   effort       reasoning effort; omitted, the harness default
 #   permissions  claude: permission mode (headless default: auto)
@@ -132,19 +129,23 @@ steps:
 #   subagents    { model, effort } for the sub-agents the session dispatches
 #                (claude only; overrides any model the session would pick)
 profiles:
-  default:
-    "*": { harness: claude }
-    claude: { model: opus, effort: high }
-    codex: { model: gpt-6.2-sol, effort: high }
-    grill: { model: fable }
-    prd: { model: fable }
-    tdd: { model: fable }
-    structure-outline: { harness: codex }
-    research-questions: { subagents: { model: sonnet, effort: high } }
-    research: { subagents: { model: sonnet, effort: high } }
+  claude:
+    harness: claude
+    harness-defaults:
+      claude: { model: opus, effort: high }
+      codex: { model: gpt-6.2-sol, effort: high }
+    steps:
+      grill: { model: fable }
+      prd: { model: fable }
+      tdd: { model: fable }
+      structure-outline: { harness: codex }
+      research-questions: { subagents: { model: sonnet, effort: high } }
+      research: { subagents: { model: sonnet, effort: high } }
   codex:
-    "*": { harness: codex }
-    codex: { model: gpt-6.2-sol, effort: high }
-    grill: { model: gpt-6.3-astra }
-    prd: { model: gpt-6.3-astra }
-    tdd: { model: gpt-6.3-astra }
+    harness: codex
+    harness-defaults:
+      codex: { model: gpt-6.2-sol, effort: high }
+    steps:
+      grill: { model: gpt-6.3-astra }
+      prd: { model: gpt-6.3-astra }
+      tdd: { model: gpt-6.3-astra }

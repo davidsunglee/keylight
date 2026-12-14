@@ -64,7 +64,8 @@ async function acceptStepTell(
   words: string,
 ) {
   if (!words.trim()) throw new TaskError("a tell needs some text.");
-  const workflow = record?.resolved(settings) ?? resolveWorkflow(settings, settings.default, settings.profile);
+  const workflow =
+    record?.resolved(settings) ?? resolveWorkflow(settings, settings.defaults.workflow, settings.defaults.profile);
   const resolved = workflow.steps.find((candidate) => candidate.name === name);
   if (!resolved) throw new TaskError(`"${name}" is not a step of the ${workflow.workflow} workflow.`);
   if (!resolved.step.skill) throw new TaskError(`${name} is a code step and opens no session.`);

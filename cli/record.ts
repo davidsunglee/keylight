@@ -278,8 +278,8 @@ export class TaskRecord {
   ): TaskRecord {
     const record = TaskRecord.open(folder, options);
     if (!record) {
-      const workflow = target.workflow ?? settings.default;
-      const profile = target.profile ?? settings.profile;
+      const workflow = target.workflow ?? settings.defaults.workflow;
+      const profile = target.profile ?? settings.defaults.profile;
       // Another process may create it first.
       return (
         TaskRecord.create(folder, { ...target, workflow, profile }, settings, options) ??

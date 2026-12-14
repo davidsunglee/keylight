@@ -72,14 +72,14 @@ export function withSteps(record: TaskRecord, settings: Settings, task = "demo")
 export function readRecord(repo: TempRepo, task = "demo"): RecordWithSteps {
   const record = TaskRecord.open(repo.folder(task));
   if (!record) throw new Error(`task ${task} has no record`);
-  return withSteps(record, loadSettings(repo.configDir), task);
+  return withSteps(record, loadSettings(repo.configDir, repo.checkout), task);
 }
 
 /** Each step of the task's workflow with what `read` finds for it, leaving out the steps it finds nothing for. */
 function byStep<T>(repo: TempRepo, task: string, read: (record: RecordWithSteps, step: string) => T | undefined) {
   const record = readRecord(repo, task);
   const found: Record<string, T> = {};
-  for (const { name } of record.resolved(loadSettings(repo.configDir)).steps) {
+  for (const { name } of record.resolved(loadSettings(repo.configDir, repo.checkout)).steps) {
     const value = read(record, name);
     if (value !== undefined) found[name] = value;
   }
@@ -110,9 +110,11 @@ interface RecordFixture {
 /** A record for the task `demo`, made through the record module with its steps in the given state; it replaces any record there. */
 export function writeRecord(repo: TempRepo, steps: Record<string, StepFixture>, more: RecordFixture = {}) {
   rmSync(join(repo.folder("demo"), ".keylight.json"), { force: true });
-  const loaded = loadSettings(repo.configDir);
-  const profile = more.profile ?? loaded.profile;
-  const settings = loaded.profiles[profile] ? loaded : { ...loaded, profiles: { ...loaded.profiles, [profile]: {} } };
+  const loaded = loadSettings(repo.configDir, repo.checkout);
+  const profile = more.profile ?? loaded.defaults.profile;
+  const settings = loaded.profiles[profile]
+    ? loaded
+    : { ...loaded, profiles: { ...loaded.profiles, [profile]: loaded.profiles.claude! } };
   const workflow = more.workflow ?? "design";
   const created = TaskRecord.create(repo.folder("demo"), { workflow, profile, checkout: repo.checkout }, settings)!;
   const record = withSteps(created, settings);
@@ -128,7 +130,7 @@ export const documents = (repo: TempRepo) => `Documents: http://localhost:${repo
 export const done = (...names: string[]) => Object.fromEntries(names.map((name) => [name, {}]));
 
 export function writeWorkflows(repo: TempRepo, yaml: string) {
-  writeFileSync(join(repo.configDir, "workflows.yaml"), yaml);
+  writeFileSync(join(repo.configDir, "config.yaml"), yaml);
 }
 
 export function logs(repo: TempRepo): string[] {

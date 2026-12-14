@@ -15,7 +15,7 @@ import { tempDir } from "./support";
 type Observation = Parameters<typeof logObservation>[2];
 
 const WORKFLOW = [
-  "default: two",
+  "defaults: { workflow: two }",
   "workflows:",
   "  two: { description: A test workflow., steps: [research, tdd] }",
   "  one: { description: A shorter workflow., steps: [tdd] }",
@@ -51,13 +51,13 @@ function task() {
   mkdirSync(folder);
   mkdirSync(configDir);
   writeFileSync(
-    join(configDir, "workflows.yaml"),
+    join(configDir, "config.yaml"),
     `${WORKFLOW}steps:\n  research:\n    check: |\n        ${indent(MARKED_CHECK)}\n  tdd:\n    check: |\n        ${indent(REVISION_CHECK)}\n`,
   );
   writeFileSync(join(folder, "02-research-demo.md"), "# Research\n");
   writeFileSync(join(folder, "03-tdd-demo.md"), "# TDD\n");
   const settings = loadSettings(configDir);
-  TaskRecord.create(folder, { workflow: "two", profile: "default", checkout: dir.path }, settings);
+  TaskRecord.create(folder, { workflow: "two", profile: "claude", checkout: dir.path }, settings);
   /** Another instance of the task's record, as a second process opens it. */
   const open = (): RecordWithSteps => withSteps(TaskRecord.open(folder)!, settings);
   return { folder, configDir, open, [Symbol.dispose]: () => dir[Symbol.dispose]() };

@@ -21,7 +21,8 @@ import {
   tempRepo,
 } from "./support";
 
-const TWO = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [research, tdd] }\n";
+const TWO =
+  "defaults: { workflow: two }\nworkflows:\n  two: { description: A test workflow., steps: [research, tdd] }\n";
 const SUPERVISOR = "block:me";
 
 /** Holds the step for its runner's pane, as `keylight step hold` does once Rex finds the pane alive. */

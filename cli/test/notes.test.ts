@@ -14,7 +14,7 @@ import { atTerminal, eventually, fakeHarness, keylight, tempDir, tempRepo } from
 const NOTE = "A note from the user for this step: ";
 const NOTES = "Notes from the user for this step, in the order given:";
 const settings = loadSettings(join(import.meta.dir, "no-such-config"));
-const TARGET = { workflow: "design", profile: "default", checkout: "/checkout" };
+const TARGET = { workflow: "design", profile: "claude", checkout: "/checkout" };
 
 describe("notes in the task record", () => {
   test("a note kept as a string by an older record reads as one note, and a new one goes after it", () => {
@@ -209,7 +209,7 @@ describe.serial("keylight step note", () => {
 
 describe.serial("notes in a supervised run", () => {
   const BUILD =
-    "default: build\nworkflows:\n  build: { description: A test workflow., steps: [research-questions, worktree, research] }\nsteps:\n  research: { in: worktree }\n";
+    "defaults: { workflow: build }\nworkflows:\n  build: { description: A test workflow., steps: [research-questions, worktree, research] }\nsteps:\n  research: { in: worktree }\n";
 
   test("a note kept while a step runs passes the worktree step and opens the session after it", async () => {
     using repo = tempRepo({ tasks: ["demo"] });

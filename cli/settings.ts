@@ -1,7 +1,3 @@
-// Settings: the workflows, steps and profiles that say what `keylight task run`
-// executes and how each session is launched. Built-in definitions live in
-// workflows.yaml beside this file; <config>/workflows.yaml overrides them.
-
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError } from "./errors";
@@ -39,12 +35,17 @@ export interface Workflow {
   steps: string[];
 }
 
+interface Profile {
+  harness: Launch["harness"];
+  "harness-defaults": Partial<Record<Launch["harness"], Omit<Launch, "harness">>>;
+  steps: Record<string, Partial<Launch>>;
+}
+
 export interface Settings {
-  default: string;
-  profile: string;
+  defaults: { workflow: string; profile: string };
   workflows: Record<string, Workflow>;
   steps: Record<string, Step>;
-  profiles: Record<string, Record<string, Partial<Launch>>>;
+  profiles: Record<string, Profile>;
 }
 
 /** The skills shipped with keylight, for prompts that point at one of their files. */
@@ -75,32 +76,78 @@ function section(data: Dict, key: string, path: string): Dict {
   return value;
 }
 
-/** Merge named entries, and the fields inside an entry, so an override can change one field. */
+function onlyKeys(data: Dict, keys: string[], where: string) {
+  for (const key of Object.keys(data)) {
+    if (!keys.includes(key)) throw new ConfigError(`${where}: unexpected "${key}". Expected: ${keys.join(", ")}`);
+  }
+}
+
 function mergeEntries(base: Dict, over: Dict): Dict {
   const out: Dict = { ...base };
   for (const [name, value] of Object.entries(over)) {
-    out[name] = isDict(value) && isDict(base[name]) ? { ...(base[name] as Dict), ...value } : value;
+    const prior = base[name];
+    out[name] = isDict(value) && isDict(prior) ? { ...prior, ...value } : value;
   }
   return out;
 }
 
-interface SettingsFile {
-  data: Dict;
-  path: string;
+function mergeLaunches(base: Profile | undefined, harness: string, steps: Dict): Dict {
+  // A step can change harness through the profile even when this file never names the step.
+  const inherited = { ...base?.steps };
+  for (const [name, prior] of Object.entries(inherited)) {
+    const override = steps[name] as Partial<Launch> | undefined;
+    const before = prior.harness ?? base?.harness;
+    const after = override?.harness ?? prior.harness ?? harness;
+    if (before !== after) delete inherited[name];
+  }
+  return mergeEntries(inherited, steps);
 }
 
-/** The user's settings over the built-in ones, field by field. Shape errors name the file they are in. */
-function mergeSettings(base: SettingsFile, user: SettingsFile): Settings {
-  const profiles = section(base.data, "profiles", base.path);
-  for (const [name, entries] of Object.entries(section(user.data, "profiles", user.path))) {
-    if (!isDict(entries)) throw new ConfigError(`${user.path}: profile "${name}" must map steps to settings`);
-    profiles[name] = mergeEntries(isDict(profiles[name]) ? (profiles[name] as Dict) : {}, entries);
+function mergeProfile(base: Profile | undefined, data: unknown, where: string): Profile {
+  if (!isDict(data)) throw new ConfigError(`${where} must hold settings`);
+  onlyKeys(data, ["harness", "harness-defaults", "steps"], where);
+  const harness = data.harness ?? base?.harness;
+  if (typeof harness !== "string" || !harness) throw new ConfigError(`${where} needs a harness`);
+  const defaults = section(data, "harness-defaults", where);
+  onlyKeys(defaults, ["claude", "codex"], where);
+  const steps = section(data, "steps", where);
+  const fields = ["model", "effort", "permissions", "args", "subagents"];
+  for (const [name, value] of Object.entries(defaults)) {
+    if (!isDict(value)) throw new ConfigError(`${where}: "${name}" must hold launch settings`);
+    onlyKeys(value, fields, `${where}, harness "${name}"`);
+  }
+  for (const [name, value] of Object.entries(steps)) {
+    if (name === "*" || !isDict(value)) throw new ConfigError(`${where}: expected launch settings for a named step`);
+    onlyKeys(value, ["harness", ...fields], `${where}, step "${name}"`);
+  }
+
+  return {
+    harness,
+    "harness-defaults": mergeEntries(base?.["harness-defaults"] ?? {}, defaults),
+    steps: mergeLaunches(base, harness, steps),
+  } as Profile;
+}
+
+interface SettingsFile {
+  path: string;
+  data: Dict;
+}
+
+function mergeSettings(base: Settings | undefined, { data, path }: SettingsFile): Settings {
+  onlyKeys(data, ["defaults", "workflows", "steps", "profiles"], path);
+  const defaults = section(data, "defaults", path);
+  onlyKeys(defaults, ["workflow", "profile"], path);
+  for (const [key, name] of Object.entries(defaults)) {
+    if (typeof name !== "string") throw new ConfigError(`${path}: defaults.${key} must be a name`);
+  }
+  const profiles = { ...base?.profiles };
+  for (const [name, entries] of Object.entries(section(data, "profiles", path))) {
+    profiles[name] = mergeProfile(base?.profiles[name], entries, `${path}: profile "${name}"`);
   }
   return {
-    default: String(user.data.default ?? base.data.default),
-    profile: String(user.data.profile ?? base.data.profile),
-    workflows: { ...section(base.data, "workflows", base.path), ...section(user.data, "workflows", user.path) },
-    steps: mergeEntries(section(base.data, "steps", base.path), section(user.data, "steps", user.path)),
+    defaults: { ...base?.defaults, ...defaults },
+    workflows: { ...base?.workflows, ...section(data, "workflows", path) },
+    steps: mergeEntries(base?.steps ?? {}, section(data, "steps", path)),
     profiles,
   } as Settings;
 }
@@ -129,34 +176,34 @@ function workflowProblem(name: string, workflow: unknown, settings: Settings): s
   if (typeof description !== "string" || !description.trim())
     return `workflow "${name}" needs a description of when it fits. ${workflowForm(name, steps)}`;
   if (!Array.isArray(steps) || !steps.length) return `workflow "${name}" must list its steps`;
-  const unknown = steps.find((step) => !settings.steps[step]);
+  const unknown = steps.find((step) => !Object.hasOwn(settings.steps, step));
   return unknown === undefined ? null : `workflow "${name}" names an unknown step "${unknown}"`;
 }
 
-/** Throws a ConfigError naming `where` for the first workflow, then step, that is wrong, then checks the defaults. */
-function assertSettingsValid(settings: Settings, where: string) {
+function assertSettingsValid(settings: Settings, files: SettingsFile[]) {
+  const source = (key: string, name: string) =>
+    files.findLast(({ data }) => isDict(data[key]) && Object.hasOwn(data[key], name))!.path;
   for (const [name, workflow] of Object.entries(settings.workflows)) {
     const problem = workflowProblem(name, workflow, settings);
-    if (problem) throw new ConfigError(`${where}: ${problem}`);
+    if (problem) throw new ConfigError(`${source("workflows", name)}: ${problem}`);
   }
   for (const [name, step] of Object.entries(settings.steps)) {
     const problem = stepProblem(name, step);
-    if (problem) throw new ConfigError(`${where}: ${problem}`);
+    if (problem) throw new ConfigError(`${source("steps", name)}: ${problem}`);
   }
-  workflowNamed(settings, settings.default);
-  const problem = profileProblem(settings, settings.profile);
+  workflowNamed(settings, settings.defaults.workflow);
+  const problem = profileProblem(settings, settings.defaults.profile);
   if (problem) throw new ConfigError(problem);
 }
 
-export function loadSettings(configDir: string): Settings {
-  const basePath = join(import.meta.dir, "workflows.yaml");
-  const userPath = join(configDir, "workflows.yaml");
-  const hasUser = existsSync(userPath);
-  const settings = mergeSettings(
-    { data: readYaml(basePath), path: basePath },
-    { data: hasUser ? readYaml(userPath) : {}, path: userPath },
-  );
-  assertSettingsValid(settings, hasUser ? userPath : basePath);
+export function loadSettings(configDir: string, checkout?: string | null): Settings {
+  const builtIn = join(import.meta.dir, "config.yaml");
+  const paths = [join(configDir, "config.yaml")];
+  if (checkout) paths.push(join(checkout, ".keylight", "config.yaml"));
+  const files = [builtIn, ...paths.filter((path) => existsSync(path))].map((path) => ({ path, data: readYaml(path) }));
+  let settings = mergeSettings(undefined, files[0]!);
+  for (const file of files.slice(1)) settings = mergeSettings(settings, file);
+  assertSettingsValid(settings, files);
   return settings;
 }
 
@@ -169,19 +216,17 @@ function workflowNamed(settings: Settings, name: string): string[] {
 
 /** Why `name` cannot be used as a profile, or null when the settings define it. */
 function profileProblem(settings: Settings, name: string): string | null {
-  if (settings.profiles[name]) return null;
+  if (Object.hasOwn(settings.profiles, name)) return null;
   return `no profile named "${name}". Known: ${Object.keys(settings.profiles).join(", ")}`;
 }
 
-function launchFor(profile: Record<string, Partial<Launch>>, profileName: string, step: string): Launch | string {
-  const general = profile["*"] ?? {};
-  const own = profile[step] ?? {};
-  const harness = own.harness ?? general.harness ?? "claude";
+function launchFor(profile: Profile, profileName: string, step: string): Launch | string {
+  const own = profile.steps[step];
+  const harness = own?.harness ?? profile.harness;
   if (harness !== "claude" && harness !== "codex") {
     return `profile "${profileName}", step "${step}": harness must be claude or codex, not "${harness}"`;
   }
-  // A harness's own defaults outrank "*": a model named for every step would be wrong for the other harness.
-  return { ...general, ...profile[harness], ...own, harness };
+  return { ...profile["harness-defaults"][harness], ...own, harness };
 }
 
 export interface ResolvedStep {
@@ -206,7 +251,7 @@ export interface ResolvedWorkflow {
 export function resolveStep(settings: Settings, name: string, profile: string): ResolvedStep {
   const step = settings.steps[name]!;
   if (!step.skill) return { name, step };
-  const entries = settings.profiles[profile];
+  const entries = Object.hasOwn(settings.profiles, profile) ? settings.profiles[profile] : undefined;
   if (!entries) return { name, step, problem: profileProblem(settings, profile) ?? undefined };
   const launch = launchFor(entries, profile, name);
   return typeof launch === "string" ? { name, step, problem: launch } : { name, step, launch };

@@ -55,7 +55,9 @@ describe.serial("help", () => {
 
     const step = (await keylight("step")).stdout;
     expect(step).toStartWith("keylight step open    ");
-    expect(step).toContain("\n       [--task TASK] [--take-over] [--workflow NAME]\nkeylight step deliver ");
+    expect(step).toContain(
+      "\n       [--task TASK] [--take-over] [--workflow NAME] [--profile NAME]\nkeylight step deliver ",
+    );
     expect(step).toContain("\nkeylight step answer <done | done-stop | open>   ");
     expect(step).toContain("\nkeylight step hold <step>");
     expect(step).toContain("\nkeylight step release <step>");
@@ -218,7 +220,7 @@ describe.serial("dispatch", () => {
 
   test("a broken settings file is reported as one line and exit 1", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    const file = join(repo.configDir, "workflows.yaml");
+    const file = join(repo.configDir, "config.yaml");
     writeFileSync(file, "workflows:\n  mine: { description: A test workflow., steps: [nope] }\n");
     expect(await keylight("task", "status")).toEqual({
       code: 1,

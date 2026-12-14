@@ -1,21 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError } from "../errors";
-import { loadSettings, type ResolvedWorkflow, resolveWorkflow } from "../settings";
+import { loadSettings, type ResolvedWorkflow, resolveStep, resolveWorkflow } from "../settings";
 import { tempDir } from "./support";
 
 /** Loads the built-in settings under `yaml` as the user's file. */
-function load(yaml?: string) {
+function load(yaml?: string, project?: string) {
   using config = tempDir();
-  if (yaml !== undefined) writeFileSync(join(config.path, "workflows.yaml"), yaml);
-  return loadSettings(config.path);
+  if (yaml !== undefined) writeFileSync(join(config.path, "config.yaml"), yaml);
+  if (project !== undefined) {
+    mkdirSync(join(config.path, ".keylight"));
+    writeFileSync(join(config.path, ".keylight", "config.yaml"), project);
+  }
+  return loadSettings(config.path, config.path);
 }
 
 /** The ConfigError message loading `yaml` throws, with the temporary directory written as <config>. */
 function problem(yaml: string): string {
   using config = tempDir();
-  writeFileSync(join(config.path, "workflows.yaml"), yaml);
+  writeFileSync(join(config.path, "config.yaml"), yaml);
   try {
     loadSettings(config.path);
   } catch (err) {
@@ -28,8 +32,8 @@ function problem(yaml: string): string {
 describe("loadSettings", () => {
   test("without a user file, the built-in settings, steps and profile", () => {
     const settings = load();
-    expect(settings.default).toBe("design");
-    expect(settings.profile).toBe("default");
+    expect(settings.defaults.workflow).toBe("design");
+    expect(settings.defaults.profile).toBe("claude");
     expect(settings.workflows.design?.steps).toEqual([
       "research-questions",
       "research",
@@ -62,8 +66,7 @@ describe("loadSettings", () => {
   test("the user's file adds and replaces settings, one step field and one profile entry at a time", () => {
     const settings = load(
       [
-        "default: mine",
-        "profile: fast",
+        "defaults: { workflow: mine, profile: fast }",
         "workflows:",
         "  mine: { description: Mine., steps: [tdd, review] }",
         "  direct:",
@@ -73,15 +76,16 @@ describe("loadSettings", () => {
         "  tdd: { mode: headless }",
         "  extra: { skill: kl:extra, mode: headless }",
         "profiles:",
-        "  default:",
-        '    "*": { model: opus }',
+        "  claude:",
+        "    harness-defaults:",
+        "      claude: { model: sonnet }",
         "  fast:",
-        '    "*": { harness: codex }',
+        "    harness: codex",
         "",
       ].join("\n"),
     );
-    expect(settings.default).toBe("mine");
-    expect(settings.profile).toBe("fast");
+    expect(settings.defaults.workflow).toBe("mine");
+    expect(settings.defaults.profile).toBe("fast");
     expect(settings.workflows.mine).toEqual({ description: "Mine.", steps: ["tdd", "review"] });
     expect(settings.workflows.direct).toEqual({ description: "Only the grilling.", steps: ["grill"] });
     expect(settings.workflows.design?.steps).toHaveLength(7);
@@ -92,81 +96,202 @@ describe("loadSettings", () => {
       produces: "tdd",
     });
     expect(settings.steps.extra).toEqual({ skill: "kl:extra", mode: "headless" });
-    expect(settings.profiles.default?.["*"]).toEqual({ harness: "claude", model: "opus" });
-    expect(settings.profiles.fast).toEqual({ "*": { harness: "codex" } });
+    expect(settings.profiles.claude?.["harness-defaults"].claude).toEqual({ model: "sonnet", effort: "high" });
+    expect(settings.profiles.fast?.harness).toBe("codex");
+  });
+
+  test("project fields override personal fields, while a step still wins over its harness defaults", () => {
+    const settings = load(
+      `defaults: { workflow: direct, profile: claude }
+workflows:
+  short: { description: Personal., steps: [grill] }
+steps:
+  grill: { title: Decide, mode: headless }
+profiles:
+  codex:
+    harness-defaults:
+      codex: { effort: low, args: [--old] }
+    steps:
+      grill: { model: custom, effort: medium }
+`,
+      `defaults: { profile: codex }
+workflows:
+  short: { description: Project., steps: [research] }
+steps:
+  grill: { mode: interactive }
+profiles:
+  codex:
+    harness-defaults:
+      codex: { effort: high, args: [--new] }
+    steps:
+      grill: { model: project }
+`,
+    );
+    expect(settings.defaults).toEqual({ workflow: "direct", profile: "codex" });
+    expect(settings.workflows.short).toEqual({ description: "Project.", steps: ["research"] });
+    expect(settings.steps.grill).toMatchObject({ title: "Decide", mode: "interactive", skill: "grilling" });
+    expect(resolveStep(settings, "grill", "codex").launch).toEqual({
+      harness: "codex",
+      model: "project",
+      effort: "medium",
+      args: ["--new"],
+    });
+    expect(resolveStep(settings, "pr", "codex").launch).toEqual({
+      harness: "codex",
+      model: "gpt-6.2-sol",
+      effort: "high",
+      args: ["--new"],
+    });
+  });
+
+  test("switching a step's harness drops all inherited launch fields and keeps the new overrides", () => {
+    const settings = load(
+      `profiles:
+  claude:
+    steps:
+      tdd: { effort: low, permissions: plan, args: [--old], subagents: { model: haiku } }
+`,
+      `profiles:
+  claude:
+    steps:
+      tdd: { harness: codex, effort: medium }
+      research: { harness: codex }
+      structure-outline: { harness: claude }
+`,
+    );
+    const sol = { harness: "codex", model: "gpt-6.2-sol", effort: "high" } as const;
+    expect(resolveStep(settings, "tdd", "claude").launch).toEqual({ ...sol, effort: "medium" });
+    expect(resolveStep(settings, "research", "claude").launch).toEqual(sol);
+    expect(resolveStep(settings, "structure-outline", "claude").launch).toEqual({
+      harness: "claude",
+      model: "opus",
+      effort: "high",
+    });
+  });
+
+  test("changing a profile's harness resets only steps whose effective harness changes", () => {
+    const settings = load(
+      `profiles:
+  claude:
+    steps:
+      structure-outline: { effort: medium }
+      grill: { harness: claude }
+`,
+      `profiles:
+  claude:
+    harness: codex
+    steps:
+      prd: { harness: claude }
+`,
+    );
+    const sol = { harness: "codex", model: "gpt-6.2-sol", effort: "high" } as const;
+    for (const name of ["tdd", "research"]) expect(resolveStep(settings, name, "claude").launch).toEqual(sol);
+    expect(resolveStep(settings, "structure-outline", "claude").launch).toEqual({ ...sol, effort: "medium" });
+    for (const name of ["grill", "prd"]) {
+      expect(resolveStep(settings, name, "claude").launch).toEqual({
+        harness: "claude",
+        model: "fable",
+        effort: "high",
+      });
+    }
+  });
+
+  test("rejects the flat profile syntax, wildcard entries and invalid harness defaults", () => {
+    expect(problem("default: design")).toContain('unexpected "default"');
+    expect(problem('profiles: { claude: { "*": { model: opus } } }')).toContain('unexpected "*"');
+    expect(problem('profiles: { claude: { steps: { "*": {} } } }')).toContain("named step");
+    expect(problem("profiles: { new: {} }")).toContain("needs a harness");
+    expect(problem("profiles: { claude: { harness-defaults: { typo: {} } } }")).toContain('unexpected "typo"');
+    expect(problem("profiles: { claude: { harness-defaults: { claude: opus } } }")).toContain("launch settings");
+    expect(problem("profiles: { claude: { steps: { pr: { typo: high } } } }")).toContain('unexpected "typo"');
+    expect(() => load("", "workflows: [")).toThrow(".keylight/config.yaml");
+  });
+
+  test("a valid project file leaves an invalid personal workflow attributed to its own file", () => {
+    using config = tempDir();
+    mkdirSync(join(config.path, ".keylight"));
+    const personal = join(config.path, "config.yaml");
+    writeFileSync(personal, "workflows: { missing: { description: Missing., steps: [unknown] } }");
+    writeFileSync(join(config.path, ".keylight", "config.yaml"), "defaults: { profile: codex }");
+    expect(() => loadSettings(config.path, config.path)).toThrow(`${personal}: workflow "missing"`);
   });
 
   test("each malformed setting names the file and what is wrong", () => {
-    expect(problem("[1, 2]\n")).toBe('<config>/workflows.yaml: expected settings as "key: value" lines');
-    expect(problem("steps: [a]\n")).toBe('<config>/workflows.yaml: "steps" must hold named entries');
-    expect(problem("profiles:\n  fast: [a]\n")).toBe(
-      '<config>/workflows.yaml: profile "fast" must map steps to settings',
-    );
+    expect(problem("[1, 2]\n")).toBe('<config>/config.yaml: expected settings as "key: value" lines');
+    expect(problem("defaults: { profile: [codex] }")).toContain("defaults.profile must be a name");
+    expect(problem("steps: [a]\n")).toBe('<config>/config.yaml: "steps" must hold named entries');
+    expect(problem("profiles:\n  fast: [a]\n")).toBe('<config>/config.yaml: profile "fast" must hold settings');
     expect(problem("workflows:\n  mine: { description: Mine., steps: [] }\n")).toBe(
-      '<config>/workflows.yaml: workflow "mine" must list its steps',
+      '<config>/config.yaml: workflow "mine" must list its steps',
     );
     expect(problem("workflows:\n  mine: { description: Mine., steps: tdd }\n")).toBe(
-      '<config>/workflows.yaml: workflow "mine" must list its steps',
+      '<config>/config.yaml: workflow "mine" must list its steps',
     );
     expect(problem("workflows:\n  mine: { description: Mine., steps: [tdd, nope] }\n")).toBe(
-      '<config>/workflows.yaml: workflow "mine" names an unknown step "nope"',
+      '<config>/config.yaml: workflow "mine" names an unknown step "nope"',
     );
-    expect(problem("steps:\n  odd: 3\n")).toBe('<config>/workflows.yaml: step "odd" must hold settings');
+    expect(problem("steps:\n  odd: 3\n")).toBe('<config>/config.yaml: step "odd" must hold settings');
     expect(problem("steps:\n  odd: { mode: headless }\n")).toBe(
-      '<config>/workflows.yaml: step "odd" needs either "skill" or "code"',
+      '<config>/config.yaml: step "odd" needs either "skill" or "code"',
     );
     expect(problem("steps:\n  tdd: { code: worktree }\n")).toBe(
-      '<config>/workflows.yaml: step "tdd" needs either "skill" or "code"',
+      '<config>/config.yaml: step "tdd" needs either "skill" or "code"',
     );
     expect(problem("steps:\n  odd: { code: deploy }\n")).toBe(
-      '<config>/workflows.yaml: step "odd": the only code step is "code: worktree"',
+      '<config>/config.yaml: step "odd": the only code step is "code: worktree"',
     );
     expect(problem("steps:\n  odd: { skill: kl:odd }\n")).toBe(
-      '<config>/workflows.yaml: step "odd" needs "mode: headless" or "mode: interactive"',
+      '<config>/config.yaml: step "odd" needs "mode: headless" or "mode: interactive"',
     );
-    expect(problem("default: nope\n")).toBe('no workflow named "nope". Known: direct, design, product, research');
-    expect(problem("profile: nope\n")).toBe('no profile named "nope". Known: default, codex');
+    expect(problem("defaults: { workflow: nope }\n")).toBe(
+      'no workflow named "nope". Known: direct, design, product, research',
+    );
+    expect(problem("defaults: { profile: nope }\n")).toBe('no profile named "nope". Known: claude, codex');
   });
 
   test("a workflow written as a list of steps, or without a description, shows the form to write it in", () => {
     expect(problem("workflows:\n  mine: [tdd, review]\n")).toBe(
-      '<config>/workflows.yaml: workflow "mine" is a list of steps, and needs a description beside them. Write it as:\n' +
+      '<config>/config.yaml: workflow "mine" is a list of steps, and needs a description beside them. Write it as:\n' +
         "  mine:\n    description: <when this workflow fits>\n    steps: [tdd, review]",
     );
     expect(problem("workflows:\n  mine: { steps: [tdd] }\n")).toBe(
-      '<config>/workflows.yaml: workflow "mine" needs a description of when it fits. Write it as:\n' +
+      '<config>/config.yaml: workflow "mine" needs a description of when it fits. Write it as:\n' +
         "  mine:\n    description: <when this workflow fits>\n    steps: [tdd]",
     );
     expect(problem('workflows:\n  mine: { description: " ", steps: [tdd] }\n')).toStartWith(
-      '<config>/workflows.yaml: workflow "mine" needs a description of when it fits.',
+      '<config>/config.yaml: workflow "mine" needs a description of when it fits.',
     );
     expect(problem("workflows:\n  mine: tdd\n")).toBe(
-      '<config>/workflows.yaml: workflow "mine" must hold a description and its steps. Write it as:\n' +
+      '<config>/config.yaml: workflow "mine" must hold a description and its steps. Write it as:\n' +
         "  mine:\n    description: <when this workflow fits>\n    steps: [<step>, <step>]",
     );
   });
 
   test("checks the settings before the steps, and the steps before the defaults", () => {
     expect(
-      problem("default: nope\nworkflows:\n  mine: { description: Mine., steps: [nope] }\nsteps:\n  odd: 3\n"),
-    ).toBe('<config>/workflows.yaml: workflow "mine" names an unknown step "nope"');
-    expect(problem("default: nope\nsteps:\n  odd: 3\n")).toBe('<config>/workflows.yaml: step "odd" must hold settings');
+      problem(
+        "defaults: { workflow: nope }\nworkflows:\n  mine: { description: Mine., steps: [nope] }\nsteps:\n  odd: 3\n",
+      ),
+    ).toBe('<config>/config.yaml: workflow "mine" names an unknown step "nope"');
+    expect(problem("defaults: { workflow: nope }\nsteps:\n  odd: 3\n")).toBe(
+      '<config>/config.yaml: step "odd" must hold settings',
+    );
   });
 
   test("a file that is not YAML is reported with the parser's reason", () => {
-    expect(problem("workflows: [\n")).toStartWith("<config>/workflows.yaml: ");
+    expect(problem("workflows: [\n")).toStartWith("<config>/config.yaml: ");
   });
 });
 
 describe("resolveWorkflow", () => {
   const launches = (resolved: ResolvedWorkflow) => Object.fromEntries(resolved.steps.map((s) => [s.name, s.launch]));
 
-  test("the default profile launches both research steps with Sonnet sub-agents and the outline in Codex", () => {
+  test("the claude profile launches both research steps with Sonnet sub-agents and the outline in Codex", () => {
     const settings = load();
     const claude = { harness: "claude", model: "opus", effort: "high" } as const;
     const research = { ...claude, subagents: { model: "sonnet", effort: "high" } };
     const fable = { ...claude, model: "fable" };
-    expect(launches(resolveWorkflow(settings, "product", "default"))).toEqual({
+    expect(launches(resolveWorkflow(settings, "product", "claude"))).toEqual({
       "research-questions": research,
       research,
       prd: fable,
@@ -176,7 +301,7 @@ describe("resolveWorkflow", () => {
       "implement-outline": claude,
       pr: claude,
     });
-    expect(launches(resolveWorkflow(settings, "direct", "default"))).toEqual({
+    expect(launches(resolveWorkflow(settings, "direct", "claude"))).toEqual({
       grill: fable,
       worktree: undefined,
       "implement-decisions": claude,
@@ -210,28 +335,30 @@ describe("resolveWorkflow", () => {
 
   test("a workflow's steps in order, or the known names", () => {
     const settings = load();
-    expect(resolveWorkflow(settings, "direct", "default").steps.map((s) => s.name)).toEqual([
+    expect(resolveWorkflow(settings, "direct", "claude").steps.map((s) => s.name)).toEqual([
       "grill",
       "worktree",
       "implement-decisions",
       "review",
       "pr",
     ]);
-    expect(() => resolveWorkflow(settings, "nope", "default")).toThrow(
+    expect(() => resolveWorkflow(settings, "nope", "claude")).toThrow(
       new ConfigError('no workflow named "nope". Known: direct, design, product, research'),
     );
   });
 
-  test("the step's own entry wins over the harness's, which wins over every step's", () => {
+  test("the step's own entry wins over the defaults for its selected harness", () => {
     const settings = load(
       [
         "profiles:",
         "  mixed:",
-        '    "*": { harness: codex, model: general, effort: low, permissions: read-only }',
-        "    codex: { model: codex-model }",
-        "    claude: { model: claude-model, effort: high }",
-        "    tdd: { harness: claude, permissions: plan }",
-        "    research: { effort: medium }",
+        "    harness: codex",
+        "    harness-defaults:",
+        "      codex: { model: codex-model, effort: low, permissions: read-only }",
+        "      claude: { model: claude-model, effort: high }",
+        "    steps:",
+        "      tdd: { harness: claude, permissions: plan }",
+        "      research: { effort: medium }",
         "",
       ].join("\n"),
     );
@@ -243,7 +370,7 @@ describe("resolveWorkflow", () => {
       effort: "medium",
       permissions: "read-only",
     });
-    expect(launches(resolveWorkflow(settings, "design", "default")).pr).toEqual({
+    expect(launches(resolveWorkflow(settings, "design", "claude")).pr).toEqual({
       harness: "claude",
       model: "opus",
       effort: "high",
@@ -251,20 +378,20 @@ describe("resolveWorkflow", () => {
   });
 
   test("a code step has no launch", () => {
-    const worktree = resolveWorkflow(load(), "design", "default").steps.find((s) => s.name === "worktree");
+    const worktree = resolveWorkflow(load(), "design", "claude").steps.find((s) => s.name === "worktree");
     expect(worktree).toEqual({ name: "worktree", step: { title: "the worktree", code: "worktree" } });
   });
 
   test("a profile the settings do not define is every session step's problem", () => {
     const resolved = resolveWorkflow(load(), "direct", "nope");
-    const unknown = 'no profile named "nope". Known: default, codex';
+    const unknown = 'no profile named "nope". Known: claude, codex';
     expect(resolved.unknownProfile).toBe(unknown);
     expect(resolved.steps.map((s) => s.problem)).toEqual([unknown, undefined, unknown, unknown, unknown]);
     expect(resolved.steps.every((s) => s.launch === undefined)).toBe(true);
   });
 
   test("a harness other than claude or codex is that step's problem", () => {
-    const settings = load('profiles:\n  odd:\n    "*": { harness: gemini }\n');
+    const settings = load("profiles:\n  odd:\n    harness: gemini\n");
     const tdd = resolveWorkflow(settings, "design", "odd").steps.find((s) => s.name === "tdd");
     expect(tdd?.problem).toBe('profile "odd", step "tdd": harness must be claude or codex, not "gemini"');
     expect(tdd?.launch).toBeUndefined();

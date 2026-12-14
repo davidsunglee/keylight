@@ -10,7 +10,7 @@ import { banners, done, readRecord, writeRecord } from "./run-support";
 import { delivers, SUPERVISOR, supervised } from "./supervised-support";
 import { atTerminal, eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
 
-const RESEARCH = "default: research\n";
+const RESEARCH = "defaults: { workflow: research }\n";
 
 /** The task on the research workflow with both steps done and their sessions recorded. */
 function researched(repo: TempRepo) {
@@ -93,6 +93,32 @@ describe.serial("continuing a finished research task", () => {
       label: "demo · tdd",
     });
   }, 30_000);
+});
+
+describe.serial("keylight step open --profile", () => {
+  test("switches workflow and profile together, preserving completed steps", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, RESEARCH);
+    fixture.rex.plan([{ idle: true }]);
+    researched(repo);
+    expect((await keylight("step", "open", "--workflow", "design", "--profile", "codex")).code).toBe(0);
+    const record = readRecord(repo);
+    expect(record).toMatchObject({ workflow: "design", profile: "codex" });
+    expect(record.isDone("research")).toBe(true);
+    expect(fixture.rex.splits()[0]?.label).toBe("demo · tdd");
+  });
+
+  test("rejects unknown profiles and refuses to change a live runner's profile", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, RESEARCH);
+    writeRecord(repo, {}, { workflow: "research" });
+    expect((await keylight("step", "open", "--profile", "missing")).stderr).toContain('no profile named "missing"');
+    const runner = fixture.rex.standIn();
+    readRecord(repo).takeRunner(runner, () => null);
+    expect((await keylight("step", "open", "--profile", "codex")).stderr).toContain("keeps the claude profile");
+    expect(readRecord(repo).profile).toBe("claude");
+    expect(fixture.rex.splits()).toEqual([]);
+  });
 });
 
 describe.serial("keylight step open --workflow", () => {
@@ -182,7 +208,7 @@ describe.serial("keylight step open --workflow", () => {
       using repo = tempRepo({ tasks: ["demo"] });
       using fixture = supervised(repo, RESEARCH);
       const running = fixture.rex.standIn();
-      const steps = resolveWorkflow(loadSettings(repo.configDir), from, "default").steps.map(({ name }) => name);
+      const steps = resolveWorkflow(loadSettings(repo.configDir), from, "claude").steps.map(({ name }) => name);
       writeRecord(repo, { ...done(...steps), [last]: { status: "open" } }, { workflow: from });
       readRecord(repo).takeRunner(running, () => null);
       const file = join(repo.folder("demo"), ".keylight.json");
@@ -222,7 +248,7 @@ describe.serial("a run on a workflow with done steps after its first unfinished 
 
   test("focuses an interactive step when the person's answer ended the step the run last concluded, past skipped ones", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, "default: product\n");
+    using fixture = supervised(repo, "defaults: { workflow: product }\n");
     using _pane = scopedEnv({ REX_BLOCK: "block:here" });
     using _terminal = atTerminal();
     fixture.rex.plan([{ idle: true }]);

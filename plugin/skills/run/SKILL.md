@@ -26,6 +26,8 @@ In Codex, run every `keylight` command outside the sandbox by requesting escalat
 
 ## 1. Work out the task
 
+When the person names a profile, pass `--profile <profile>` to `keylight task start` for new work or `keylight step open` for an existing task. Otherwise omit the flag. Keylight chooses the default for a new task and keeps the recorded profile on resume.
+
 Read what the person typed after the skill's name, which may be nothing, then ask the runner: `keylight task show` for the tasks linked to this checkout, and `keylight task list` for every stored task with its ticket, workflow and step.
 
 - **Plainly one existing task:** nothing typed and one task linked, or a task's name. Resume it with no question. When it is stored but not linked here, link it with `keylight task link <task>`.
@@ -112,6 +114,7 @@ The person talks to you in their own words; each thing they can say about the ta
 | A later step should know something | `keylight step note "<text>"`, with `--step <step>` when it is not for the next session step |
 | Open a finished step's session again | `keylight step reopen <step>`, with `--note "<request>"` when it has work to do |
 | Go on to another workflow, keeping the done steps | `keylight step open --workflow <workflow>` |
+| Change the profile when continuing a stopped task | `keylight step open --profile <profile>` |
 | Where things stand | `keylight task status` |
 | Take over from another supervisor | `keylight step open --take-over` |
 
