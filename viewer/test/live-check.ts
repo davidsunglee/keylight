@@ -159,7 +159,33 @@ async function editsBelowReader(page: Page): Promise<string | null> {
   return Math.abs(drift) > 1 ? `an edit below the reader scrolled the page by ${drift}px` : null;
 }
 
+async function copyWhileScrolled(page: Page): Promise<string | null> {
+  const line = "abcdefghij".repeat(30);
+  await openLive(page, `~~~ts\nconst value = "${line}";\n~~~\n\n~~~diff\n-old\n+${line}\n~~~\n`);
+  const blocks = await page.locator("pre.code").all();
+  if (blocks.length !== 2) return "expected a code block and a diff";
+  for (const block of blocks) {
+    const button = block.getByRole("button", { name: "Copy" });
+    if (!mobile) await block.hover();
+    const before = await button.boundingBox();
+    if (!before) return "missing Copy button";
+    const distance = await block.evaluate((pre) => {
+      const code = pre.querySelector("code")!;
+      const scroller = code.scrollWidth > code.clientWidth ? code : pre;
+      scroller.scrollLeft = scroller.scrollWidth;
+      return scroller.scrollLeft;
+    });
+    if (!distance) return "long code cannot scroll";
+    const after = await button.boundingBox();
+    if (!after || after.x !== before.x) return "the Copy button moved with the code";
+    if (await button.evaluate((el) => getComputedStyle(el).opacity === "0")) return "the Copy button is invisible";
+    if (mobile && (after.width < 44 || after.height < 44)) return "the Copy target is smaller than 44px";
+  }
+  return null;
+}
+
 const cases: BrowserCase[] = [
+  ["Copy stays in place when code and diffs scroll sideways", copyWhileScrolled],
   ["a change made before the stream opens", changedBeforeTheStreamOpens],
   ["a change the stream never reports", changedUnreportedAfterTheStreamOpens],
   ["live edits keep the reader's offset into a section, with a fallback for a removed heading", readingPosition],
