@@ -78,6 +78,31 @@ async function changedUnreportedAfterTheStreamOpens(page: Page): Promise<string 
 const cases: BrowserCase[] = [
   ["a change made before the stream opens", changedBeforeTheStreamOpens],
   ["a change the stream never reports", changedUnreportedAfterTheStreamOpens],
+  [
+    "document navigation distinguishes repeated kinds inline and keeps parent folders reachable",
+    async (page) => {
+      const task = "project/binding-spec";
+      const name = "02-research-existing-contracts.md";
+      mkdirSync(join(root, task), { recursive: true });
+      for (const entry of [name, "03-research-ownership-and-errors.md", "04-prd-binding.md"]) {
+        writeFileSync(join(root, task, entry), "# Binding");
+      }
+      await page.goto(`http://localhost:${port}/view/${task}/${name}`);
+      const here = await page.locator(".crumbs .here:visible").textContent();
+      if (here !== (mobile ? "02 Research" : name)) return `unexpected location: ${here}`;
+      if (mobile) await page.click("#sidebar-toggle");
+      const project = page.locator('nav a[href="/view/project"]:visible');
+      if ((await project.count()) !== 1) return "expected one visible project link";
+      const labels = page.locator(".files .label");
+      const expected = ["Research - existing contracts", "Research - ownership and errors", "PRD"];
+      for (const [i, label] of expected.entries()) {
+        const row = labels.nth(i);
+        if ((await row.textContent()) !== label) return `expected ${label}`;
+        if (await row.evaluate((el) => el.scrollWidth > el.clientWidth)) return `clipped label: ${label}`;
+      }
+      return null;
+    },
+  ],
 ];
 
 if (!mobile) {
