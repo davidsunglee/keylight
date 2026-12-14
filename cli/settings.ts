@@ -129,6 +129,7 @@ function mergeProfile(base: Profile | undefined, data: unknown, where: string): 
 }
 
 interface SettingsFile {
+  layer: "built-in" | "user" | "project";
   path: string;
   data: Dict;
 }
@@ -180,9 +181,21 @@ function workflowProblem(name: string, workflow: unknown, settings: Settings): s
   return unknown === undefined ? null : `workflow "${name}" names an unknown step "${unknown}"`;
 }
 
+/** Look up only fields that survived merging. A later file can explicitly repeat an earlier value. */
+function sourceFile(files: SettingsFile[], keys: string[]): SettingsFile {
+  return files.findLast(({ data }) => {
+    let value: unknown = data;
+    for (const key of keys) {
+      if (!isDict(value) || !Object.hasOwn(value, key)) return false;
+      value = value[key];
+    }
+    // An empty profile harness inherits the earlier harness in mergeProfile.
+    return !(keys.length === 3 && keys[0] === "profiles" && keys[2] === "harness" && value == null);
+  })!;
+}
+
 function assertSettingsValid(settings: Settings, files: SettingsFile[]) {
-  const source = (key: string, name: string) =>
-    files.findLast(({ data }) => isDict(data[key]) && Object.hasOwn(data[key], name))!.path;
+  const source = (...keys: string[]) => sourceFile(files, keys).path;
   for (const [name, workflow] of Object.entries(settings.workflows)) {
     const problem = workflowProblem(name, workflow, settings);
     if (problem) throw new ConfigError(`${source("workflows", name)}: ${problem}`);
@@ -192,19 +205,49 @@ function assertSettingsValid(settings: Settings, files: SettingsFile[]) {
     if (problem) throw new ConfigError(`${source("steps", name)}: ${problem}`);
   }
   workflowNamed(settings, settings.defaults.workflow);
-  const problem = profileProblem(settings, settings.defaults.profile);
-  if (problem) throw new ConfigError(problem);
+  profileNamed(settings, settings.defaults.profile);
 }
 
-export function loadSettings(configDir: string, checkout?: string | null): Settings {
-  const builtIn = join(import.meta.dir, "config.yaml");
-  const paths = [join(configDir, "config.yaml")];
-  if (checkout) paths.push(join(checkout, ".keylight", "config.yaml"));
-  const files = [builtIn, ...paths.filter((path) => existsSync(path))].map((path) => ({ path, data: readYaml(path) }));
+export interface SettingsSources {
+  files: Record<string, string>;
+  source(...path: string[]): string;
+  launch(profile: string, step: string, launch: Launch): Record<string, string>;
+}
+
+function settingsSources(settings: Settings, files: SettingsFile[]): SettingsSources {
+  const source = (...keys: string[]) => sourceFile(files, keys).layer;
+  return {
+    files: Object.fromEntries(files.map(({ layer, path }) => [layer, path])),
+    source,
+    launch(profile, step, launch) {
+      const own = settings.profiles[profile]!.steps[step];
+      const path = ["profiles", profile];
+      const from = (key: string) => {
+        if (key === "harness" && own?.harness == null) return source(...path, key);
+        if (own && Object.hasOwn(own, key)) return source(...path, "steps", step, key);
+        return source(...path, "harness-defaults", launch.harness, key);
+      };
+      return Object.fromEntries(Object.keys(launch).map((key) => [key, from(key)]));
+    },
+  };
+}
+
+export function readSettings(configDir: string, checkout?: string | null) {
+  const files: SettingsFile[] = [];
+  function add(layer: SettingsFile["layer"], path: string) {
+    if (layer === "built-in" || existsSync(path)) files.push({ layer, path, data: readYaml(path) });
+  }
+  add("built-in", join(import.meta.dir, "config.yaml"));
+  add("user", join(configDir, "config.yaml"));
+  if (checkout) add("project", join(checkout, ".keylight", "config.yaml"));
   let settings = mergeSettings(undefined, files[0]!);
   for (const file of files.slice(1)) settings = mergeSettings(settings, file);
   assertSettingsValid(settings, files);
-  return settings;
+  return { settings, sources: () => settingsSources(settings, files) };
+}
+
+export function loadSettings(configDir: string, checkout?: string | null): Settings {
+  return readSettings(configDir, checkout).settings;
 }
 
 function workflowNamed(settings: Settings, name: string): string[] {
@@ -218,6 +261,12 @@ function workflowNamed(settings: Settings, name: string): string[] {
 function profileProblem(settings: Settings, name: string): string | null {
   if (Object.hasOwn(settings.profiles, name)) return null;
   return `no profile named "${name}". Known: ${Object.keys(settings.profiles).join(", ")}`;
+}
+
+export function profileNamed(settings: Settings, name: string): Profile {
+  const problem = profileProblem(settings, name);
+  if (problem) throw new ConfigError(problem);
+  return settings.profiles[name]!;
 }
 
 function launchFor(profile: Profile, profileName: string, step: string): Launch | string {
