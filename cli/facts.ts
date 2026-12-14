@@ -1,6 +1,4 @@
-// The facts `keylight task status`, `task list` and `workflow list` state, as
-// YAML: one form for the supervisor and for a person. Every fact has a name,
-// and no field holds two.
+// The CLI states facts as YAML so a person and the supervisor read the same output.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -68,15 +66,18 @@ function documentFacts(
   return total ? { document, phases: `${done} of ${total} done` } : { document };
 }
 
-/** How a step will launch: prepared and not run, so it says exactly what the run will start. */
-function launchLabel({ name, step, launch, problem }: ResolvedStep, folder: string, problems: Set<string>) {
-  if (problem) problems.add(problem);
-  if (step.code) return "code";
+export function previewLaunch({ name, step, launch }: ResolvedStep, folder: string) {
   if (!launch) return undefined;
   const request = { step: name, task: "", folder, mode: step.mode!, launch };
-  const prepared = HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } });
-  if (prepared.launchProblem) problems.add(prepared.launchProblem);
-  else return prepared.label;
+  return HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } });
+}
+
+function launchLabel(resolved: ResolvedStep, folder: string, problems: Set<string>) {
+  if (resolved.step.code) return "code";
+  const prepared = previewLaunch(resolved, folder);
+  const problem = resolved.problem ?? prepared?.launchProblem;
+  if (problem) problems.add(problem);
+  else return prepared?.label;
 }
 
 type Liveness = (pane: string) => boolean | undefined;
@@ -176,7 +177,7 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
   };
 }
 
-const printFacts = (facts: object) => console.log(Bun.YAML.stringify(facts, null, 2).trimEnd());
+export const printFacts = (facts: object) => console.log(Bun.YAML.stringify(facts, null, 2).trimEnd());
 
 export function printStatus(config: Config, settings: Settings, named: string | undefined): number {
   const repo = currentRepo();
@@ -224,6 +225,12 @@ function listedTask({ task, folder, changed, linked }: StoredTask, settings: Set
 export function printTaskList(config: Config, settings: Settings): number {
   const repo = currentRepo();
   printFacts({ repo: repo.name, tasks: storedTasks(repo, config).map((task) => listedTask(task, settings)) });
+  return 0;
+}
+
+export function printProfiles(settings: Settings): number {
+  const profiles = Object.entries(settings.profiles).map(([profile, { harness }]) => ({ profile, harness }));
+  printFacts({ default: settings.defaults.profile, profiles });
   return 0;
 }
 

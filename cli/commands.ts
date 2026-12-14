@@ -2,6 +2,8 @@
 // from `viewer serve` on SIGTERM.
 
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
+import { config } from "./commands/config";
+import { profile } from "./commands/profile";
 import { step } from "./commands/step";
 import { task } from "./commands/task";
 import { viewer } from "./commands/viewer";
@@ -57,7 +59,7 @@ const SHARED_OPTIONS: Record<keyof ConfigFlags, Option> = {
   },
 };
 
-const ENTITIES: Record<string, Entity> = { task, step, workflow, viewer };
+const ENTITIES: Record<string, Entity> = { task, step, workflow, profile, config, viewer };
 
 const RENAMED: Record<string, string> = {
   start: "task start",

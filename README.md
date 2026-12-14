@@ -108,6 +108,10 @@ keylight step note "keep phases small"          # a note for the next session st
 keylight step tell --task retry-policy -- implement-outline 'Cover the empty migration.'
 keylight task status                            # the steps, how far they are and what the task needs, as YAML
 keylight workflow list [--task TASK]            # each workflow, when it fits and its steps (and what a task has left)
+keylight workflow show design --profile codex   # the steps in order and how each would launch
+keylight profile list                           # the default profile and each profile's harness
+keylight profile show claude                    # harness defaults and step overrides
+keylight config show                            # the merged workflow settings
 ```
 
 `--carry` copies the earlier task's newest document of each kind, in workflow
@@ -278,6 +282,28 @@ sets Sonnet at high effort for sub-agents in research questions and research.
 The `codex` profile runs every session in Codex. Its research sub-agents
 inherit the session's model and effort unless you override them in Codex or
 request a different assignment.
+
+#### Inspect the settings
+
+Run `keylight workflow show` to see the default workflow under the default
+profile. Try `keylight workflow show --profile codex` to compare the same
+steps under Codex. Each session step shows the launch settings Keylight
+would supply. A code step such as `worktree` has no launch. For an existing
+task's progress and saved choices, use `keylight task status`.
+
+`keylight profile show` prints the default profile's definition, including
+overrides for steps outside the default workflow. Give a profile name to
+inspect another. `keylight config show` prints all merged settings in
+`config.yaml` format, including prompts, shell checks and harness arguments.
+Review the output before sharing it.
+
+All three commands print YAML and ignore the current task. They never run
+shell checks or start sessions. Outside Git they use the built-in and personal
+settings. Add `--sources` to see the files Keylight read and where each
+setting came from. For example, `keylight workflow show research --sources`
+can show that a step's model comes from the project and its effort from
+your personal settings. An explicit workflow or profile name is marked
+`command line`.
 
 #### Where settings come from
 

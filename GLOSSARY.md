@@ -35,8 +35,8 @@ _Avoid_: fixed point, starting commit
 ## Definitions
 
 **Settings**:
-The defaults, workflows, steps and profiles Keylight loads in order from its built-in file, the user's file and the project's file.
-_Avoid_: config, workflows (for the whole)
+The defaults, workflows, steps and profiles Keylight loads in order from its built-in file, the user's file and the project's file. `keylight config show` prints the merged settings.
+_Avoid_: config (except in `config.yaml` and CLI names), workflows (for the whole)
 
 **Workflow**:
 A named, ordered list of steps, with a description of when it fits. A task follows one at a time and can continue on another, its done steps kept.
