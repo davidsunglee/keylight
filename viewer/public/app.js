@@ -595,7 +595,7 @@ function setupListing(filter) {
   });
 
   const noMatch = document.getElementById("no-match");
-  filter.addEventListener("input", () => {
+  function applyFilter() {
     const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
     for (const task of document.querySelectorAll("#tasks .task, #projects .task")) {
       task.hidden = !words.every((w) => task.dataset.search.includes(w));
@@ -611,6 +611,24 @@ function setupListing(filter) {
     if (!noMatch) return;
     const anyShown = document.querySelector("#tasks .task:not([hidden])");
     noMatch.textContent = anyShown ? "" : `No tasks match "${filter.value.trim()}"`;
+  }
+
+  filter.addEventListener("input", applyFilter);
+  // Older WebKit limits replaceState calls, so wait for the edit to finish there.
+  if (window.navigation) {
+    filter.addEventListener("input", () => {
+      window.navigation.updateCurrentEntry({ state: { filter: filter.value } });
+    });
+  } else {
+    filter.addEventListener("change", () => {
+      history.replaceState({ filter: filter.value }, "");
+    });
+  }
+  window.addEventListener("pageshow", () => {
+    const saved = window.navigation?.currentEntry.getState()?.filter ?? history.state?.filter;
+    if (!saved) return;
+    filter.value = saved;
+    applyFilter();
   });
 }
 

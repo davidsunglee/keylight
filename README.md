@@ -475,7 +475,8 @@ arranges the same tasks under a header per project, newest project first; a
 header folds its group, and its arrow opens the project's page. The chosen
 arrangement is remembered per device. A project's page, `/view/<project>`,
 reached from the project's crumb above any of its documents, lists that
-project's tasks newest first with the filter.
+project's tasks newest first with the filter. Back restores the filter you
+used on that page. Opening the same link afresh starts with an empty filter.
 
 ```sh
 keylight viewer open                         # task index
