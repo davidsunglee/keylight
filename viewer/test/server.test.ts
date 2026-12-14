@@ -493,9 +493,13 @@ describe("documents and directories", () => {
     expect(body).toContain("<title>Research gates</title>");
     expect(body).toContain(`<body class="with-sidebar" ${MERMAID_MODULE} data-doc="${doc}">`);
     expect(body).toContain(
-      '<nav class="crumbs" aria-label="Location"><a href="/" class="home">Artifacts</a><span class="sep">/</span>' +
+      '<span class="full-path"><a href="/" class="home">Artifacts</a><span class="sep">/</span>' +
         '<a href="/view/keylight">keylight</a><span class="sep">/</span><a href="/view/keylight/add-gates">add-gates</a>' +
-        '<span class="sep">/</span><span class="here">01-research-gates.md</span></nav>',
+        '<span class="sep">/</span><span class="here">01-research-gates.md</span></span>',
+    );
+    expect(body).toContain(
+      '<span class="short-path"><a href="/view/keylight/add-gates">add-gates</a>' +
+        '<span class="sep">/</span><span class="here">01 Research</span></span>',
     );
     expect(body).toContain(
       '<ul class="files">' +

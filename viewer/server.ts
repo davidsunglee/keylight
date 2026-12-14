@@ -248,7 +248,9 @@ ${hasSidebar ? `<aside class="sidebar" id="sidebar">${opts.sidebar}</aside>${SID
 </html>`;
 }
 
-function crumbs(rel: string, taskName?: string): string {
+const CRUMB_SEPARATOR = '<span class="sep">/</span>';
+
+function crumbParts(rel: string, taskName?: string): string[] {
   const parts = rel ? rel.split(sep) : [];
   let acc = "";
   const links = parts.map((part, i) => {
@@ -257,7 +259,11 @@ function crumbs(rel: string, taskName?: string): string {
     const label = escapeHtml(taskName && i === parts.length - 2 ? taskName : part);
     return last ? `<span class="here">${label}</span>` : `<a href="${viewPath(acc)}">${label}</a>`;
   });
-  return ['<a href="/" class="home">Artifacts</a>', ...links].join('<span class="sep">/</span>');
+  return ['<a href="/" class="home">Artifacts</a>', ...links];
+}
+
+function crumbs(rel: string): string {
+  return crumbParts(rel).join(CRUMB_SEPARATOR);
 }
 
 /**
@@ -275,20 +281,31 @@ function sidebarEntry(e: Entry) {
   return { e, rank, number, label };
 }
 
-function fileList(entries: Entry[], current: string): string {
+function fileList(entries: Entry[], current: Entry) {
   const ranked = entries.map(sidebarEntry);
   ranked.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
+  const counts = new Map<string, number>();
+  let currentLabel = current.name;
+  for (const { e, number, label } of ranked) {
+    if (e.document) counts.set(e.document.kind, (counts.get(e.document.kind) ?? 0) + 1);
+    if (e.rel === current.rel) currentLabel = number ? `${number} ${label}` : label;
+  }
   const items = ranked.map(({ e, number, label }) => {
     const opensHere = e.kind === "doc" || e.kind === "dir";
-    const active = e.rel === current ? ' class="active" aria-current="page"' : "";
+    const active = e.rel === current.rel ? ' class="active" aria-current="page"' : "";
+    const doc = e.document;
+    const suffix =
+      doc?.slug && (counts.get(doc.kind) ?? 0) > 1
+        ? `<span class="suffix"> - ${escapeHtml(doc.slug.replaceAll("-", " "))}</span>`
+        : "";
     const external = opensHere ? "" : ' target="_blank" rel="noopener"';
     return (
       `<li><a href="${entryHref(e)}"${active}${external} title="${escapeHtml(e.name)}">` +
-      `<span class="num">${number}</span><span class="label">${escapeHtml(label)}</span>` +
+      `<span class="num">${number}</span><span class="label">${escapeHtml(label)}${suffix}</span>` +
       `${opensHere ? "" : `<span class="tag">${e.kind}</span>`}</a></li>`
     );
   });
-  return `<ul class="files">${items.join("")}</ul>`;
+  return { files: `<ul class="files">${items.join("")}</ul>`, currentLabel };
 }
 
 function outlineList(outline: OutlineItem[]): string {
@@ -325,17 +342,19 @@ interface DocView {
   version: string;
 }
 
-async function docView(root: string, doc: Entry): Promise<{ view: DocView; entries: Entry[] }> {
+async function docView(root: string, doc: Entry): Promise<{ view: DocView; entries: Entry[]; currentLabel: string }> {
   const rendered = renderMarkdown(await Bun.file(doc.abs).text(), doc.abs, root);
   // Listed after the read, so a file added during it still appears: the page's
   // change stream opens only once the response arrives.
   const entries = list(root, dirname(doc.abs));
+  const { files, currentLabel } = fileList(entries, doc);
   return {
     entries,
+    currentLabel,
     view: {
       title: rendered.title,
       html: rendered.html,
-      files: fileList(entries, doc.rel),
+      files,
       outline: outlineList(rendered.outline),
       version: `${doc.mtime}-${doc.size}`,
     },
@@ -343,11 +362,16 @@ async function docView(root: string, doc: Entry): Promise<{ view: DocView; entri
 }
 
 async function docPage(site: Site, doc: Entry): Promise<string> {
-  const { view, entries } = await docView(site.root, doc);
+  const { view, entries, currentLabel } = await docView(site.root, doc);
+  const parts = crumbParts(doc.rel, readableName(dirname(doc.abs), entries));
+  const parents = parts.slice(0, -1);
   return shell(site, {
     title: view.title,
-    crumbs: crumbs(doc.rel, readableName(dirname(doc.abs), entries)),
+    crumbs:
+      `<span class="full-path">${parts.join(CRUMB_SEPARATOR)}</span>` +
+      `<span class="short-path">${parents.at(-1)}${CRUMB_SEPARATOR}<span class="here">${escapeHtml(currentLabel)}</span></span>`,
     sidebar:
+      `<nav class="drawer-path" aria-label="Folders">${parents.join(CRUMB_SEPARATOR)}</nav>` +
       `<section><h2>Files</h2><div id="files">${view.files}</div></section>` +
       `<section><h2>On this page</h2><div id="outline">${view.outline}</div></section>`,
     main: `<article class="doc" id="doc" data-version="${view.version}">${view.html}</article>`,
