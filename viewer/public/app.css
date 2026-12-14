@@ -778,9 +778,7 @@ a.chip:is(:hover, :focus-visible) {
 pre.code {
   position: relative;
   margin: 0 0 18px;
-  padding: 32px 16px 14px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  padding-top: 32px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -789,8 +787,10 @@ pre.code {
 }
 
 pre.code code {
-  display: inline-block;
-  min-width: 100%;
+  display: block;
+  padding: 0 16px 14px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   font: inherit;
 }
 
@@ -830,9 +830,11 @@ pre.code:focus-within::before {
   opacity: 0;
 }
 
-pre.diff {
-  padding-left: 0;
-  padding-right: 0;
+/* Every diff line's background extends to the end of the longest line. */
+pre.diff code {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  padding-inline: 0;
 }
 
 pre.diff .line {
@@ -1425,10 +1427,18 @@ pre.diff .hunk {
   }
 
   pre.code {
+    padding-top: 44px;
     font-size: 12.5px;
   }
 
   pre.code .copy {
+    top: 0;
+    right: 4px;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
     opacity: 1;
   }
 
