@@ -374,7 +374,11 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
     printDryRun(cwd, prepared);
     return "done";
   }
-  const env = stepEnv(ctx, name);
+  const env = {
+    ...stepEnv(ctx, name),
+    KEYLIGHT_CONFIG: ctx.config.configDir,
+    KEYLIGHT_STEP_CHECKOUT: ctx.repo.checkout,
+  };
   return mode.runSession({
     name,
     step,
@@ -453,7 +457,7 @@ function stepRange(ctx: RunContext, options: RunOptions): StepRange | null {
  */
 function reloadSettings(ctx: RunContext, name: string): ResolvedStep {
   try {
-    const latest = loadSettings(ctx.config.configDir);
+    const latest = loadSettings(ctx.config.configDir, ctx.repo.checkout);
     if (latest.workflows[ctx.record.workflow]?.steps.includes(name)) {
       ctx.settings = latest;
       ctx.workflow = resolveWorkflow(latest, ctx.record.workflow, ctx.record.profile);
@@ -498,7 +502,7 @@ function reportStop(mode: RunMode, step: string, outcome: Exclude<Outcome, "done
 }
 
 /** The command that gives a task a profile the settings define, for one whose own has gone from them. */
-const profileFix = (settings: Settings) => `keylight task run --profile ${settings.profile}`;
+const profileFix = (settings: Settings) => `keylight task run --profile ${settings.defaults.profile}`;
 
 /** Refuses a run with a step in its range that cannot launch, before any step starts. */
 function checkLaunches(ctx: RunContext, range: StepRange) {

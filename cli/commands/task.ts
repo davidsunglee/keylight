@@ -57,7 +57,11 @@ async function carryOver(invocation: Invocation, settings: Settings, workflow: s
   const folder = storedTaskFolder(currentRepo(), invocation.config, from);
   const record = TaskRecord.open(folder);
   // A task with no record was never run: its documents were written for the workflow being started.
-  const { steps } = resolveWorkflow(settings, record?.workflow ?? workflow, record?.profile ?? settings.profile);
+  const { steps } = resolveWorkflow(
+    settings,
+    record?.workflow ?? workflow,
+    record?.profile ?? settings.defaults.profile,
+  );
   const finishedAt = (name: string) => {
     const status = record && taskSteps(record, { task: from, settings }).step(name).status();
     return status?.is === "done" ? status.changedAt : undefined;
@@ -101,8 +105,8 @@ async function start(invocation: Invocation): Promise<number> {
   const { config } = invocation;
   const settings = await settingsIn(config);
   const repo = currentRepo();
-  const workflow = invocation.value("workflow") ?? settings.default;
-  const target = { workflow, profile: invocation.value("profile") ?? settings.profile };
+  const workflow = invocation.value("workflow") ?? settings.defaults.workflow;
+  const target = { workflow, profile: invocation.value("profile") ?? settings.defaults.profile };
   const exists = (task: string) =>
     new TaskError(`task ${task} already exists.\n${nextLine(`keylight task run --task ${task}`)}`);
   // Checked before seeding, which may ask Linear or a model.

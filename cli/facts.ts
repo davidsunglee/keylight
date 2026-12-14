@@ -157,7 +157,7 @@ function taskFacts(task: string, record: TaskRecord, settings: Settings): TaskFa
   const next = [
     ...(condition?.next ? [condition.next] : []),
     ...(worktreeState === "removed" && worktreeStillNeeded(record, workflow) ? ["keylight task worktree"] : []),
-    ...(problems.size && workflow.unknownProfile ? [`keylight task run --profile ${settings.profile}`] : []),
+    ...(problems.size && workflow.unknownProfile ? [`keylight task run --profile ${settings.defaults.profile}`] : []),
   ];
   return {
     task,
@@ -235,7 +235,7 @@ interface ListedFor {
 
 /** The steps of `workflow` the task still has to run. */
 function remainingSteps(workflow: string, { folder, record }: ListedFor, settings: Settings): string[] {
-  const resolved = resolveWorkflow(settings, workflow, record?.profile ?? settings.profile);
+  const resolved = resolveWorkflow(settings, workflow, record?.profile ?? settings.defaults.profile);
   const documented = record ? [] : documentedSteps(folder, resolved, settings);
   const done = (name: string) => (record ? record.isDone(name) : documented.includes(name));
   return resolved.steps.map(({ name }) => name).filter((name) => !done(name));
@@ -261,7 +261,7 @@ export function printWorkflows(config: Config, settings: Settings, named: string
     ...(forTask && { remaining: remainingSteps(workflow, forTask, settings) }),
   }));
   printFacts({
-    default: settings.default,
+    default: settings.defaults.workflow,
     ...(forTask && { task: forTask.task, ...(forTask.record && { workflow: forTask.record.workflow }) }),
     workflows,
   });

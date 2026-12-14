@@ -22,7 +22,8 @@ import {
   tempRepo,
 } from "./support";
 
-const TWO = "default: two\nworkflows:\n  two: { description: A test workflow., steps: [tdd, structure-outline] }\n";
+const TWO =
+  "defaults: { workflow: two }\nworkflows:\n  two: { description: A test workflow., steps: [tdd, structure-outline] }\n";
 const AWAITS = "tdd is delivered and awaits the person's confirmation: 03-tdd-demo.md.\n";
 const ANSWER = "Next:  keylight step answer --task demo <done | done-stop | open>\n";
 const STAYS: Move = { awaitCue: "never" };
@@ -462,7 +463,7 @@ describe.serial("a tell racing completion", () => {
       ].join("\n");
       using fixture = supervised(
         repo,
-        `${TWO}profiles:\n  default:\n    "*": { harness: codex }\nsteps:\n  tdd:\n    confirm: false\n    check: |\n      ${check.replaceAll("\n", "\n      ")}\n`,
+        `${TWO}profiles:\n  claude:\n    harness: codex\nsteps:\n  tdd:\n    confirm: false\n    check: |\n      ${check.replaceAll("\n", "\n      ")}\n`,
       );
       const { harness, rex } = fixture;
       const folder = repo.folder("demo");
@@ -529,7 +530,7 @@ describe.serial("revising a delivery after a clean exit", () => {
       `${program} puts the revision in the %s runner's first message`,
       async (runner) => {
         using repo = tempRepo({ tasks: ["demo"] });
-        using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: ${program} }\n`);
+        using fixture = supervised(repo, `${TWO}profiles:\n  claude:\n    harness: ${program}\n`);
         const { harness, rex } = fixture;
         const events = eventReader(repo.folder("demo"), "tdd");
         const opening = () => readRecord(repo).step("tdd");
@@ -634,7 +635,7 @@ describe.serial("revising a delivery after a clean exit", () => {
 
   test.each(["codex", "claude"])("%s exiting before its first prompt preserves confirmation", async (harness) => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: ${harness} }\n`);
+    using fixture = supervised(repo, `${TWO}profiles:\n  claude:\n    harness: ${harness}\n`);
     fixture.harness.plan({ tdd: [{ session: [{ write: { "03-tdd-demo.md": "# Done" } }, { exit: 0 }] }] });
     expect((await keylight("step", "open")).code).toBe(0);
     await eventually(
@@ -650,7 +651,8 @@ describe.serial("revising a delivery after a clean exit", () => {
 
   test("an unusable Codex resume preserves the exited delivery for confirmation", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    const profile = (args: string) => `${TWO}profiles:\n  default:\n    "*": { harness: codex${args} }\n`;
+    const profile = (args: string) =>
+      `${TWO}profiles:\n  claude:\n    harness: codex\n    harness-defaults:\n      codex: { ${args} }\n`;
     using fixture = supervised(repo, profile(""));
     fixture.harness.plan({ tdd: [{ session: delivers("03-tdd-demo.md", { exit: 0 }) }] });
     expect((await keylight("step", "open")).code).toBe(0);
@@ -661,7 +663,7 @@ describe.serial("revising a delivery after a clean exit", () => {
     );
     fixture.rex.close("block:fake-1");
     await eventually(() => !fixture.rex.alive("block:fake-1"), "the runner to exit");
-    writeWorkflows(repo, profile(", args: [--sandbox, read-only]"));
+    writeWorkflows(repo, profile("args: [--sandbox, read-only]"));
     expect((await keylight("step", "tell", "tdd", "Try again")).stderr).toContain(
       "conflicts with keylight's permission settings",
     );
@@ -673,7 +675,7 @@ describe.serial("revising a delivery after a clean exit", () => {
     "%s exposes an unobserved first revision turn while the session is open",
     async (harness) => {
       using repo = tempRepo({ tasks: ["demo"] });
-      using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: ${harness} }\n`);
+      using fixture = supervised(repo, `${TWO}profiles:\n  claude:\n    harness: ${harness}\n`);
       fixture.harness.plan({ tdd: [{ session: delivers("03-tdd-demo.md", { exit: 0 }) }, { session: [STAYS] }] });
       expect((await keylight("step", "open")).code).toBe(0);
       const events = eventReader(repo.folder("demo"), "tdd");
@@ -709,7 +711,7 @@ describe.serial("revising a delivery after a clean exit", () => {
 
   test("a crash after resume spawn waits for the original turn or the person's decision", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    using fixture = supervised(repo, `${TWO}profiles:\n  claude:\n    harness: codex\n`);
     const { harness, rex } = fixture;
     harness.plan({
       tdd: [
@@ -746,7 +748,7 @@ test.each(["answer", "tell"])(
   "a closed runner preserves the %s that wins the delivery race",
   async (first) => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, `${TWO}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    using fixture = supervised(repo, `${TWO}profiles:\n  claude:\n    harness: codex\n`);
     fixture.harness.plan({
       tdd: [{ session: delivers("03-tdd-demo.md", { exit: 0 }) }, { session: [{ awaitCue: "exit" }, { exit: 0 }] }],
     });

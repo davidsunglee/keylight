@@ -262,49 +262,100 @@ is an ordinary session in its pane, which you can watch and type into.
 
 ### Workflows, steps and profiles
 
-[The built-in settings](cli/workflows.yaml) define the workflows, steps and
-profiles. The default workflow is `design`. A **profile** sets the harness,
-model and effort for each session. Choose one with `--profile` when starting
-or continuing a task.
+[The built-in settings](cli/config.yaml) define the workflows, steps and
+profiles. New tasks use the `design` workflow and `claude` profile by default.
+A **profile** sets the harness, model and effort for each session. Choose one
+with `--profile` when starting or continuing a task.
 
-| Step | `default` | `codex` |
+| Step | `claude` | `codex` |
 | --- | --- | --- |
 | Grilling, product requirements and technical design | Claude Code · Fable | gpt-6.3-astra |
 | Structure outline | Codex · gpt-6.2-sol | gpt-6.2-sol |
 | Other session steps | Claude Code · Opus | gpt-6.2-sol |
 
-Both profiles use high effort for every session. The `default` profile also
+Both profiles use high effort for every session. The `claude` profile also
 sets Sonnet at high effort for sub-agents in research questions and research.
 The `codex` profile runs every session in Codex. Its research sub-agents
 inherit the session's model and effort unless you override them in Codex or
 request a different assignment.
 
-You can override individual step fields and profile entries in
-`~/.config/keylight/workflows.yaml`. This example moves the structure outline
-to Claude Code and adds a separate `frugal` profile.
+#### Where settings come from
+
+Keylight reads up to three files in this order. Later files win when they
+set the same field.
+
+1. [Built-in settings](cli/config.yaml)
+2. Personal settings in `$XDG_CONFIG_HOME/keylight/config.yaml`, or
+   `~/.config/keylight/config.yaml` when `XDG_CONFIG_HOME` is unset.
+   `--config DIR` or `KEYLIGHT_CONFIG` selects a different personal directory.
+3. Project settings in `.keylight/config.yaml` at the Git checkout root,
+   even when you run Keylight from a subdirectory. A supervised step in a
+   task worktree delivers against the runner’s checkout settings.
+
+**Use Keylight in repositories you trust.** Keylight loads project settings
+automatically. A project can run shell checks, choose skills and change
+harness arguments and permissions. Review the file before running a task
+on an unfamiliar branch.
+
+For example, a project can choose Codex for new tasks, change the effort
+for a single step and move the Claude profile's structure outline to Claude
+Code. It can also add a profile and a workflow.
 
 ```yaml
+defaults:
+  workflow: design
+  profile: codex
+
 profiles:
-  default:
-    structure-outline: { harness: claude }
+  codex:
+    steps:
+      research: { effort: medium }
+  claude:
+    steps:
+      structure-outline: { harness: claude }
   frugal:
-    claude: { model: sonnet, effort: medium }
-```
+    harness: claude
+    harness-defaults:
+      claude: { model: sonnet, effort: medium }
 
-A workflow you define names its steps and says when it fits, which is what the
-supervisor goes by when it recommends one:
-
-```yaml
 workflows:
   quick:
     description: A small fix whose shape is already clear.
     steps: [grill, worktree, implement-decisions, pr]
 ```
 
-Entries combine field by field: a step's own entry wins over its harness's
-entry (`claude`, `codex`), which wins over `"*"`. `subagents` sets the model
-and effort for the sub-agents a step's session dispatches, in Claude Code.
-A step can name any installed skill.
+- A workflow replaces the entire named workflow, including its description
+  and ordered steps. A step can name any installed skill.
+- Defaults, step definitions and profile entries merge field by field.
+  `args` and `subagents` each replace the whole field. `subagents` sets
+  the model and effort for sub-agents in Claude Code.
+- A new profile names its `harness`. A step can select a different one.
+  Keylight applies the selected harness's `harness-defaults`, then the
+  profile's entry for the step. A personal step setting therefore wins
+  over a project harness default. Set the same step field to override it.
+- When a step changes harness, it drops inherited settings for that step
+  and uses the new harness defaults plus any fields in the new step entry.
+  For example, switching `claude`'s `tdd` to Codex selects Sol and drops Fable.
+
+#### Choosing a profile for one task
+
+```sh
+keylight task start "Investigate the cache" --name cache --profile codex --no-run
+keylight task run --task cache --profile claude --dry-run
+keylight step open --task cache --profile claude
+```
+
+`task start`, `task run` and `step open` accept `--workflow` and `--profile`.
+A task remembers the names you choose. Changing a default affects new tasks.
+A dry run of an existing task previews a change without saving it. The runner
+reads settings again before each step, so edits to a named profile apply to
+later steps. Stop a live supervised run before switching profiles.
+
+When upgrading from `workflows.yaml`, move personal settings to `config.yaml`
+using the layout above. The built-in profile formerly called `default` is
+now `claude`. Resume an older task with `--profile claude` to update its record.
+
+#### Harness permissions
 
 Without a Keylight `permissions` setting, every Codex step uses
 `--approve-for-me` with the task folder added as writable. The flag selects
@@ -505,7 +556,7 @@ A path may go through a task link; it resolves to the same viewer link.
 | Artifact root | `--root` | `KEYLIGHT_ROOT` | `~/Artifacts` |
 | Port | `--port` | `KEYLIGHT_PORT` | `4747` |
 | Base URL for printed links | `--public-url` | `KEYLIGHT_PUBLIC_URL` | `http://localhost:<port>` |
-| Config directory (themes) | `--config` | `KEYLIGHT_CONFIG` | `~/.config/keylight` |
+| Personal directory (settings, prompts and themes) | `--config` | `KEYLIGHT_CONFIG` | `~/.config/keylight` |
 
 ### Themes
 

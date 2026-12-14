@@ -30,14 +30,37 @@ describe.serial("start", () => {
       `---\ntask: flaky\nrepo: demo-repo\ncreated: ${today()}\n---\n\n# Fix the flaky test\n\nFix the flaky test\n`,
     );
     const record = readRecord(repo, "flaky");
-    expect([record.workflow, record.profile, record.checkout]).toEqual(["design", "default", repo.checkout]);
+    expect([record.workflow, record.profile, record.checkout]).toEqual(["design", "claude", repo.checkout]);
     expect(stepRecords(repo, "flaky")).toEqual({});
     expect(existsSync(join(repo.checkout, ".artifacts/tasks/flaky/task.md"))).toBe(true);
   });
 
+  test("start in a subdirectory uses the checkout's defaults unless the task names its own", async () => {
+    using repo = tempRepo();
+    const sub = join(repo.checkout, "src");
+    for (const dir of [repo.checkout, sub]) mkdirSync(join(dir, ".keylight"), { recursive: true });
+    writeFileSync(join(repo.configDir, "config.yaml"), "defaults: { workflow: product, profile: claude }");
+    const project = join(repo.checkout, ".keylight", "config.yaml");
+    writeFileSync(project, "defaults: { workflow: research, profile: codex }");
+    writeFileSync(join(sub, ".keylight", "config.yaml"), "defaults: { profile: ignored }");
+    process.chdir(sub);
+    const start = (name: string, ...args: string[]) =>
+      keylight("task", "start", "Plan", "--name", name, "--no-run", ...args);
+    expect((await start("one")).code).toBe(0);
+    expect(readRecord(repo, "one")).toMatchObject({ workflow: "research", profile: "codex" });
+    expect((await start("two", "--workflow", "direct", "--profile", "claude")).code).toBe(0);
+    expect(readRecord(repo, "two")).toMatchObject({ workflow: "direct", profile: "claude" });
+    writeFileSync(project, "defaults: { profile: claude }");
+    const plan = await keylight("task", "run", "--task", "one", "--dry-run");
+    expect(plan.stdout).toContain("research workflow · codex profile");
+    const preview = await keylight("task", "run", "--task", "one", "--dry-run", "--profile", "claude");
+    expect(preview.stdout).toContain("research workflow · claude profile");
+    expect(readRecord(repo, "one").profile).toBe("codex");
+  });
+
   test("start takes the workflow and profile flags and refuses a task that already has a workflow", async () => {
     using repo = tempRepo();
-    writeFileSync(join(repo.configDir, "workflows.yaml"), 'profiles:\n  fast:\n    "*": { harness: codex }\n');
+    writeFileSync(join(repo.configDir, "config.yaml"), "profiles:\n  fast:\n    harness: codex\n");
     const created = await keylight(
       "task",
       "start",
@@ -76,7 +99,7 @@ describe.serial("start", () => {
     expect(await keylight("task", "start", "Fix it", "--name", "fix", "--profile", "nope")).toEqual({
       code: 1,
       stdout: "",
-      stderr: 'keylight: no profile named "nope". Known: default, codex\n',
+      stderr: 'keylight: no profile named "nope". Known: claude, codex\n',
     });
     expect(existsSync(repo.folder("fix"))).toBe(false);
     using _noHarness = scopedEnv({ PATH: repo.outside });
@@ -100,7 +123,7 @@ describe.serial("start", () => {
     using repo = tempRepo();
     const result = await keylight("task", "start", "Dry", "--name", "dry", "--dry-run");
     expect(result.code).toBe(0);
-    expect(result.stdout).toStartWith("Created task dry (design workflow).\ndry  design workflow · default profile\n");
+    expect(result.stdout).toStartWith("Created task dry (design workflow).\ndry  design workflow · claude profile\n");
     expect(result.stdout).not.toContain("Documents:");
     expect(stepRecords(repo, "dry")).toEqual({});
   });

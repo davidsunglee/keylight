@@ -4,7 +4,7 @@
 // handed. The test plays the supervisor and reads the task record.
 
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeClaudeTellDirectory, openClaudeTellDirectory } from "../claude-tell";
 import { readRecord, stepRecords, valueAfter, writeRecord } from "./run-support";
@@ -345,7 +345,7 @@ describe.serial("a supervised run", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(
       repo,
-      "default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd, structure-outline] }\n",
+      "defaults: { workflow: one }\nworkflows:\n  one: { description: A test workflow., steps: [tdd, structure-outline] }\n",
     );
     const { harness, rex } = fixture;
     harness.plan({ tdd: [{ session: delivers("03-tdd-demo.md") }] });
@@ -361,7 +361,7 @@ describe.serial("a supervised run", () => {
 
   test("a Codex session's id is recorded from its first hook", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    using fixture = supervised(repo, `${PAIR}profiles:\n  claude:\n    harness: codex\n`);
     const { harness } = fixture;
     harness.plan({
       "research-questions": [{ thread: "thread-7", session: [{ hook: "prompt" }, { awaitCue: "never" }] }],
@@ -381,16 +381,18 @@ describe.serial("a supervised run", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(
       repo,
-      "default: build\nworkflows:\n  build: { description: A test workflow., steps: [research-questions, worktree, research] }\nsteps:\n  research: { in: worktree }\n",
+      "defaults: { workflow: build }\nworkflows:\n  build: { description: A test workflow., steps: [research-questions, worktree, research] }\nsteps:\n  research: { in: worktree }\n",
     );
+    mkdirSync(join(repo.checkout, ".keylight"));
+    writeFileSync(join(repo.checkout, ".keylight", "config.yaml"), "steps: { research: { produces: decisions } }");
     const { harness, rex } = fixture;
     harness.plan({
       "research-questions": [{ session: delivers("01-research-questions-demo.md") }],
-      research: [{ session: [{ hook: "prompt" }, { awaitCue: "never" }] }],
+      research: [{ session: delivers("02-decisions-demo.md", { awaitCue: "never" }) }],
     });
 
     await keylight("step", "open");
-    await eventually(() => harness.launches()[1], "research to start in the third pane");
+    await eventually(() => readRecord(repo).retained, "research to deliver with the runner's project settings");
     const worktree = readRecord(repo).taskWorktree?.path;
     expect(worktree).toStartWith(join(repo.home, ".keylight"));
     expect(rex.splits().map(({ label, side }) => [label, side])).toEqual([
@@ -442,7 +444,7 @@ describe.serial("keylight task run --supervised", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = inPane(
       repo,
-      "default: three\nworkflows:\n  three: { description: A test workflow., steps: [research-questions, research, tdd] }\n",
+      "defaults: { workflow: three }\nworkflows:\n  three: { description: A test workflow., steps: [research-questions, research, tdd] }\n",
     );
     fixture.rex.plan([{ idle: true }]);
     fixture.harness.plan({ "research-questions": [{ session: delivers("01-research-questions-demo.md") }] });
@@ -506,7 +508,10 @@ describe.serial("keylight task run --supervised", () => {
 
   test("sending back an exited delivery resumes its session with the person's note", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = inPane(repo, "default: one\nworkflows:\n  one: {description: Design, steps: [tdd]}\n");
+    using fixture = inPane(
+      repo,
+      "defaults: { workflow: one }\nworkflows:\n  one: {description: Design, steps: [tdd]}\n",
+    );
     const { harness } = fixture;
     harness.plan({
       tdd: [{ session: delivers("01-tdd-demo.md", { exit: 0 }) }, { session: delivers("01-tdd-demo.md", { exit: 0 }) }],
@@ -554,7 +559,8 @@ describe.serial("keylight task run --supervised", () => {
     "a replacement runner concludes a %s step without a usable launch",
     async (finished) => {
       using repo = tempRepo({ tasks: ["demo"] });
-      const profile = 'profiles:\n  default:\n    "*": { harness: codex, args: ["--ask-for-approval=never"] }\n';
+      const profile =
+        'profiles:\n  claude:\n    harness: codex\n    harness-defaults:\n      codex: { args: ["--ask-for-approval=never"] }\n';
       using fixture = inPane(repo, PAIR + profile);
       fixture.rex.plan([{ idle: true }]);
       fixture.harness.help("codex resume", "Usage: codex resume [OPTIONS]\n  -s, --sandbox <SANDBOX>\n");
@@ -629,7 +635,7 @@ describe.serial("keylight task run --supervised", () => {
 
   test("resumes a Codex session that has a problem, and records the problem when it fails again", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = inPane(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    using fixture = inPane(repo, `${PAIR}profiles:\n  claude:\n    harness: codex\n`);
     writeRecord(
       repo,
       { "research-questions": { status: "open", harness: "codex", session: "t1" } },

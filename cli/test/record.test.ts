@@ -9,7 +9,7 @@ import { withSteps } from "./run-support";
 import { tempDir } from "./support";
 
 const settings = loadSettings(join(import.meta.dir, "no-such-config"));
-const TARGET = { workflow: "design", profile: "default", checkout: "/checkout" };
+const TARGET = { workflow: "design", profile: "claude", checkout: "/checkout" };
 const create = (folder: string, target = TARGET) => withSteps(TaskRecord.create(folder, target, settings)!, settings);
 const open = (folder: string) => withSteps(TaskRecord.open(folder)!, settings);
 
@@ -18,7 +18,7 @@ describe("TaskRecord", () => {
     using folder = tempDir();
     expect(() => TaskRecord.create(folder.path, { ...TARGET, workflow: "nope" }, settings)).toThrow(ConfigError);
     expect(() => TaskRecord.create(folder.path, { ...TARGET, profile: "nope" }, settings)).toThrow(
-      new ConfigError('no profile named "nope". Known: default, codex'),
+      new ConfigError('no profile named "nope". Known: claude, codex'),
     );
     expect(readdirSync(folder.path)).toEqual([]);
 
@@ -83,13 +83,13 @@ describe("TaskRecord", () => {
 
   test("retargeting refuses a newly given profile the settings lack, and keeps a recorded one that has gone", () => {
     using folder = tempDir();
-    const withOld = { ...settings, profiles: { ...settings.profiles, old: {} } };
+    const withOld = { ...settings, profiles: { ...settings.profiles, old: settings.profiles.claude! } };
     const record = TaskRecord.create(folder.path, { ...TARGET, profile: "old" }, withOld)!;
 
     expect(() => record.retarget({ profile: "nope" }, settings)).toThrow(ConfigError);
     record.retarget({ workflow: "direct" }, settings);
     expect([record.workflow, record.profile]).toEqual(["direct", "old"]);
-    expect(record.resolved(settings).unknownProfile).toBe('no profile named "old". Known: default, codex');
+    expect(record.resolved(settings).unknownProfile).toBe('no profile named "old". Known: claude, codex');
   });
 
   test("recording the task worktree marks the step that creates it done and reports whether it is still there", () => {
@@ -295,7 +295,7 @@ describe("TaskRecord", () => {
     const stale = TaskRecord.create(folder.path, TARGET, settings)!;
     TaskRecord.open(folder.path)!.retarget({ workflow: "direct" }, settings);
 
-    stale.retarget({ profile: "default" }, settings);
+    stale.retarget({ profile: "claude" }, settings);
     expect(TaskRecord.open(folder.path)?.workflow).toBe("direct");
   });
 });

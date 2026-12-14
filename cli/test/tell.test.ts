@@ -18,7 +18,7 @@ import {
 
 const step = "research-questions";
 const pane = "block:fake-1";
-const profile = 'profiles:\n  default:\n    "*": { harness: codex }\n';
+const profile = "profiles:\n  claude:\n    harness: codex\n";
 const tell = (text: string) => keylight("step", "tell", "--task", "demo", "--", step, text);
 
 describe.serial("telling the foreground step", () => {

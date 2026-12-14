@@ -8,15 +8,15 @@
 
 import { join } from "node:path";
 import type { Config } from "./config";
-import { TaskError } from "./errors";
+import { ConfigError, TaskError } from "./errors";
 import { currentSession, HARNESS_HOME_VARS } from "./harness";
 import { type Retained, type Runner, TaskRecord } from "./record";
 import { currentPane, isPaneAlive, splitPane } from "./rex";
 import type { RunContext } from "./run";
 import { nextLine } from "./say";
-import { type ResolvedStep, resolveWorkflow, type Settings } from "./settings";
+import { type ResolvedStep, type ResolvedWorkflow, resolveWorkflow, type Settings } from "./settings";
 import { scaled } from "./step-progress";
-import { currentRepo, currentTask, taskFolder } from "./task";
+import { currentRepo, currentTask, type Repo, taskFolder } from "./task";
 
 const ENTRY = join(import.meta.dir, "keylight.ts");
 
@@ -92,6 +92,7 @@ function runnerCommand(task: string, config: Config, range: HandedRange | undefi
 }
 
 interface PaneTarget {
+  repo: Repo;
   task: string;
   config: Config;
   record: TaskRecord;
@@ -107,14 +108,14 @@ interface PanePlace {
 
 /** Splits a pane running the runner for `step`, and gives `claim` that pane. */
 function openStepPane(
-  { task, config, record }: PaneTarget,
+  { repo, task, config, record }: PaneTarget,
   claim: Runner,
   step: string,
   { side, focus, anchor = currentPane()!, range }: PanePlace,
 ) {
   const pane = splitPane(anchor, {
     side,
-    cwd: record.checkout,
+    cwd: repo.checkout,
     label: `${task} · ${step}`,
     focus,
     command: runnerCommand(task, config, range),
@@ -142,17 +143,19 @@ function supervise(record: TaskRecord, task: string, pane: string, takeOver: boo
 /**
  * Claims the runner's place for a pane about to be opened, or returns
  * undefined while a live runner drives the task, which this pane then only
- * supervises. A move to another workflow is refused then.
+ * supervises. A move to another workflow or profile is refused then.
  */
-function claimRunner(record: TaskRecord, task: string, workflow: string): Runner | undefined {
+function claimRunner(record: TaskRecord, task: string, target: ResolvedWorkflow): Runner | undefined {
   const taken = runnerTaken(undefined, paneLiveness(record.runner?.pane));
   try {
     return record.takeRunner(undefined, taken);
   } catch (err) {
     if (!(err instanceof TaskError)) throw err;
     const running = `${task} is already running: ${err.message}`;
-    if (workflow !== record.workflow)
+    if (target.workflow !== record.workflow)
       throw new TaskError(`${running}, so it stays on the ${record.workflow} workflow. This pane supervises it.`);
+    if (target.profile !== record.profile)
+      throw new TaskError(`${running}, so it keeps the ${record.profile} profile. This pane supervises it.`);
     console.log(`${running}. This pane supervises it.`);
     return undefined;
   }
@@ -190,6 +193,7 @@ export interface OpenRequest {
   takeOver?: boolean;
   /** Continue the task on this workflow, its done steps kept. */
   workflow?: string;
+  profile?: string;
 }
 
 /**
@@ -201,7 +205,7 @@ export function openFirstStep(
   config: Config,
   settings: Settings,
   named: string | undefined,
-  { takeOver = false, workflow }: OpenRequest = {},
+  { takeOver = false, workflow, profile }: OpenRequest = {},
 ): number {
   const pane = currentPane();
   if (!pane) {
@@ -212,15 +216,17 @@ ${nextLine("keylight task run")}`);
   const task = currentTask(repo, named);
   const folder = taskFolder(repo, config, task);
   const record =
-    TaskRecord.open(folder) ?? TaskRecord.openOrCreate(folder, { checkout: repo.checkout, workflow }, settings);
-  const target = resolveWorkflow(settings, workflow ?? record.workflow, record.profile);
+    TaskRecord.open(folder) ??
+    TaskRecord.openOrCreate(folder, { checkout: repo.checkout, workflow, profile }, settings);
+  const target = resolveWorkflow(settings, workflow ?? record.workflow, profile ?? record.profile);
+  if (profile && target.unknownProfile) throw new ConfigError(target.unknownProfile);
   supervise(record, task, pane, takeOver);
   const finished = () => {
     console.log(`Every step of ${target.workflow} is done for ${task}.`);
     return 0;
   };
   if (!record.supervisedStep(target)) return finished();
-  const claim = claimRunner(record, task, target.workflow);
+  const claim = claimRunner(record, task, target);
   if (!claim) return 0;
   // The claim read the record afresh: a step can finish while Rex is asked whether its runner's pane is live.
   const next = record.supervisedStep(target);
@@ -228,11 +234,14 @@ ${nextLine("keylight task run")}`);
     record.settleClaim(claim, undefined);
     return finished();
   }
-  if (target.workflow !== record.workflow) {
-    record.retarget({ workflow: target.workflow }, settings);
-    console.log(`${task} continues on the ${target.workflow} workflow, its done steps kept.`);
+  const changeWorkflow = target.workflow !== record.workflow;
+  const changeProfile = target.profile !== record.profile;
+  if (changeWorkflow || changeProfile) {
+    record.retarget({ workflow, profile }, settings);
+    if (changeWorkflow) console.log(`${task} continues on the ${target.workflow} workflow, its done steps kept.`);
+    if (changeProfile) console.log(`${task} now uses the ${target.profile} profile.`);
   }
-  openFromSupervisor({ task, config, record }, claim, next, pane);
+  openFromSupervisor({ repo, task, config, record }, claim, next, pane);
   return 0;
 }
 

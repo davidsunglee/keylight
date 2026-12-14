@@ -29,7 +29,10 @@ function researched(repo: TempRepo, harness: "claude" | "codex" = "claude") {
 describe.serial("keylight step reopen", () => {
   test("with no step running, resumes the session to the right of this pane with the message, and changes no progress", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, `${PAIR}profiles:\n  default:\n    research: { subagents: { model: haiku } }\n`);
+    using fixture = supervised(
+      repo,
+      `${PAIR}profiles:\n  claude:\n    steps:\n      research: { subagents: { model: haiku } }\n`,
+    );
     const { harness, rex } = fixture;
     researched(repo);
     harness.plan({
@@ -152,7 +155,7 @@ describe.serial("keylight step reopen", () => {
 
   test("reopens a Codex pr session the profile has moved to Claude Code with the Codex default", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    const profile = "profiles:\n  default:\n    pr: { harness: claude, permissions: auto }\n";
+    const profile = "profiles:\n  claude:\n    steps:\n      pr: { harness: claude, permissions: auto }\n";
     using fixture = supervised(repo, `${PAIR}${profile}`);
     const { rex } = fixture;
     rex.plan([{ idle: true }]);
@@ -166,7 +169,7 @@ describe.serial("keylight step reopen", () => {
 
   test("reopens a recorded Codex session with explicit Codex permissions even after a harness change", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    const profile = "profiles:\n  default:\n    codex: { permissions: workspace-write }\n";
+    const profile = "profiles:\n  claude:\n    harness-defaults:\n      codex: { permissions: workspace-write }\n";
     using fixture = supervised(repo, `${PAIR}${profile}`);
     fixture.rex.plan([{ idle: true }]);
     researched(repo, "codex");
@@ -177,33 +180,10 @@ describe.serial("keylight step reopen", () => {
     expect(split?.command.slice(resume, resume + 4)).toEqual(["codex", "resume", "-s", "workspace-write"]);
   }, 30_000);
 
-  test.each([
-    [
-      "explicit Claude with a Codex sandbox",
-      '    "*": { harness: claude, permissions: read-only }\n    claude: { permissions: auto }\n',
-      ["-s", "read-only"],
-    ],
-    ["implicit Claude with a Claude mode", '    "*": { permissions: auto }\n', ["--approve-for-me"]],
-  ])(
-    "reopens a Codex session under a wildcard for %s",
-    async (_case, entries, permissions) => {
-      using repo = tempRepo({ tasks: ["demo"] });
-      using fixture = supervised(repo, `${PAIR}profiles:\n  profile:\n${entries}profile: profile\n`);
-      fixture.rex.plan([{ idle: true }]);
-      writeRecord(repo, { research: { harness: "codex", session: "r1" } }, { profile: "profile" });
-
-      expect((await keylight("step", "reopen", "research")).code).toBe(0);
-      const [split] = fixture.rex.splits();
-      const resume = split!.command.indexOf("codex");
-      expect(split?.command.slice(resume + 2, resume + 2 + permissions.length)).toEqual(permissions);
-    },
-    30_000,
-  );
-
   test("reopens a session in the harness the profile has moved its step from without that harness's profile permissions", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     const profile =
-      "profiles:\n  default:\n    claude: { permissions: bypassPermissions }\n    research: { harness: codex }\n";
+      "profiles:\n  claude:\n    harness-defaults:\n      claude: { permissions: bypassPermissions }\n    steps:\n      research: { harness: codex }\n";
     using fixture = supervised(repo, `${PAIR}${profile}`);
     const { rex } = fixture;
     rex.plan([{ idle: true }]);

@@ -31,6 +31,7 @@ export const step: Entity = {
           value: "NAME",
           about: "continue the task on this workflow from the settings, keeping its done steps",
         },
+        profile: { value: "NAME", about: "continue the task with this profile, keeping its done steps" },
       },
       details: [
         "Resumes the open supervised step or starts at the first unfinished step.",
@@ -44,6 +45,7 @@ export const step: Entity = {
         return openFirstStep(config, await settingsIn(config), task, {
           takeOver: invocation.has("take-over"),
           workflow: invocation.value("workflow"),
+          profile: invocation.value("profile"),
         });
       },
     },

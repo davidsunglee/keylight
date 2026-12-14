@@ -81,7 +81,7 @@ describe.serial("holding an autonomous step", () => {
 
   test("Codex prompts attributed to the person do not hold, including after an explicit release", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    using fixture = supervised(repo, `${PAIR}profiles:\n  claude:\n    harness: codex\n`);
     const { harness } = fixture;
     harness.plan({
       [STEP]: [
@@ -217,7 +217,7 @@ describe.serial("holding an autonomous step", () => {
       if (releaseOffline) expect((await release()).code).toBe(0);
       const sentBack = when === "sent back to a different harness";
       if (sentBack || when === "with a different harness") {
-        const settings = `profiles:\n  default:\n    "*": { harness: codex }\nsteps:\n  ${STEP}: { mode: interactive }\n`;
+        const settings = `profiles:\n  claude:\n    harness: codex\nsteps:\n  ${STEP}: { mode: interactive }\n`;
         writeWorkflows(repo, PAIR + settings);
       }
       await keylight("step", "open");
@@ -251,7 +251,7 @@ describe.serial("holding an autonomous step", () => {
     const name = "-review changes";
     using fixture = supervised(
       repo,
-      `default: pair
+      `defaults: { workflow: pair }
 workflows:
   pair: { description: A test workflow., steps: [research-questions, "${name}"] }
 steps:
@@ -315,7 +315,7 @@ steps:
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(
       repo,
-      "default: pair\nworkflows:\n  pair: { description: A test workflow., steps: [research, research-questions, tdd] }\n",
+      "defaults: { workflow: pair }\nworkflows:\n  pair: { description: A test workflow., steps: [research, research-questions, tdd] }\n",
     );
     const { harness } = fixture;
     writeRecord(repo, { research: { status: "open" } }, { workflow: "pair" });
@@ -364,7 +364,7 @@ steps:
       using repo = tempRepo({ tasks: ["demo"] });
       using fixture = supervised(
         repo,
-        `default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\nsteps:\n  tdd: { confirm: ${confirm} }\n`,
+        `defaults: { workflow: one }\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\nsteps:\n  tdd: { confirm: ${confirm} }\n`,
       );
       expect(await keylight("step", "release", "tdd")).toMatchObject({
         code: 1,
@@ -375,7 +375,7 @@ steps:
       await eventually(() => state(repo, "tdd")?.is === "working", "tdd to start");
       writeWorkflows(
         repo,
-        "default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\nsteps:\n  tdd: { mode: headless, confirm: false }\n",
+        "defaults: { workflow: one }\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\nsteps:\n  tdd: { mode: headless, confirm: false }\n",
       );
       const stderr =
         "keylight: tdd is interactive. Holds apply to autonomous steps.\n" +
@@ -433,7 +433,7 @@ describe.serial("interruptions", () => {
 
   test("a session no hook reports from has not started, until its first hook arrives, which the wait reports", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    using fixture = supervised(repo, `${PAIR}profiles:\n  claude:\n    harness: codex\n`);
     const { harness, rex } = fixture;
     harness.plan({ [STEP]: [{ session: [{ awaitCue: "trusted" }, { hook: "prompt", payload: "prompt" }, STAYS] }] });
 
@@ -458,7 +458,7 @@ describe.serial("interruptions", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(
       repo,
-      "default: one\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\n",
+      "defaults: { workflow: one }\nworkflows:\n  one: { description: A test workflow., steps: [tdd] }\n",
     );
     const { harness, rex } = fixture;
     const notification: Move = { hook: "permission-prompt", payload: "permission-prompt" };
@@ -498,7 +498,7 @@ describe.serial("interruptions", () => {
 
   test("an autonomous clean exit without delivery fails even when local evidence exists", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
-    using fixture = supervised(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
+    using fixture = supervised(repo, `${PAIR}profiles:\n  claude:\n    harness: codex\n`);
     const { harness, rex } = fixture;
     harness.plan({
       [STEP]: [
@@ -526,7 +526,7 @@ describe.serial("interruptions", () => {
     "a Codex request stays in its pane when the step %s",
     async (outcome) => {
       using repo = tempRepo({ tasks: ["demo"] });
-      using fixture = supervised(repo, `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\n`);
+      using fixture = supervised(repo, `${PAIR}profiles:\n  claude:\n    harness: codex\n`);
       const { harness, rex } = fixture;
       const request: Move = { hook: "permission", payload: "permission" };
       const finish: Move[] = outcome === "recovers" ? [{ write: DOCUMENT }, { run: "keylight step deliver" }] : [];
@@ -589,7 +589,7 @@ test("a tell wins the autonomous conclusion lock while the runner is checking ev
   ].join("\n");
   using fixture = supervised(
     repo,
-    `${PAIR}profiles:\n  default:\n    "*": { harness: codex }\nsteps:\n  ${STEP}:\n    check: |\n      ${check.replaceAll("\n", "\n      ")}\n`,
+    `${PAIR}profiles:\n  claude:\n    harness: codex\nsteps:\n  ${STEP}:\n    check: |\n      ${check.replaceAll("\n", "\n      ")}\n`,
   );
   const { harness, rex } = fixture;
   const folder = repo.folder("demo");

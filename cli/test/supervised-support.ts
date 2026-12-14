@@ -7,7 +7,7 @@ import { writeWorkflows } from "./run-support";
 import { fakeHarness, fakeRex, scopedEnv, type TempRepo } from "./support";
 
 export const PAIR =
-  "default: pair\nworkflows:\n  pair: { description: A test workflow., steps: [research-questions, research] }\n";
+  "defaults: { workflow: pair }\nworkflows:\n  pair: { description: A test workflow., steps: [research-questions, research] }\n";
 export const SUPERVISOR = "block:supervisor";
 
 export const delivers = (file: string, ...after: Move[]): Move[] => [

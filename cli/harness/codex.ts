@@ -32,9 +32,6 @@ function codexHooks(): string[] {
 
 const APPROVE_FOR_ME = "--approve-for-me";
 
-export const isCodexSandbox = (mode: string | undefined): boolean =>
-  mode === "read-only" || mode === "workspace-write" || mode === "danger-full-access";
-
 const CODEX_PERMISSION_OPTIONS = new Set([
   "--sandbox",
   "--ask-for-approval",

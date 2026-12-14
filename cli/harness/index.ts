@@ -5,7 +5,6 @@ import { codex, codexStartupProblem } from "./codex";
 import { HARNESS_VAR, type Harness, type PreparedSession } from "./session";
 
 export { namingCommand } from "./claude";
-export { isCodexSandbox } from "./codex";
 export { hookKinds, isHookKind } from "./hooks";
 export {
   type Harness,
