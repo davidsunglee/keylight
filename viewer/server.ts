@@ -356,7 +356,7 @@ async function docView(root: string, doc: Entry): Promise<{ view: DocView; entri
       html: rendered.html,
       files,
       outline: outlineList(rendered.outline),
-      version: `${doc.mtime}-${doc.size}`,
+      version: Bun.hash(rendered.html).toString(16),
     },
   };
 }

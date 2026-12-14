@@ -183,7 +183,8 @@ a:hover {
   margin-top: 8px;
 }
 
-a.chip:hover {
+a.chip:is(:hover, :focus-visible) {
+  background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent);
   text-decoration: none;
@@ -404,7 +405,13 @@ a.chip:hover {
   cursor: pointer;
 }
 
+.outline .fold-mark {
+  padding-right: 12px;
+}
+
+.frontmatter summary::before,
 .fold-mark::before {
+  flex: none;
   width: 6px;
   height: 7px;
 }
@@ -427,6 +434,9 @@ a.chip:hover {
 
 .outline a.current,
 .outline details:not([open]):has(a.current) > summary a {
+  box-shadow: inset 2px 0 var(--accent);
+  border-radius: 0 4px 4px 0;
+  background: color-mix(in oklab, var(--accent) 6%, transparent);
   color: var(--accent);
   font-weight: 600;
 }
@@ -645,8 +655,9 @@ a.chip:hover {
   display: none;
 }
 
-/* The disclosure triangle, here and in the outline. */
+/* Shared disclosure triangle. */
 .section > summary > ::before,
+.frontmatter summary::before,
 .fold-mark::before {
   content: "";
   background: var(--muted);
@@ -654,12 +665,12 @@ a.chip:hover {
   transition: transform 0.12s;
 }
 
-/* In the document it hangs in the margin, so the heading stays aligned with the others. */
+/* On wide screens the triangle hangs in the margin to keep headings aligned. */
 .section > summary > ::before {
   display: inline-block;
-  width: 0.45em;
-  height: 0.55em;
-  margin: 0 0.3em 0 -0.75em;
+  width: 0.36em;
+  height: 0.45em;
+  margin: 0 0.4em 0 -0.76em;
 }
 
 .section > summary:hover > ::before,
@@ -668,6 +679,7 @@ a.chip:hover {
 }
 
 .section[open] > summary > ::before,
+.frontmatter[open] summary::before,
 .outline [open] > summary > .fold-mark::before {
   transform: rotate(90deg);
 }
@@ -692,17 +704,13 @@ a.chip:hover {
 
 .frontmatter summary {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  gap: 8px;
+  overflow-wrap: anywhere;
   cursor: pointer;
   list-style: none;
   color: var(--muted);
-}
-
-.frontmatter .chip {
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .frontmatter summary::-webkit-details-marker {
@@ -1402,6 +1410,10 @@ pre.diff .hunk {
     font-size: 1.1rem;
   }
 
+  .section > summary > ::before {
+    margin-left: 0;
+  }
+
   pre.code,
   .mermaid-block,
   .table-wrap {
@@ -1464,6 +1476,7 @@ pre.diff .hunk {
   .sidebar,
   .sidebar-resizer::after,
   .section > summary > ::before,
+  .frontmatter summary::before,
   .fold-mark::before {
     transition: none;
   }

@@ -52,10 +52,10 @@ describe("renderMarkdown", () => {
     expect(html("# Only a title\n\ntext")).toBe('<h1 id="only-a-title">Only a title</h1>\n<p>text</p>\n');
   });
 
-  test("shows YAML frontmatter as a folded table, with chips for the summary keys", () => {
-    expect(html("---\ntype: tdd\ntags: [a, b]\nmeta: {x: 1}\nempty: null\n---\nBody")).toBe(
-      '<details class="frontmatter"><summary><span class="chip">tdd</span></summary><table>' +
-        "<tr><th>type</th><td>tdd</td></tr><tr><th>tags</th><td>a, b</td></tr>" +
+  test("shows YAML frontmatter as a folded table with a single summary", () => {
+    expect(html("---\ntype: tdd\nbranch: a&b\ntags: [a, b]\nmeta: {x: 1}\nempty: null\n---\nBody")).toBe(
+      '<details class="frontmatter"><summary>tdd · a&amp;b</summary><table>' +
+        "<tr><th>type</th><td>tdd</td></tr><tr><th>branch</th><td>a&amp;b</td></tr><tr><th>tags</th><td>a, b</td></tr>" +
         "<tr><th>meta</th><td>{&quot;x&quot;:1}</td></tr><tr><th>empty</th><td>null</td></tr></table></details>\n" +
         "<p>Body</p>\n",
     );
