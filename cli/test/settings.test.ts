@@ -52,7 +52,9 @@ describe("loadSettings", () => {
       mode: "interactive",
       produces: "tdd",
     });
-    expect(settings.profiles).toEqual({ default: { "*": { harness: "claude" } } });
+    for (const name of ["implement-outline", "implement-decisions"]) {
+      expect(settings.steps[name]).toMatchObject({ mode: "interactive", confirm: false, in: "worktree" });
+    }
     expect(load("")).toEqual(settings);
     expect(load("# nothing but a comment\n")).toEqual(settings);
   });
@@ -90,7 +92,7 @@ describe("loadSettings", () => {
       produces: "tdd",
     });
     expect(settings.steps.extra).toEqual({ skill: "kl:extra", mode: "headless" });
-    expect(settings.profiles.default).toEqual({ "*": { harness: "claude", model: "opus" } });
+    expect(settings.profiles.default?.["*"]).toEqual({ harness: "claude", model: "opus" });
     expect(settings.profiles.fast).toEqual({ "*": { harness: "codex" } });
   });
 
@@ -123,7 +125,7 @@ describe("loadSettings", () => {
       '<config>/workflows.yaml: step "odd" needs "mode: headless" or "mode: interactive"',
     );
     expect(problem("default: nope\n")).toBe('no workflow named "nope". Known: direct, design, product, research');
-    expect(problem("profile: nope\n")).toBe('no profile named "nope". Known: default');
+    expect(problem("profile: nope\n")).toBe('no profile named "nope". Known: default, codex');
   });
 
   test("a workflow written as a list of steps, or without a description, shows the form to write it in", () => {
@@ -158,6 +160,53 @@ describe("loadSettings", () => {
 
 describe("resolveWorkflow", () => {
   const launches = (resolved: ResolvedWorkflow) => Object.fromEntries(resolved.steps.map((s) => [s.name, s.launch]));
+
+  test("the default profile launches both research steps with Sonnet sub-agents and the outline in Codex", () => {
+    const settings = load();
+    const claude = { harness: "claude", model: "opus", effort: "high" } as const;
+    const research = { ...claude, subagents: { model: "sonnet", effort: "high" } };
+    const fable = { ...claude, model: "fable" };
+    expect(launches(resolveWorkflow(settings, "product", "default"))).toEqual({
+      "research-questions": research,
+      research,
+      prd: fable,
+      tdd: fable,
+      "structure-outline": { harness: "codex", model: "gpt-6.2-sol", effort: "high" },
+      worktree: undefined,
+      "implement-outline": claude,
+      pr: claude,
+    });
+    expect(launches(resolveWorkflow(settings, "direct", "default"))).toEqual({
+      grill: fable,
+      worktree: undefined,
+      "implement-decisions": claude,
+      review: claude,
+      pr: claude,
+    });
+  });
+
+  test("the codex profile uses Astra for grilling, PRD and TDD and Sol elsewhere, all at high effort", () => {
+    const settings = load();
+    const sol = { harness: "codex", model: "gpt-6.2-sol", effort: "high" } as const;
+    const astra = { ...sol, model: "gpt-6.3-astra" };
+    expect(launches(resolveWorkflow(settings, "product", "codex"))).toEqual({
+      "research-questions": sol,
+      research: sol,
+      prd: astra,
+      tdd: astra,
+      "structure-outline": sol,
+      worktree: undefined,
+      "implement-outline": sol,
+      pr: sol,
+    });
+    expect(launches(resolveWorkflow(settings, "direct", "codex"))).toEqual({
+      grill: astra,
+      worktree: undefined,
+      "implement-decisions": sol,
+      review: sol,
+      pr: sol,
+    });
+  });
 
   test("a workflow's steps in order, or the known names", () => {
     const settings = load();
@@ -194,7 +243,11 @@ describe("resolveWorkflow", () => {
       effort: "medium",
       permissions: "read-only",
     });
-    expect(launches(resolveWorkflow(settings, "design", "default")).pr).toEqual({ harness: "claude" });
+    expect(launches(resolveWorkflow(settings, "design", "default")).pr).toEqual({
+      harness: "claude",
+      model: "opus",
+      effort: "high",
+    });
   });
 
   test("a code step has no launch", () => {
@@ -204,7 +257,7 @@ describe("resolveWorkflow", () => {
 
   test("a profile the settings do not define is every session step's problem", () => {
     const resolved = resolveWorkflow(load(), "direct", "nope");
-    const unknown = 'no profile named "nope". Known: default';
+    const unknown = 'no profile named "nope". Known: default, codex';
     expect(resolved.unknownProfile).toBe(unknown);
     expect(resolved.steps.map((s) => s.problem)).toEqual([unknown, undefined, unknown, unknown, unknown]);
     expect(resolved.steps.every((s) => s.launch === undefined)).toBe(true);

@@ -84,12 +84,14 @@ steps:
     skill: kl:implement-outline
     mode: interactive
     in: worktree
+    confirm: false
   implement-decisions:
     title: the implementation
     skill: kl:implement-decisions
-    mode: headless
+    mode: interactive
     in: worktree
     phases: decisions
+    confirm: false
   review:
     title: the review
     skill: kl:review-loop
@@ -132,3 +134,17 @@ steps:
 profiles:
   default:
     "*": { harness: claude }
+    claude: { model: opus, effort: high }
+    codex: { model: gpt-6.2-sol, effort: high }
+    grill: { model: fable }
+    prd: { model: fable }
+    tdd: { model: fable }
+    structure-outline: { harness: codex }
+    research-questions: { subagents: { model: sonnet, effort: high } }
+    research: { subagents: { model: sonnet, effort: high } }
+  codex:
+    "*": { harness: codex }
+    codex: { model: gpt-6.2-sol, effort: high }
+    grill: { model: gpt-6.3-astra }
+    prd: { model: gpt-6.3-astra }
+    tdd: { model: gpt-6.3-astra }

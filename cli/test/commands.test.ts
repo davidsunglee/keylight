@@ -76,7 +76,7 @@ describe.serial("start", () => {
     expect(await keylight("task", "start", "Fix it", "--name", "fix", "--profile", "nope")).toEqual({
       code: 1,
       stdout: "",
-      stderr: 'keylight: no profile named "nope". Known: default\n',
+      stderr: 'keylight: no profile named "nope". Known: default, codex\n',
     });
     expect(existsSync(repo.folder("fix"))).toBe(false);
     using _noHarness = scopedEnv({ PATH: repo.outside });
@@ -114,7 +114,9 @@ describe.serial("run", () => {
     expect(result.stderr).toBe("");
     const banners = result.stdout.split("\n").filter((line) => line.startsWith("▸ "));
     expect(banners.map((line) => line.split("  ")[0])).toEqual(DESIGN_STEPS.map((step) => `▸ ${step}`));
-    expect(result.stdout).toContain(`  in ${repo.checkout}\n  claude -p '/kl:create-research-questions`);
+    expect(result.stdout).toContain(
+      `  in ${repo.checkout}\n  CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 CLAUDE_CODE_SUBAGENT_EFFORT=high claude -p '/kl:create-research-questions`,
+    );
     expect(result.stdout).not.toContain("Documents:");
     expect(existsSync(join(repo.folder("demo"), ".keylight.json"))).toBe(false);
   });
@@ -123,8 +125,8 @@ describe.serial("run", () => {
     using _repo = tempRepo({ tasks: ["demo"] });
     const ranged = await keylight("task", "run", "--dry-run", "--from", "tdd", "--until", "structure-outline");
     expect(ranged.stdout.split("\n").filter((line) => line.startsWith("▸ "))).toEqual([
-      "▸ tdd  claude · interactive",
-      "▸ structure-outline  claude · interactive",
+      "▸ tdd  claude · fable · high · interactive",
+      "▸ structure-outline  codex · gpt-6.2-sol · high · interactive",
     ]);
     expect(await keylight("task", "run", "--dry-run", "--from", "nope")).toEqual({
       code: 1,

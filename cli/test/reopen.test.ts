@@ -66,6 +66,10 @@ describe.serial("keylight step reopen", () => {
       "r1",
       `${REOPENED}\n\nAdd the cache to the research`,
       ...claudeGrant(repo.folder("demo")),
+      "--model",
+      "opus",
+      "--effort",
+      "high",
     ]);
     expect(launch).toMatchObject({ cwd: repo.checkout, env: { KEYLIGHT_TASK: "demo", KEYLIGHT_STEP: "research" } });
     expect(launch.env).toMatchObject({ CLAUDE_CODE_SUBAGENT_MODEL: "haiku" });
