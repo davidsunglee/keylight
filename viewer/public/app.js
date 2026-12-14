@@ -481,6 +481,12 @@ function setupDocument(events) {
     document.title = view.title;
     decorate();
     window.scrollTo({ top: scroll });
+    if (!live.hidden && window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      live.animate([{ backgroundColor: "color-mix(in oklab, var(--green) 36%, var(--bg))" }, {}], {
+        duration: 850,
+        easing: "ease-out",
+      });
+    }
   }
 
   const live = document.getElementById("live");

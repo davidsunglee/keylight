@@ -25,13 +25,12 @@ fs.symlinkSync(outside, join(root, "repo", "away"));
 afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 
 describe("lookup", () => {
-  test("names a file or directory below the base, with its kind, size and path from the base", () => {
+  test("names a file or directory below the base, with its kind and path from the base", () => {
     expect(lookup(root, "repo/task/01-tdd-x.md")).toMatchObject({
       abs: join(task, "01-tdd-x.md"),
       rel: "repo/task/01-tdd-x.md",
       name: "01-tdd-x.md",
       kind: "doc",
-      size: 1,
     });
     expect(lookup(root, "repo/task")?.kind).toBe("dir");
     expect(lookup(root, "")).toMatchObject({ rel: "", kind: "dir" });

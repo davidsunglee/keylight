@@ -332,8 +332,8 @@ function renderFrontmatter(data: Record<string, unknown>): string {
     Array.isArray(v) ? v.map(String).join(", ") : v !== null && typeof v === "object" ? JSON.stringify(v) : String(v);
   const summary = ["type", "status", "branch", "date"]
     .filter((k) => data[k] !== undefined && data[k] !== null)
-    .map((k) => `<span class="chip">${escapeHtml(show(data[k]))}</span>`)
-    .join("");
+    .map((k) => escapeHtml(show(data[k])))
+    .join(" · ");
   const rows = Object.entries(data)
     .map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(show(v))}</td></tr>`)
     .join("");

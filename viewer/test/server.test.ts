@@ -9,7 +9,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -487,9 +486,8 @@ describe("the viewer's own routes", () => {
 describe("documents and directories", () => {
   const doc = "keylight/add-gates/01-research-gates.md";
 
-  test("/view/ renders a document with its files, outline, location and version", async () => {
+  test("/view/ renders a document with its files, outline and location", async () => {
     const body = await text(`/view/${doc}`);
-    const stat = statSync(join(root, doc));
     expect(body).toContain("<title>Research gates</title>");
     expect(body).toContain(`<body class="with-sidebar" ${MERMAID_MODULE} data-doc="${doc}">`);
     expect(body).toContain(
@@ -525,7 +523,6 @@ describe("documents and directories", () => {
         '<a href="#findings">Findings</a></summary><ul><li class="l3"><a href="#speed">Speed</a></li></ul></details></li>' +
         '<li class="l2"><a href="#open-questions">Open questions</a></li></ul>',
     );
-    expect(body).toContain(`<article class="doc" id="doc" data-version="${stat.mtimeMs}-${stat.size}">`);
     expect(body).toContain("<p>Stream&lt;T&gt; stays text, and <b>bold</b> stays bold.</p>");
   });
 
@@ -596,6 +593,18 @@ describe("documents and directories", () => {
     expect(res.headers.get("location")).toBe("/raw/keylight/add-gates/page.html");
   });
 
+  test("the live version follows rendered content, even when file size and modification time are unchanged", async () => {
+    const version = async () => {
+      const response = await get("/frag/top.md");
+      return ((await response.json()) as { version: string }).version;
+    };
+    const original = await version();
+    plantAt(ARCHIVED_MTIME, { "top.md": "# At the root\n" });
+    expect(await version()).toBe(original);
+    plantAt(ARCHIVED_MTIME, { "top.md": "# At the edge\n" });
+    expect(await version()).not.toBe(original);
+  });
+
   test("/frag/ returns a document's parts for a live refresh, and refuses anything else", async () => {
     const res = await get(`/frag/${doc}`);
     expect(res.status).toBe(200);
@@ -607,6 +616,7 @@ describe("documents and directories", () => {
     const page = await text(`/view/${doc}`);
     expect(Object.keys(frag)).toEqual(["title", "html", "files", "outline", "version"]);
     expect(frag.title).toBe("Research gates");
+    expect(page).toContain(`<article class="doc" id="doc" data-version="${frag.version}">`);
     for (const part of [frag.html, frag.files, frag.outline]) expect(page).toContain(part ?? "missing");
     const earlyRes = await get("/frag/keylight/add-gates/02-tdd-gates.md");
     expect(earlyRes.status).toBe(200);

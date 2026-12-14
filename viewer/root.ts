@@ -17,7 +17,6 @@ export interface Entry {
   name: string;
   kind: "dir" | "doc" | "html" | "image" | "file";
   mtime: number;
-  size: number;
   /** Classified for directory listings only. */
   document?: DocumentName;
 }
@@ -55,7 +54,6 @@ function entry(base: string, abs: string, stat: Stats): Entry {
     name: basename(abs),
     kind: kindOf(abs, stat.isDirectory()),
     mtime: stat.mtimeMs,
-    size: stat.size,
   };
 }
 
