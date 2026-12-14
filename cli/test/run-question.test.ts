@@ -40,7 +40,7 @@ describe.serial("an interactive step at a terminal", () => {
     expect(terminal.questions).toEqual(["Is the technical design complete?", "Is the structure outline complete?"]);
     expect(terminal.menus).toEqual([WITH_NOTE, ["Yes", "No"]]);
     expect(harness.launches().map(stepOf)).toEqual(["tdd", "structure-outline"]);
-    expect(harness.launches()[1]?.argv[0]).toBe("/kl:create-structure-outline");
+    expect(harness.launches()[1]?.argv.at(-1)).toBe("Run the `kl:create-structure-outline` skill.");
     expect(plain(result.stdout)).toEndWith("\n\nStopped after structure-outline.\n");
     expect(readRecord(repo).step("structure-outline")?.status).toBe("done");
   });
@@ -73,12 +73,13 @@ describe.serial("an interactive step at a terminal", () => {
     expect(readRecord(repo).step("tdd")).toMatchObject({ status: "open", session: { harness: "claude", id: id } });
 
     const resumed = await keylight("task", "run");
-    expect(banners(resumed.stdout)).toEqual(["▸ tdd  claude · interactive · resuming"]);
-    expect(harness.launches()[1]?.argv).toEqual(["--resume", id, ...claudeGrant(repo.folder("demo"))]);
+    expect(banners(resumed.stdout)).toEqual(["▸ tdd  claude · fable · high · interactive · resuming"]);
+    const resume = ["--resume", id, ...claudeGrant(repo.folder("demo")), "--model", "fable", "--effort", "high"];
+    expect(harness.launches()[1]?.argv).toEqual(resume);
     expect(readRecord(repo).step("tdd")?.status).toBe("open");
 
     await keylight("task", "run");
-    expect(harness.launches()[2]?.argv).toEqual(["--resume", id, ...claudeGrant(repo.folder("demo"))]);
+    expect(harness.launches()[2]?.argv).toEqual(resume);
     expect(readRecord(repo).step("tdd")).toMatchObject({ status: "done", session: { id: id } });
   });
 
@@ -158,7 +159,7 @@ describe.serial("an interactive step away from a terminal", () => {
 
     const dry = await keylight("task", "run", "--dry-run", "--until", "tdd");
     expect(dry.code).toBe(0);
-    expect(banners(dry.stdout)).toEqual(["▸ tdd  claude · interactive"]);
+    expect(banners(dry.stdout)).toEqual(["▸ tdd  claude · fable · high · interactive"]);
   });
 });
 
@@ -186,9 +187,11 @@ describe.serial("a note for the next step", () => {
       "Note for the structure outline",
       "Is the structure outline complete?",
     ]);
-    expect(harness.launches()[1]?.argv[0]).toBe(`/kl:create-structure-outline\n\n${NOTE}No mocks in phase one`);
+    expect(harness.launches()[1]?.argv.at(-1)).toBe(
+      `Run the \`kl:create-structure-outline\` skill.\n\n${NOTE}No mocks in phase one`,
+    );
     expect(plain(result.stdout)).toContain(
-      "\n▸ structure-outline  claude · interactive\n  note: No mocks in phase one\n",
+      "\n▸ structure-outline  codex · gpt-6.2-sol · high · interactive\n  note: No mocks in phase one\n",
     );
     expect(notesOf(repo)).toEqual({});
     expect(readRecord(repo).step("tdd")?.status).toBe("done");
@@ -209,7 +212,7 @@ describe.serial("a note for the next step", () => {
     expect(await stepFacts()).toEqual({
       step: "implement-outline",
       status: "not started",
-      launch: "claude · interactive",
+      launch: "claude · opus · high · interactive",
       notes: ["Run the review on every phase"],
     });
 
@@ -242,7 +245,7 @@ describe.serial("a note for the next step", () => {
     using harness = fakeHarness();
     writeRecord(repo, {
       ...done("research-questions", "research"),
-      "structure-outline": { status: "open", harness: "claude", session: "outline-session" },
+      "structure-outline": { status: "open", harness: "codex", session: "outline-session" },
     });
     harness.plan({
       tdd: [{ write: { "03-tdd-demo.md": "" } }],
@@ -252,12 +255,8 @@ describe.serial("a note for the next step", () => {
 
     expect((await keylight("task", "run", "--until", "structure-outline")).code).toBe(0);
     expect(terminal.menus[0]?.[2]).toBe("Yes, send a note to the next session");
-    expect(harness.launches()[1]?.argv).toEqual([
-      "--resume",
-      "outline-session",
-      `${NOTE}Keep phases small`,
-      ...claudeGrant(repo.folder("demo")),
-    ]);
+    expect(harness.launches()[1]?.argv[0]).toBe("resume");
+    expect(harness.launches()[1]?.argv.slice(-2)).toEqual(["outline-session", `${NOTE}Keep phases small`]);
     expect(notesOf(repo)).toEqual({});
   });
 
@@ -301,6 +300,10 @@ describe.serial("a note for the next step", () => {
       "tdd-session",
       `${NOTE}Mind the cache`,
       ...claudeGrant(repo.folder("demo")),
+      "--model",
+      "fable",
+      "--effort",
+      "high",
     ]);
   });
 });

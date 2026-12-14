@@ -22,7 +22,9 @@ Task: find where retry policy is configured and where it is consumed.
 
 The sub-agent reads the brief itself, so the brief's text stays out of your prompt.
 
-Wait for each result before you continue: run sub-agents in the foreground, and in parallel when their questions are independent. The four research briefs are read-only, so give them a faster model when the host lets you choose.
+For the four read-only research briefs, use the person's model and effort choices when given. Otherwise, leave both unset in Codex so the sub-agent inherits the session settings. In Claude Code, let the profile choose.
+
+Run sub-agents in the foreground, in parallel when their questions are independent. Wait for each result before you continue.
 
 On a host without sub-agents, read the brief and do its work in this session.
 

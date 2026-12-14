@@ -28,12 +28,16 @@ describe.serial("keylight task status", () => {
       needs: "Stopped before research.",
       steps: [
         { step: "research-questions", status: "done", document: "01-research-questions-demo.md" },
-        { step: "research", status: "not started", launch: "claude · headless" },
-        { step: "tdd", status: "not started", launch: "claude · interactive" },
-        { step: "structure-outline", status: "not started", launch: "claude · interactive" },
+        {
+          step: "research",
+          status: "not started",
+          launch: "claude · opus · high · headless · sub-agents sonnet · high",
+        },
+        { step: "tdd", status: "not started", launch: "claude · fable · high · interactive" },
+        { step: "structure-outline", status: "not started", launch: "codex · gpt-6.2-sol · high · interactive" },
         { step: "worktree", status: "not started", launch: "code" },
-        { step: "implement-outline", status: "not started", launch: "claude · interactive" },
-        { step: "pr", status: "not started", launch: "claude · headless" },
+        { step: "implement-outline", status: "not started", launch: "claude · opus · high · interactive" },
+        { step: "pr", status: "not started", launch: "claude · opus · high · headless" },
       ],
       next: ["keylight step open"],
     });
@@ -57,8 +61,8 @@ describe.serial("keylight task status", () => {
       { step: "grill", status: "done", document: "03-decisions-demo.md" },
       { step: "worktree", status: "done" },
       { step: "implement-decisions", status: "open", document: "03-decisions-demo.md", phases: "1 of 2 done" },
-      { step: "review", status: "not started", launch: "claude · opus · headless · sub-agents low" },
-      { step: "pr", status: "not started", launch: "claude · opus · headless · sub-agents low" },
+      { step: "review", status: "not started", launch: "claude · opus · high · headless · sub-agents low" },
+      { step: "pr", status: "not started", launch: "claude · opus · high · headless · sub-agents low" },
     ]);
   });
 
@@ -109,7 +113,7 @@ describe.serial("keylight task status", () => {
       { step: "research", status: "not started" },
       { step: "tdd", status: "not started" },
     ]);
-    expect(gone.problems).toEqual(['no profile named "old". Known: default']);
+    expect(gone.problems).toEqual(['no profile named "old". Known: default, codex']);
     expect(gone.next).toEqual(["keylight step open", "keylight task run --profile default"]);
 
     writeWorkflows(repo, "profiles:\n  default:\n    review: { harness: gemini }\n");
@@ -117,7 +121,7 @@ describe.serial("keylight task status", () => {
     const wrong = await statusFacts();
     expect(wrong.steps.slice(3)).toEqual([
       { step: "review", status: "not started" },
-      { step: "pr", status: "not started", launch: "claude · headless" },
+      { step: "pr", status: "not started", launch: "claude · opus · high · headless" },
     ]);
     expect(wrong.problems).toEqual(['profile "default", step "review": harness must be claude or codex, not "gemini"']);
     expect(wrong.next).toEqual(["keylight step open"]);
@@ -126,7 +130,7 @@ describe.serial("keylight task status", () => {
     const conflict = await statusFacts();
     expect(conflict.needs).toBe("Stopped before review.");
     expect(conflict.steps.slice(3)).toEqual([
-      { step: "review", status: "not started", launch: "claude · headless" },
+      { step: "review", status: "not started", launch: "claude · opus · high · headless" },
       { step: "pr", status: "not started" },
     ]);
     expect(conflict.problems).toEqual([

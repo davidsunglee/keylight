@@ -116,8 +116,8 @@ finish count as done. Only documents from before the worktree step can be
 carried, and the earlier task is left as it was.
 
 - **Headless steps** run unattended and the next step starts when they end:
-  research questions, research, implementation from decisions, review, pull
-  request. Messages and tool calls are shown as they happen.
+  research questions, research, review and pull request. Messages and tool
+  calls are shown as they happen.
 - **Interactive steps** are ordinary sessions. When you quit one, the runner
   asks whether the step is complete:
 
@@ -133,7 +133,9 @@ carried, and the earlier task is left as it was.
   Enter picks the first answer. "No" keeps the step open, and the next
   `keylight task run` resumes the same session, in Claude Code and in Codex.
   `confirm: false` on the step skips the question, and `title` sets how the
-  question names it.
+  question names it. Both implementation steps are interactive with
+  `confirm: false` so you can answer questions during implementation and
+  the runner can continue without a separate confirmation.
 - **A note for the next session.** The third answer asks for a line of text
   for the next session step: a new session gets it in its opening message, and
   a resumed one as its first message. `keylight task run --note "…"` does the
@@ -260,20 +262,31 @@ is an ordinary session in its pane, which you can watch and type into.
 
 ### Workflows, steps and profiles
 
-The built-in definitions are in [`cli/workflows.yaml`](cli/workflows.yaml),
-which documents every field. Override any part in
-`~/.config/keylight/workflows.yaml`. A **profile** says how each step's session
-is launched, so the model and reasoning effort are chosen once, not per session:
+[The built-in settings](cli/workflows.yaml) define the workflows, steps and
+profiles. The default workflow is `design`. A **profile** sets the harness,
+model and effort for each session. Choose one with `--profile` when starting
+or continuing a task.
+
+| Step | `default` | `codex` |
+| --- | --- | --- |
+| Grilling, product requirements and technical design | Claude Code · Fable | gpt-6.3-astra |
+| Structure outline | Codex · gpt-6.2-sol | gpt-6.2-sol |
+| Other session steps | Claude Code · Opus | gpt-6.2-sol |
+
+Both profiles use high effort for every session. The `default` profile also
+sets Sonnet at high effort for sub-agents in research questions and research.
+The `codex` profile runs every session in Codex. Its research sub-agents
+inherit the session's model and effort unless you override them in Codex or
+request a different assignment.
+
+You can override individual step fields and profile entries in
+`~/.config/keylight/workflows.yaml`. This example moves the structure outline
+to Claude Code and adds a separate `frugal` profile.
 
 ```yaml
-profile: default
 profiles:
   default:
-    claude: { model: opus, effort: high }          # every Claude Code session
-    codex:  { model: gpt-6.2-sol, effort: high }   # every Codex session
-    tdd:    { model: fable }
-    structure-outline: { harness: codex }
-    research: { subagents: { model: sonnet, effort: high } }
+    structure-outline: { harness: claude }
   frugal:
     claude: { model: sonnet, effort: medium }
 ```
@@ -291,7 +304,7 @@ workflows:
 Entries combine field by field: a step's own entry wins over its harness's
 entry (`claude`, `codex`), which wins over `"*"`. `subagents` sets the model
 and effort for the sub-agents a step's session dispatches, in Claude Code.
-Pick a profile per task with `--profile`. A step can name any installed skill.
+A step can name any installed skill.
 
 Without a Keylight `permissions` setting, every Codex step uses
 `--approve-for-me` with the task folder added as writable. The flag selects

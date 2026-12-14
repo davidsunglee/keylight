@@ -18,7 +18,7 @@ describe("TaskRecord", () => {
     using folder = tempDir();
     expect(() => TaskRecord.create(folder.path, { ...TARGET, workflow: "nope" }, settings)).toThrow(ConfigError);
     expect(() => TaskRecord.create(folder.path, { ...TARGET, profile: "nope" }, settings)).toThrow(
-      new ConfigError('no profile named "nope". Known: default'),
+      new ConfigError('no profile named "nope". Known: default, codex'),
     );
     expect(readdirSync(folder.path)).toEqual([]);
 
@@ -89,7 +89,7 @@ describe("TaskRecord", () => {
     expect(() => record.retarget({ profile: "nope" }, settings)).toThrow(ConfigError);
     record.retarget({ workflow: "direct" }, settings);
     expect([record.workflow, record.profile]).toEqual(["direct", "old"]);
-    expect(record.resolved(settings).unknownProfile).toBe('no profile named "old". Known: default');
+    expect(record.resolved(settings).unknownProfile).toBe('no profile named "old". Known: default, codex');
   });
 
   test("recording the task worktree marks the step that creates it done and reports whether it is still there", () => {
