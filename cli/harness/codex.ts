@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { nativeProgramStatus } from "../rex";
 import type { TellReceipt } from "../step-progress";
-import { HOOK_EVENTS, HOOK_KINDS, type HookPayload, hookCommand, hookReader, text } from "./hooks";
+import { HOOK_EVENTS, HOOK_KINDS, type HookPayload, hookCommand, hookReader, text, turnHookOf } from "./hooks";
 import {
   type Harness,
   harnessEnv,
@@ -203,6 +203,12 @@ function queueCodex(thread: string, message: string): TellReceipt {
   }
 }
 
+/**
+ * Codex spills a hook's context over about 2,500 tokens to disk, leaving the
+ * model a preview. Counting a token for every two bytes keeps a batch under it.
+ */
+const CODEX_CONTEXT_BYTES = 5_000;
+
 export const codex: Harness = {
   prepare: prepareCodex,
   readHook(kind, raw, matchTell) {
@@ -228,6 +234,19 @@ export const codex: Harness = {
     return interrupted ? "idle" : "working";
   },
   submitTell: (target, attempt) => queueCodex(target.session, attempt.message),
+  turnHook(kind, raw) {
+    const payload = (raw ?? {}) as HookPayload;
+    const hook = kind === "tool-end" ? "tool" : kind === "turn-end" ? "stop" : undefined;
+    return turnHookOf({ ...payload, turn: payload.turn_id }, hook);
+  },
+  contextOutput(hook, message) {
+    if (Buffer.byteLength(message) > CODEX_CONTEXT_BYTES) return undefined;
+    return JSON.stringify(
+      hook === "tool"
+        ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: message } }
+        : { decision: "block", reason: message },
+    );
+  },
   sessionId: (env) => env.CODEX_THREAD_ID || undefined,
   wake: (thread, message) => queueCodex(thread, message).problem ?? null,
   async run(session, io) {

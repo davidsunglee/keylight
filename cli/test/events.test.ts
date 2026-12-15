@@ -104,7 +104,7 @@ describe("keylight step event", () => {
       expect(await keylight("step", "event", "notification")).toMatchObject({
         code: 1,
         stderr:
-          'keylight: unknown event "notification": expected prompt, turn-end, permission, tool-end, permission-prompt, tell-prompt, tell-start, tell-end, tell-gap, tell-drop, tell-readiness\n',
+          'keylight: unknown event "notification": expected prompt, turn-end, permission, tool-end, permission-prompt, tool-batch, tell-prompt, tell-start, tell-end, tell-gap, tell-drop, tell-readiness\n',
       });
     }
     using _stdin = pipedStdin("{}");

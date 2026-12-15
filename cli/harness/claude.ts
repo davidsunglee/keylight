@@ -17,6 +17,7 @@ import {
   hookReader,
   PERMISSION_NOTIFICATION,
   text,
+  turnHookOf,
 } from "./hooks";
 import type { HookKind, SessionIo } from "./session";
 import {
@@ -84,6 +85,7 @@ function claudeHooks() {
   return {
     ...hooks,
     PostToolUseFailure: hook("tool-end"),
+    PostToolBatch: hook("tool-batch"),
     Notification: hook("permission-prompt", PERMISSION_NOTIFICATION),
   };
 }
@@ -237,6 +239,17 @@ function namedByPrompt(observed: HookObservation | undefined, promptId: string |
   return named && promptId ? { ...observed, promptId } : observed;
 }
 
+/** Claude Code saves a hook's context over 10,000 characters to a file and shows the model a preview. */
+const CLAUDE_CONTEXT_LIMIT = 10_000;
+
+function claudeTurnHook(kind: HookKind, raw: unknown) {
+  const payload = (raw ?? {}) as HookPayload & { prompt_id?: unknown };
+  const tasks = payload.background_tasks;
+  const background = Array.isArray(tasks) && tasks.length > 0;
+  const hook = kind === "tool-batch" ? "tool" : kind === "turn-end" && !background ? "stop" : undefined;
+  return turnHookOf({ ...payload, turn: payload.prompt_id }, hook);
+}
+
 export const claude: Harness = {
   prepare: prepareClaude,
   tellRuntime: {
@@ -266,6 +279,12 @@ export const claude: Harness = {
   },
   readTellReadiness: (_pane, _activity, target) => sampleClaude(target),
   submitTell: offerClaude,
+  turnHook: claudeTurnHook,
+  contextOutput(hook, message) {
+    if (message.length > CLAUDE_CONTEXT_LIMIT) return undefined;
+    const hookEventName = hook === "tool" ? "PostToolBatch" : "Stop";
+    return JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: message } });
+  },
   sessionId: (env) => env.CLAUDE_CODE_SESSION_ID || undefined,
   // A background command's exit starts a turn by itself.
   wake: () => null,

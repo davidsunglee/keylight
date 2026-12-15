@@ -1,4 +1,4 @@
-import type { StillRunning } from "../step-progress";
+import type { StillRunning, TurnHook } from "../step-progress";
 import type { Harness, HookKind } from "./session";
 /**
  * The hooks a supervised session runs, by the event each harness fires. The
@@ -11,7 +11,7 @@ export const HOOK_EVENTS = {
   "turn-end": "Stop",
   permission: "PermissionRequest",
   "tool-end": "PostToolUse",
-} satisfies Record<Exclude<HookKind, "permission-prompt" | `tell-${string}`>, string>;
+} satisfies Record<Exclude<HookKind, "permission-prompt" | "tool-batch" | `tell-${string}`>, string>;
 export const PERMISSION_NOTIFICATION = "permission_prompt";
 export const hookCommand = (kind: HookKind) => `keylight step event ${kind}`;
 export const HOOK_KINDS = Object.keys(HOOK_EVENTS) as (keyof typeof HOOK_EVENTS)[];
@@ -19,6 +19,7 @@ export const HOOK_KINDS = Object.keys(HOOK_EVENTS) as (keyof typeof HOOK_EVENTS)
 export const hookKinds: HookKind[] = [
   ...HOOK_KINDS,
   "permission-prompt",
+  "tool-batch",
   "tell-prompt",
   "tell-start",
   "tell-end",
@@ -41,6 +42,23 @@ export interface HookPayload {
   tool_name?: unknown;
   tool_input?: unknown;
   notification_type?: unknown;
+  stop_hook_active?: unknown;
+}
+
+/**
+ * The busy top-level turn a hook fired in, named by `turn`, from the hook
+ * that carries context after a tool call and from a Stop no hook has already
+ * continued. A sub-agent's hook names its parent's turn, so it carries none.
+ */
+export function turnHookOf(
+  payload: HookPayload & { turn?: unknown },
+  hook: TurnHook["hook"] | undefined,
+): TurnHook | undefined {
+  const session = text(payload.session_id);
+  const turn = text(payload.turn);
+  if (!hook || !session || !turn || payload.agent_id !== undefined) return undefined;
+  if (hook === "stop" && payload.stop_hook_active === true) return undefined;
+  return { hook, session, turn };
 }
 
 export const text = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);

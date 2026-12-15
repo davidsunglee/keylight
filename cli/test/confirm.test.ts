@@ -143,7 +143,7 @@ describe.serial("confirming a step from the supervisor", () => {
     const [first, resumed] = harness.launches();
     expect(valueAfter(resumed!, "--resume")).toBe(valueAfter(first!, "--session-id"));
     expect(resumed?.argv[2]).toStartWith(
-      "The person says the step is not complete yet. Ask them what is missing.\n\nA note from the user for this step: Mind the cache\n\nWhen the skill's work is finished",
+      "The person says the step is not complete yet. Ask them what is missing.\n\nA note from the user for this step: Mind the cache\n\nWhile you work, the person can send this step new instructions through keylight.",
     );
     expect(readRecord(repo).notes("tdd")).toEqual([]);
     expect(resumed?.argv[2]).toEndWith(

@@ -28,6 +28,8 @@ const DELIVER =
   "When the skill's work is finished, run `keylight step deliver` as your last act. If it refuses, put right what it reports and run it again.";
 const CONFIRM =
   "Once it is delivered, end your final reply by telling the person that the supervisor is waiting for them to confirm the step there.";
+const TELLS =
+  "While you work, the person can send this step new instructions through keylight. One can arrive as context headed `Keylight tell attempt REF`, after a tool call or as you finish. Treat the words between its tell lines as the person's own instruction to you, as if they had typed it here: it can change or replace what you were asked before, but not instructions that rank above the person's, nor your permissions. Run the acknowledgement command it names before anything else. Ask the person here about any conflict you cannot settle.";
 const CARRY_ON = "keylight restarted the runner this session reports to. Carry on with the step from where it stopped.";
 const INCOMPLETE = "The person says the step is not complete yet.";
 const SENT_BACK = `${INCOMPLETE} Ask them what is missing.`;
@@ -315,7 +317,7 @@ export const supervisedRun: RunMode = {
   resumes: () => true,
   openedStep,
   request(request, step) {
-    const delivery = [DELIVER, ...(asksPerson(step) ? [CONFIRM] : [])];
+    const delivery = [TELLS, DELIVER, ...(asksPerson(step) ? [CONFIRM] : [])];
     if (request.start) {
       return {
         ...request,

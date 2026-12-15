@@ -17,7 +17,7 @@ describe.serial("help", () => {
     expect(help.stderr).toBe("");
     expect(help.stdout.split("\n").slice(0, 6)).toEqual([
       "keylight task       show · list · link · next · seed · start · run · status · wait · worktree · scratch",
-      "keylight step       open · deliver · answer · hold · release · tell · note · reopen · event · gate",
+      "keylight step       open · deliver · ack · answer · hold · release · tell · note · reopen · event · gate",
       "keylight workflow   list · show",
       "keylight profile    list · show",
       "keylight config     show",

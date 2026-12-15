@@ -330,6 +330,7 @@ describe("preparing a supervised session", () => {
     PermissionRequest: [{ hooks: [{ type: "command", command: "keylight step event permission" }] }],
     PostToolUse: [{ hooks: [{ type: "command", command: "keylight step event tool-end" }] }],
     PostToolUseFailure: [{ hooks: [{ type: "command", command: "keylight step event tool-end" }] }],
+    PostToolBatch: [{ hooks: [{ type: "command", command: "keylight step event tool-batch" }] }],
     Notification: [
       {
         matcher: "permission_prompt",

@@ -39,6 +39,13 @@ interface RecordedDecision {
 
 export interface TellAttempt extends Partial<TellReceipt> {
   ref: string;
+  /** When a hook claimed it, for a mid-turn tell. */
+  at?: string;
+  /** The hook that passed a mid-turn tell into its turn: after a tool batch, or at the turn's Stop. */
+  hook?: "tool" | "stop";
+  /** The busy turn a mid-turn tell was passed into, which its acknowledgement must still find open. */
+  target?: string;
+  acknowledgedAt?: string;
   step: string;
   occurrence: string;
   launch: string;
@@ -86,8 +93,8 @@ export interface TellObservation {
 
 export function isTellObservation(event: TellObservation) {
   return (
-    (event.event === "prompt" && event.ref) ||
-    (event.event === "turn-end" && event.turn) ||
+    (event.event === "prompt" && (event.ref || event.turn)) ||
+    (event.event === "turn-end" && (event.turn || event.promptId)) ||
     event.event === "tell-drop" ||
     event.event === "tell-gap" ||
     event.event === "tell-start" ||
@@ -127,17 +134,61 @@ function observedAttempt(attempt: TellAttempt, events: TellObservation[]) {
     return { turn, prompt, lostLaunch, drop };
 }
 
+function endsTurn(event: TellObservation, turn: string) {
+  return (event.event === "turn-end" || event.event === "tell-end") && (event.turn === turn || event.promptId === turn);
+}
+
+/** The launch went, its watch lost the turn, or Codex started another turn without reporting this one's end. */
+function leavesTurn(event: TellObservation, turn: string, since: string | undefined) {
+  if (event.event === "exit") return true;
+  if (event.event === "tell-gap") return event.turn === turn;
+  return event.event === "prompt" && !!event.turn && event.turn !== turn && !!since && event.at > since;
+}
+
+/**
+ * A mid-turn tell's turn as its hooks reported it: its end, or what lost it.
+ * Before acknowledgement, an end leaves the batch's receipt uncertain.
+ */
+function observedMidTurnAttempt(attempt: TellAttempt, events: TellObservation[]): AttemptUpdate | undefined {
+  const turn = attempt.turn ?? attempt.target!;
+  let lostLaunch = attempt.lostLaunch;
+  for (const event of events) {
+    if (!fromAttemptLaunch(attempt, event)) continue;
+    if (endsTurn(event, turn)) {
+      if (attempt.acknowledgedAt) return { endedAt: event.at, outcome: event.outcome };
+      if (!attempt.receipt)
+        return { missed: `its turn ended before the session ran ${acknowledgeCommand(attempt.ref)}` };
+    }
+    if (leavesTurn(event, turn, attempt.at)) lostLaunch = true;
+  }
+  if (lostLaunch !== attempt.lostLaunch) return { lostLaunch };
+}
+
+interface AttemptUpdate {
+  turn?: string;
+  prompt?: string;
+  endedAt?: string;
+  outcome?: string;
+  lostLaunch?: boolean;
+  drop?: string;
+  /** Why a mid-turn tell's receipt is uncertain. */
+  missed?: string;
+}
+
+/** The command the session runs to acknowledge a mid-turn tell. */
+export const acknowledgeCommand = (ref: string) => `keylight step ack ${ref}`;
+
 export function observedAttempts(attempts: TellAttempt[] | undefined, name: string, events: TellObservation[]) {
-  const updates = new Map<string, NonNullable<ReturnType<typeof observedAttempt>>>();
+  const updates = new Map<string, AttemptUpdate>();
   for (const attempt of attempts ?? []) {
     if (attempt.step !== name || attempt.endedAt) continue;
-    const observed = observedAttempt(attempt, events);
+    const observed = attempt.hook ? observedMidTurnAttempt(attempt, events) : observedAttempt(attempt, events);
     if (observed) updates.set(attempt.ref, observed);
   }
   return updates;
 }
 
-function applyObservation(attempt: TellAttempt, update: ReturnType<typeof observedAttempt>) {
+function applyObservation(attempt: TellAttempt, update: AttemptUpdate | undefined) {
   if (!update || attempt.endedAt) return false;
   const resend = awaitingResend(attempt);
   if (resend && (update.endedAt || (update.turn && !attempt.turn))) resend.following = true;
@@ -150,11 +201,19 @@ function applyObservation(attempt: TellAttempt, update: ReturnType<typeof observ
     attempt.receipt = "failed";
     attempt.problem = update.drop;
   }
+  if (update.missed) {
+    attempt.receipt = "uncertain";
+    attempt.problem = update.missed;
+  }
   return true;
 }
 
 export function observeAttempt(attempt: TellAttempt | undefined, events: TellObservation[]) {
-  return !!attempt && !attempt.endedAt && applyObservation(attempt, observedAttempt(attempt, events));
+  if (!attempt || attempt.endedAt) return false;
+  return applyObservation(
+    attempt,
+    attempt.hook ? observedMidTurnAttempt(attempt, events) : observedAttempt(attempt, events),
+  );
 }
 
 export function checkResumeTurn(attempt: TellAttempt | undefined, events: TellObservation[]) {
@@ -188,6 +247,8 @@ function needsDecision(attempt: TellAttempt) {
 
 function attemptState(attempt: TellAttempt) {
   if (attempt.endedAt) return "turn ended";
+  if (attempt.hook && !attempt.lostLaunch && !attempt.receipt)
+    return attempt.acknowledgedAt ? "ack received" : "ack requested";
   if (attempt.turn) return attempt.lostLaunch ? "turn end uncertain" : "turn started";
   if (attempt.receipt === "failed") return "failed";
   return attempt.lostLaunch ? "uncertain" : (attempt.receipt ?? "uncertain");
@@ -274,11 +335,13 @@ function reportableOutcome(attempt: TellAttempt): TellOutcome | undefined {
 }
 
 function attemptFacts(attempt: TellAttempt, occurrence: string | undefined) {
-  const { ref, session, turn, endedAt, problem, decision, receipt } = attempt;
+  const { ref, session, turn, endedAt, problem, decision, receipt, hook, acknowledgedAt } = attempt;
   const turnEndDecision = attempt.turnEndDecision && { ref: `${ref}/2`, ...attempt.turnEndDecision };
   return {
     ref,
     session,
+    ...(hook && { hook, target: attempt.target, claimedAt: attempt.at }),
+    ...(acknowledgedAt && { acknowledgedAt }),
     turn,
     endedAt,
     outcome: attempt.outcome,
@@ -310,7 +373,7 @@ export function tellStatus(stored: TellRecord, name: string) {
     });
 }
 
-function awaitingResend(attempt: TellAttempt) {
+export function awaitingResend(attempt: TellAttempt) {
   const decision = attempt.turnEndDecision ?? attempt.decision;
   if (decision?.action === "resend" && !decision.following && !decision.resendRef && !attempt.endedAt) return decision;
 }
@@ -322,12 +385,12 @@ function settled(attempt: TellAttempt) {
 }
 
 /** The occurrence's attempts still awaiting something: an observation, a decision or a resend. */
-function unsettledAttempts(stored: TellHistory, occurrence: string) {
+export function unsettledAttempts(stored: TellHistory, occurrence: string) {
   return (stored.tellAttempts ?? []).filter((attempt) => attempt.occurrence === occurrence && !settled(attempt));
 }
 
 /** The occurrence's tells after the last one any attempt claimed, in acceptance order. */
-function unclaimedTells(stored: TellHistory, occurrence: string) {
+export function unclaimedTells(stored: TellHistory, occurrence: string) {
   const tells = stored.tells ?? [];
   const claimed = new Set(
     (stored.tellAttempts ?? []).flatMap((attempt) => (attempt.occurrence === occurrence ? attempt.tells : [])),
@@ -356,7 +419,7 @@ export function tellProgress(
   const active = unsettled.filter((attempt) => !awaitingResend(attempt));
   const queued = !!resend || unclaimedTells(stored, occurrence).length > 0;
   const watched = active.at(-1);
-  const turn = watched && !watched.lostLaunch ? watched.turn : undefined;
+  const turn = watched && !watched.lostLaunch ? (watched.turn ?? watched.target) : undefined;
   return {
     lastTell: last.id,
     ...(resend && { resend }),
@@ -377,7 +440,7 @@ export function attemptWords(stored: TellHistory, attempt: TellAttempt) {
 }
 
 /** A reference no attempt has, and that none of the words contain, so it cannot be mistaken for their text. */
-function newAttemptRef(stored: TellHistory, tells: Tell[]) {
+export function newAttemptRef(stored: TellHistory, tells: Tell[]) {
   let ref: string;
   do {
     ref = crypto.randomUUID().slice(0, 8);

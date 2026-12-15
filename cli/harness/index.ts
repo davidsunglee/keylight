@@ -8,6 +8,7 @@ export { namingCommand } from "./claude";
 export { hookKinds, isHookKind } from "./hooks";
 export {
   type Harness,
+  type HookKind,
   type PreparedSession,
   type Problem,
   type SessionRequest,

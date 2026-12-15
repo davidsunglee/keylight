@@ -1,5 +1,5 @@
 import type { Launch, Step } from "../settings";
-import type { HookObservation, TellReceipt, TellTarget } from "../step-progress";
+import type { HookObservation, TellReceipt, TellTarget, TurnHook } from "../step-progress";
 
 /** A new session's opening message: the skill to run, then the rest of the message in parts. */
 interface Opening {
@@ -66,6 +66,7 @@ export type HookKind =
   | "permission"
   | "permission-prompt"
   | "tool-end"
+  | "tool-batch"
   | "tell-prompt"
   | "tell-gap"
   | "tell-drop"
@@ -99,6 +100,10 @@ export interface Harness {
     target?: TellTarget,
   ): TellReadiness | Promise<TellReadiness>;
   submitTell(target: TellTarget, attempt: { ref: string; message: string }): TellReceipt | Promise<TellReceipt>;
+  /** The busy top-level turn a hook fired in, when that hook can carry mid-turn tells into it. */
+  turnHook(kind: HookKind, payload: unknown): TurnHook | undefined;
+  /** What the hook prints to add `message` to its turn's context, or undefined when it could not carry it whole. */
+  contextOutput(hook: TurnHook["hook"], message: string): string | undefined;
   /** The session a command runs inside, from the environment the harness gives its tool calls. */
   sessionId(env: Record<string, string | undefined>): string | undefined;
   /**
