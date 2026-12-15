@@ -104,8 +104,8 @@ export interface Harness {
   submitTell(target: TellTarget, attempt: { ref: string; message: string }): TellReceipt | Promise<TellReceipt>;
   /** The busy top-level turn a hook fired in, when that hook can carry mid-turn tells into it. */
   turnHook(kind: HookKind, payload: unknown): TurnHook | undefined;
-  /** What the hook prints to add `message` to its turn's context, or undefined when it could not carry it whole. */
-  contextOutput(hook: TurnHook["hook"], message: string): string | undefined;
+  /** What the hook prints to add the claimed message to its turn's context. */
+  contextOutput(hook: TurnHook["hook"], message: string): string;
   /** The session a command runs inside, from the environment the harness gives its tool calls. */
   sessionId(env: Record<string, string | undefined>): string | undefined;
   /**

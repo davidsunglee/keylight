@@ -188,10 +188,9 @@ function passMidTurn(
 ) {
   const point = harness.turnHook(kind, payload);
   if (!point) return undefined;
-  const fits = (message: string) => harness.contextOutput(point.hook, message) !== undefined;
-  const passed = passToTurn(folder, step, { ...point, occurrence, launch }, fits);
+  const passed = passToTurn(folder, step, { ...point, occurrence, launch });
   if (!passed) return undefined;
-  const output = harness.contextOutput(point.hook, passed.message)!;
+  const output = harness.contextOutput(point.hook, passed.message);
   const { session, turn } = point;
   const continued = point.hook === "stop" && { event: "tell-continue" as const, session, turn, ref: passed.ref };
   return { output, ...(continued && { continued }) };

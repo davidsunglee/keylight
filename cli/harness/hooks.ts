@@ -53,12 +53,13 @@ export interface HookPayload {
 export function turnHookOf(
   payload: HookPayload & { turn?: unknown },
   hook: TurnHook["hook"] | undefined,
+  capacity: TurnHook["capacity"],
 ): TurnHook | undefined {
   const session = text(payload.session_id);
   const turn = text(payload.turn);
   if (!hook || !session || !turn || payload.agent_id !== undefined) return undefined;
   if (hook === "stop" && payload.stop_hook_active === true) return undefined;
-  return { hook, session, turn };
+  return { hook, session, turn, capacity };
 }
 
 export const text = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);

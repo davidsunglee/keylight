@@ -162,11 +162,20 @@ describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn",
   });
 
   if (harness === "claude")
-    test("reports an observed abort after acknowledgement as an interruption", async () => {
-      using busy = busyStep(harness);
+    test.each(["exit", "follow-up"] as const)("an acknowledged abort withdraws delivery before %s", async (after) => {
+      using busy = busyStep(harness, "research");
+      const { demo, target } = busy;
+      writeFileSync(join(demo.folder, "checked"), "");
+      const deliver = () => demo.open().progress("research").deliver(target);
+      const track = () =>
+        demo
+          .open()
+          .progress("research")
+          .track({ sessionRunning: after !== "exit" });
       acceptTell(busy.record, busy.target, "Stop and rethink.");
       busy.afterTool("t1");
       expect((await busy.ack(busy.history()[0]!.ref!)).code).toBe(0);
+      expect(deliver()).toMatchObject({ pending: true });
       recordHook(
         "tell-end",
         JSON.stringify({ session_id: "s1", turn_id: "native", prompt_id: "t1", outcome: "aborted" }),
@@ -174,7 +183,31 @@ describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn",
       );
       expect(busy.history()[0]).toMatchObject({ state: "turn ended", outcome: "aborted" });
       expect(busy.reports()).toEqual(["1:ack-received", "1:turn-ended:aborted"]);
+      if (after === "exit") {
+        logObservation(demo.folder, "research", { ...target, event: "exit", code: 0 });
+        expect(track()).toMatchObject({ do: "stop" });
+      } else {
+        busy.hook("prompt", "t2", { prompt: "Check the result again." });
+        busy.hook("turn-end", "t2", { background_tasks: [] });
+        expect(track()).toMatchObject({ do: "wait", state: { is: "stalled" } });
+        busy.hook("prompt", "t3", { prompt: "Make the correction." });
+        expect(deliver()).toMatchObject({ pending: false });
+        busy.hook("turn-end", "t3", { background_tasks: [] });
+        expect(track()).toMatchObject({ do: "conclude" });
+      }
     });
+
+  test("reconciliation folds a turn end onto the acknowledgement written after its record snapshot", async () => {
+    using busy = busyStep(harness);
+    acceptTell(busy.record, busy.target, "Check the edge.");
+    busy.afterTool("t1");
+    const stale = busy.demo.open();
+    const ref = stale.progress("tdd").facts().tells[0]!.ref!;
+    expect((await busy.ack(ref)).code).toBe(0);
+    busy.hook("turn-end", "t1", { background_tasks: [] });
+    stale.steps().reconcile();
+    expect(stale.progress("tdd").facts().tells[0]).toMatchObject({ ref, state: "turn ended" });
+  });
 
   if (harness === "codex")
     test("loses an acknowledged turn that Codex followed with another without its Stop", async () => {

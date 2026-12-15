@@ -164,7 +164,8 @@ export function hasActiveTurn(folder: string, step: string, launched: LaunchedSe
 }
 
 /** A turn as its harness names it in hooks: Codex by its turn ID, Claude Code by its prompt ID. */
-function turnKey(event: StepEvent): string | undefined {
+export function turnKey(event: StepEvent): string | undefined {
+  if (event.event === "tell-end") return event.promptId ?? event.turn;
   if (event.event !== "prompt" && event.event !== "turn-end" && event.event !== "tool-end") return undefined;
   return event.turn ?? event.promptId;
 }
@@ -181,9 +182,13 @@ export function openTurn(events: StepEvent[], launched: LaunchedSession): string
     if (event.event === "exit") open = undefined;
     if (event.session !== launched.session) continue;
     if (event.event === "prompt") open = turnKey(event);
-    else if (event.event === "turn-end" && open && turnKey(event) === open) open = undefined;
+    else if (open && turnKey(event) === open && (event.event === "turn-end" || abortedTurn(event))) open = undefined;
   }
   return open;
+}
+
+export function abortedTurn(event: StepEvent): boolean {
+  return event.event === "tell-end" && event.outcome === "aborted";
 }
 
 /** The tell turns the session started and has not ended, for the tell-gap hook. Read without the lock. */

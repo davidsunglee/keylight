@@ -20,7 +20,7 @@ import {
   stepIn,
   targetedStep,
 } from "./stored";
-import { applyObservations, deliveryObstacle, observedAttempts } from "./tells";
+import { deliveryObstacle, reconcileAttempts } from "./tells";
 import { type StepToken, sameRunner, see, seenIn, stateStillDerived, stillConcludes } from "./token";
 
 export interface OpenOptions {
@@ -168,7 +168,7 @@ function claimAnswer(ctx: StepContext, outcome: AnswerOutcome, occurrence: strin
   let deferred = false;
   ctx.change((stored) => {
     const log = ctx.log();
-    applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, log.events));
+    reconcileAttempts(stored.tellAttempts, name, log.events);
     const observed = targetedStep(stored, name, occurrence);
     const step = stored.steps[name]!;
     if (outcome === "open") {
@@ -251,7 +251,7 @@ function changeHold(ctx: StepContext, occurrence: string | undefined, held: (run
     if (Boolean(step.heldAt) === hold) return false;
     step.heldAt = hold ? now() : undefined;
     const { events } = ctx.log();
-    applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, events));
+    reconcileAttempts(stored.tellAttempts, name, events);
     step.state = deriveStepState(events, active, stepIn(stored, name)).state;
     return true;
   });

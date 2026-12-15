@@ -24,6 +24,7 @@ export interface TurnHook {
   session: string;
   /** The turn as the harness names it: Claude Code's prompt ID or Codex's turn ID. */
   turn: string;
+  capacity: { unit: "utf16" | "utf8"; limit: number };
 }
 
 /** The launch a hook process reports from, as the runner named it in the session's environment. */
@@ -106,7 +107,6 @@ export function passToTurn(
   folder: string,
   name: string,
   point: TurnHook & HookLaunch,
-  fits: (message: string) => boolean,
 ): { ref: string; message: string } | undefined {
   const { occurrence, launch } = point;
   const record = occurrence && launch ? TaskRecord.open(folder) : null;
@@ -125,7 +125,9 @@ export function passToTurn(
       ref,
       waiting.map((tell) => tell.text),
     );
-    if (!fits(message)) return false;
+    const { unit, limit } = point.capacity;
+    const size = unit === "utf8" ? Buffer.byteLength(message) : message.length;
+    if (size > limit) return false;
     stored.tellAttempts ??= [];
     stored.tellAttempts.push({
       ref,
