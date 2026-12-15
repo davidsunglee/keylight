@@ -169,8 +169,16 @@ describe("hook payloads recorded from live sessions", () => {
   };
 
   test("a Claude Code prompt is the person's unless the harness wrote it for a returning sub-agent or command", () => {
-    expect(read("claude", "prompt")).toEqual({ event: "prompt", by: "person" });
-    expect(read("claude", "prompt", "prompt-task-notification")).toEqual({ event: "prompt", by: "harness" });
+    expect(read("claude", "prompt")).toEqual({
+      event: "prompt",
+      by: "person",
+      promptId: "b129c333-a9f2-47fd-9225-51df03e5b37b",
+    });
+    expect(read("claude", "prompt", "prompt-task-notification")).toEqual({
+      event: "prompt",
+      by: "harness",
+      promptId: "886593df-181b-4a13-b9ca-48058f8e2d14",
+    });
     expect(HARNESSES.claude.readHook("prompt", { prompt: '<agent-message from="a1">done' })).toMatchObject({
       by: "harness",
     });
@@ -182,10 +190,15 @@ describe("hook payloads recorded from live sessions", () => {
   });
 
   test("a Claude Code turn end counts the sub-agents and background commands still running, naming the sub-agents", () => {
-    expect(read("claude", "turn-end")).toEqual({ event: "turn-end", background: 0 });
+    expect(read("claude", "turn-end")).toEqual({
+      event: "turn-end",
+      background: 0,
+      promptId: "b129c333-a9f2-47fd-9225-51df03e5b37b",
+    });
     expect(read("claude", "turn-end", "turn-end-background")).toEqual({
       event: "turn-end",
       background: 3,
+      promptId: "40df8d58-65cc-4da6-a62f-d9a0688c055c",
       agents: ["a3197060741b0cc6a", "a22d929151d9cf19f"],
     });
     expect(read("codex", "turn-end")).toEqual({
@@ -196,14 +209,22 @@ describe("hook payloads recorded from live sessions", () => {
   });
 
   test("a permission request and its finished tool call name the same request, in either harness", () => {
+    const turns = {
+      claude: { promptId: "b129c333-a9f2-47fd-9225-51df03e5b37b" },
+      codex: { turn: "01a23528-c335-7102-a009-b2138442f5f3" },
+    };
     for (const harness of ["claude", "codex"] as const) {
       const asked = read(harness, "permission");
       expect(asked).toEqual({ event: "permission", request: expect.stringMatching(/^Bash·\w+$/) });
-      expect(read(harness, "tool-end")).toEqual({ ...asked, event: "tool-end" });
+      expect(read(harness, "tool-end")).toEqual({ ...asked, event: "tool-end", ...turns[harness] });
     }
     const subagent = read("claude", "permission", "permission-subagent");
     expect(subagent).toMatchObject({ agent: "a3197060741b0cc6a" });
-    expect(read("claude", "tool-end", "tool-end-subagent")).toEqual({ ...subagent, event: "tool-end" });
+    expect(read("claude", "tool-end", "tool-end-subagent")).toEqual({
+      ...subagent,
+      event: "tool-end",
+      promptId: "40df8d58-65cc-4da6-a62f-d9a0688c055c",
+    });
     const other = read("claude", "permission", "permission-subagent-denied");
     expect(other.agent).not.toBe(subagent.agent);
     expect(other).not.toEqual(subagent);

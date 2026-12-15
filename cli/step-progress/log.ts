@@ -23,9 +23,16 @@ export type HookObservation =
   /** A prompt reached the session: one the person typed, or one the harness wrote, such as a sub-agent's return. */
   | { event: "prompt"; session?: string; by: "person" | "harness"; promptId?: string; turn?: string; ref?: string }
   /** The session's turn ended, with this much background work still running, `agents` naming its sub-agents. */
-  | ({ event: "turn-end"; session?: string; turn?: string } & StillRunning)
+  | ({ event: "turn-end"; session?: string; turn?: string; promptId?: string } & StillRunning)
   /** A permission request appeared, or a tool call finished: `request` names the call, `agent` its sub-agent. */
-  | { event: "permission" | "tool-end"; session?: string; agent?: string; request: string }
+  | {
+      event: "permission" | "tool-end";
+      session?: string;
+      agent?: string;
+      request: string;
+      turn?: string;
+      promptId?: string;
+    }
   /** The harness confirmed a human permission prompt. The id distinguishes repeated prompts. */
   | { event: "permission-prompt"; session?: string; id: string };
 
@@ -149,6 +156,29 @@ export function hasActiveTurn(folder: string, step: string, launched: LaunchedSe
     (event) => fromSession(event, launched) && (event.event === "prompt" || event.event === "turn-end"),
   );
   return last && last.event === "prompt";
+}
+
+/** A turn as its harness names it in hooks: Codex by its turn ID, Claude Code by its prompt ID. */
+function turnKey(event: StepEvent): string | undefined {
+  if (event.event !== "prompt" && event.event !== "turn-end" && event.event !== "tool-end") return undefined;
+  return event.turn ?? event.promptId;
+}
+
+/**
+ * The turn the session's last prompt opened, until a turn end or the launch's
+ * exit closes it. Undefined when no logged prompt names it, as when Codex
+ * missed the opening prompt while its hooks awaited trust.
+ */
+export function openTurn(events: StepEvent[], launched: LaunchedSession): string | undefined {
+  let open: string | undefined;
+  for (const event of events) {
+    if (event.occurrence !== launched.occurrence || event.launch !== launched.launch) continue;
+    if (event.event === "exit") open = undefined;
+    if (event.session !== launched.session) continue;
+    if (event.event === "prompt") open = turnKey(event);
+    else if (event.event === "turn-end" && open && turnKey(event) === open) open = undefined;
+  }
+  return open;
 }
 
 /** The tell turns the session started and has not ended, for the tell-gap hook. Read without the lock. */

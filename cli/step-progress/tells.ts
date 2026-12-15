@@ -21,6 +21,8 @@ export interface Tell {
   text: string;
   step: string;
   occurrence: string;
+  /** The busy turn it was accepted during, as the harness names it. Only a hook in that turn passes it on. */
+  target?: string;
 }
 
 export type TellDecision = "resend" | "dismiss";
@@ -44,6 +46,8 @@ export interface TellAttempt extends Partial<TellReceipt> {
   tells: string[];
   /** Identifies the complete first message, including notes and runner instructions. */
   resumeDigest?: string;
+  /** Claude Code's prompt ID for the turn the attempt reached, which its hooks name the turn by. */
+  prompt?: string;
   turn?: string;
   endedAt?: string;
   outcome?: string;
@@ -77,6 +81,7 @@ export interface TellObservation {
   session?: string;
   ref?: string;
   turn?: string;
+  promptId?: string;
 }
 
 export function isTellObservation(event: TellObservation) {
@@ -105,19 +110,21 @@ function observedDrop(attempt: TellAttempt, event: TellObservation) {
 }
 
 function observedAttempt(attempt: TellAttempt, events: TellObservation[]) {
-  let turn = attempt.turn;
-  let lostLaunch = attempt.lostLaunch;
+  let { turn, prompt, lostLaunch } = attempt;
   let drop: string | undefined;
   for (const event of events) {
     if (!fromAttemptLaunch(attempt, event)) continue;
     drop ??= observedDrop(attempt, event);
     if (lostObservation(event, turn)) lostLaunch = true;
-    if (event.ref === attempt.ref && event.turn) turn ??= event.turn;
+    if (event.ref === attempt.ref && event.turn) {
+      turn ??= event.turn;
+      prompt ??= event.promptId;
+    }
     if (turn && (event.event === "turn-end" || event.event === "tell-end") && event.turn === turn)
-      return { turn, endedAt: event.at, outcome: event.outcome };
+      return { turn, prompt, endedAt: event.at, outcome: event.outcome };
   }
   if (turn !== attempt.turn || lostLaunch !== attempt.lostLaunch || drop !== undefined)
-    return { turn, lostLaunch, drop };
+    return { turn, prompt, lostLaunch, drop };
 }
 
 export function observedAttempts(attempts: TellAttempt[] | undefined, name: string, events: TellObservation[]) {
@@ -135,6 +142,7 @@ function applyObservation(attempt: TellAttempt, update: ReturnType<typeof observ
   const resend = awaitingResend(attempt);
   if (resend && (update.endedAt || (update.turn && !attempt.turn))) resend.following = true;
   attempt.turn ??= update.turn;
+  attempt.prompt ??= update.prompt;
   if (update.endedAt) attempt.endedAt = update.endedAt;
   if (update.outcome) attempt.outcome = update.outcome;
   if (update.lostLaunch) attempt.lostLaunch = true;
@@ -307,6 +315,28 @@ function awaitingResend(attempt: TellAttempt) {
   if (decision?.action === "resend" && !decision.following && !decision.resendRef && !attempt.endedAt) return decision;
 }
 
+/** An attempt nothing more is awaited from: its turn ended, the person dismissed it, or a resend replaced it. */
+function settled(attempt: TellAttempt) {
+  const decision = attempt.turnEndDecision ?? attempt.decision;
+  return !!attempt.endedAt || decision?.action === "dismiss" || (!!decision?.resendRef && !decision.following);
+}
+
+/** The occurrence's attempts still awaiting something: an observation, a decision or a resend. */
+function unsettledAttempts(stored: TellHistory, occurrence: string) {
+  return (stored.tellAttempts ?? []).filter((attempt) => attempt.occurrence === occurrence && !settled(attempt));
+}
+
+/** The occurrence's tells after the last one any attempt claimed, in acceptance order. */
+function unclaimedTells(stored: TellHistory, occurrence: string) {
+  const tells = stored.tells ?? [];
+  const claimed = new Set(
+    (stored.tellAttempts ?? []).flatMap((attempt) => (attempt.occurrence === occurrence ? attempt.tells : [])),
+  );
+  let from = 0;
+  for (const [index, tell] of tells.entries()) if (claimed.has(tell.id)) from = index + 1;
+  return tells.slice(from).filter((tell) => tell.occurrence === occurrence);
+}
+
 export function tellProgress(
   stored: TellHistory,
   occurrence: string,
@@ -320,21 +350,20 @@ export function tellProgress(
 } {
   const last = stored.tells?.findLast((tell) => tell.occurrence === occurrence);
   if (!last) return {};
-  // A resend claims the same group before any waiting suffix can be submitted.
-  const attempt = stored.tellAttempts?.findLast((attempt) => attempt.occurrence === occurrence);
-  const resend = attempt && awaitingResend(attempt);
-  const queued = resend || attempt?.tells.at(-1) !== last.id;
-  const active =
-    attempt && !resend && !attempt.endedAt && (attempt.turnEndDecision ?? attempt.decision)?.action !== "dismiss";
+  const unsettled = unsettledAttempts(stored, occurrence);
+  // The earliest authorized resend goes first, ahead of every tell accepted after it.
+  const resend = unsettled.map(awaitingResend).find((decision) => decision !== undefined);
+  const active = unsettled.filter((attempt) => !awaitingResend(attempt));
+  const queued = !!resend || unclaimedTells(stored, occurrence).length > 0;
+  const watched = active.at(-1);
+  const turn = watched && !watched.lostLaunch ? watched.turn : undefined;
   return {
     lastTell: last.id,
     ...(resend && { resend }),
     ...(queued && { queuedTell: true as const }),
-    ...(active && { activeAttempt: attempt.ref }),
-    ...(active &&
-      attempt.turn &&
-      !attempt.lostLaunch && { observedTurn: { turn: attempt.turn, launch: attempt.launch } }),
-    ...((queued || active) && { pendingTells: true as const }),
+    ...(watched && { activeAttempt: watched.ref }),
+    ...(watched && turn && { observedTurn: { turn, launch: watched.launch } }),
+    ...((queued || active.length > 0) && { pendingTells: true as const }),
   };
 }
 
@@ -345,6 +374,15 @@ function attemptTells(stored: TellHistory, attempt: TellAttempt) {
 
 export function attemptWords(stored: TellHistory, attempt: TellAttempt) {
   return attemptTells(stored, attempt).map((tell) => tell.text);
+}
+
+/** A reference no attempt has, and that none of the words contain, so it cannot be mistaken for their text. */
+function newAttemptRef(stored: TellHistory, tells: Tell[]) {
+  let ref: string;
+  do {
+    ref = crypto.randomUUID().slice(0, 8);
+  } while (stored.tellAttempts?.some((a) => a.ref === ref) || tells.some((tell) => tell.text.includes(ref)));
+  return ref;
 }
 
 export function resumeDigest(message: string) {
@@ -360,27 +398,18 @@ export function claimWaitingTells(stored: TellHistory, target: TellTarget, resum
   const { step, occurrence, launch, session } = target;
   const progress = tellProgress(stored, occurrence);
   if (!progress.queuedTell || progress.activeAttempt) return;
-  const previous = stored.tellAttempts?.findLast((attempt) => attempt.occurrence === occurrence);
-  const authorization = previous && awaitingResend(previous);
-  const tells = stored.tells!;
-  const waiting = authorization
-    ? attemptTells(stored, previous)
-    : tells
-        .slice(previous ? tells.findIndex((tell) => tell.id === previous.tells.at(-1)) + 1 : 0)
-        .filter((tell) => tell.occurrence === occurrence);
-  stored.tellAttempts ??= [];
-  const attempts = stored.tellAttempts;
-  let ref: string;
-  do {
-    ref = crypto.randomUUID().slice(0, 8);
-  } while (attempts.some((a) => a.ref === ref));
+  const resent = unsettledAttempts(stored, occurrence).find(awaitingResend);
+  const authorization = resent && awaitingResend(resent);
+  const waiting = resent ? attemptTells(stored, resent) : unclaimedTells(stored, occurrence);
+  const ref = newAttemptRef(stored, waiting);
   if (authorization) authorization.resendRef = ref;
   const marked = tellMessage(
     ref,
     waiting.map((tell) => tell.text),
   );
   const message = resume ? [marked, resume.after].join("\n\n") : marked;
-  attempts.push({
+  stored.tellAttempts ??= [];
+  stored.tellAttempts.push({
     ref,
     step,
     occurrence,

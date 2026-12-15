@@ -231,6 +231,12 @@ function droppedTell(
   if (session && ref && typeof outcome === "string") return { event: "tell-drop", session, ref, outcome };
 }
 
+/** Claude Code names a turn by the prompt it is processing, which its prompt, tool and Stop hooks all report. */
+function namedByPrompt(observed: HookObservation | undefined, promptId: string | undefined) {
+  const named = observed?.event === "prompt" || observed?.event === "turn-end" || observed?.event === "tool-end";
+  return named && promptId ? { ...observed, promptId } : observed;
+}
+
 export const claude: Harness = {
   prepare: prepareClaude,
   tellRuntime: {
@@ -256,7 +262,7 @@ export const claude: Harness = {
       return { event: kind, session, promptId, by: "person" };
     const ref = kind === "tell-start" && session && promptId && matchTell?.(session, message, promptId);
     if (kind === "tell-start" && session && turn && ref) return { event: kind, session, turn, ref, promptId };
-    return readClaudeHook(kind, raw);
+    return namedByPrompt(readClaudeHook(kind, raw), promptId);
   },
   readTellReadiness: (_pane, _activity, target) => sampleClaude(target),
   submitTell: offerClaude,
