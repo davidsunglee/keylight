@@ -133,6 +133,11 @@ export function recordHook(
     return { output: JSON.stringify(logInterruptedTurns(folder, step, launched)) };
   }
   const passed = passMidTurn(harness, kind, parsed, { folder, step, occurrence, launch });
+  // A Stop that continued its turn passes the tells instead of ending it.
+  if (passed?.continued) {
+    logObservation(folder, step, { ...passed.continued, occurrence, launch });
+    return { output: passed.output };
+  }
   const observation = harness.readHook(kind, parsed, (session, message, promptId) =>
     matchSubmission(folder, step, { occurrence, launch, session, message, promptId }),
   );
@@ -140,23 +145,27 @@ export function recordHook(
     logObservation(folder, step, { ...observation, occurrence, launch });
     if (observation.event === "tell-start") return { output: observation.ref };
   }
-  return passed ? { output: passed } : null;
+  return passed ? { output: passed.output } : null;
 }
 
 /**
- * Claims the step's waiting tells for the busy turn a top-level tool hook
- * fired in, and returns what the hook prints to pass them, when it can carry
- * them whole. The claim is recorded before the words leave this process.
+ * Claims the step's waiting tells for the busy turn a top-level tool hook or
+ * Stop fired in, and returns what the hook prints to pass them, when it can
+ * carry them whole. The claim is recorded before the words leave this process.
  */
 function passMidTurn(
   harness: Harness,
   kind: HookKind,
   payload: unknown,
   { folder, step, occurrence, launch }: { folder: string; step: string; occurrence?: string; launch?: string },
-): string | undefined {
+) {
   const point = harness.turnHook(kind, payload);
-  if (point?.hook !== "tool") return undefined;
+  if (!point) return undefined;
   const fits = (message: string) => harness.contextOutput(point.hook, message) !== undefined;
   const passed = passToTurn(folder, step, { ...point, occurrence, launch }, fits);
-  return passed && harness.contextOutput(point.hook, passed.message);
+  if (!passed) return undefined;
+  const output = harness.contextOutput(point.hook, passed.message)!;
+  const { session, turn } = point;
+  const continued = point.hook === "stop" && { event: "tell-continue" as const, session, turn, ref: passed.ref };
+  return { output, ...(continued && { continued }) };
 }

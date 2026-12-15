@@ -588,7 +588,12 @@ ${words.join("\n\n")}`;
     // A sub-agent's tool call names its parent's turn, and carries none of its tells.
     recordHook("tool-end", JSON.stringify({ session_id: "codex-thread", turn_id: "work", agent_id: "helper" }), env);
     status("blocked", "question");
-    hook("turn-end", "work");
+    // Another hook already continued this turn, so its Stop passes no tells.
+    recordHook(
+      "turn-end",
+      JSON.stringify({ session_id: "codex-thread", turn_id: "work", stop_hook_active: true }),
+      env,
+    );
     expect((await tell("while blocked")).stderr).toContain("question dialog");
     await Bun.sleep(200);
     expect(sends()).toHaveLength(0);
@@ -680,8 +685,13 @@ ${words.join("\n\n")}`;
         .tellHistory(step)
         .map((t) => t.state),
     ).toEqual(["turn started", "waiting"]);
-    recordHook("turn-end", payload, env);
-    await eventually(() => sends()[1], "the queued tell after the matched Stop");
+    const stop = recordHook("turn-end", payload, env);
+    expect(JSON.parse((stop as { output: string }).output)).toMatchObject({
+      decision: "block",
+      reason: expect.stringContaining("\nWait for the tell's own Stop\n"),
+    });
+    await Bun.sleep(200);
+    expect(sends()).toHaveLength(1);
   }, 15_000);
 
   test("checks the native dialog, startup and foreground turn before recording the exact words", async () => {
