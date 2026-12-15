@@ -169,7 +169,10 @@ is an ordinary session in its pane, which you can watch and type into.
 - **A session delivers its step** by running `keylight step deliver` as its
   last act; the runner asks for that in the opening message. The command is
   refused while the step's evidence is missing, with what is missing, so the
-  session can put it right.
+  session can put it right. It is also refused while a tell has yet to reach
+  the session, awaits its acknowledgement or awaits your decision. Accepting a
+  tell withdraws any earlier delivery, so the session delivers again once it
+  has addressed the tell.
 - **An autonomous step** (`mode: headless`) is done once it has delivered,
   its turn has ended, and any hold has been released. Its runner opens the next step's pane below its own and
   exits, and its pane closes. If the session quits before delivering, the
@@ -177,8 +180,16 @@ is an ordinary session in its pane, which you can watch and type into.
 - **Ask the supervisor to tell an open step something.** Give it the exact
   instruction, or approve wording it drafts. `keylight step tell --task TASK -- STEP TEXT`
   takes the step and exact words as two shell-quoted arguments and reports
-  whether the runner accepted the tell. A busy step receives waiting tells
-  together in order on its next available turn. A permission or question
+  whether the runner accepted the tell. A step that is idle receives waiting
+  tells together, in order, as its next turn. A busy step receives them as a
+  **mid-turn tell**: after the next tool call its session makes, or as its
+  turn finishes, the session gets them as context headed
+  `Keylight tell attempt REF`, marked as your own words, and runs
+  `keylight step ack REF` before anything else. Tells too long to pass whole
+  that way wait for the next idle turn. The supervisor reports the
+  acknowledgement, then how the turn ends; an acknowledged turn that you
+  interrupt is reported as interrupted. A mid-turn tell that its turn ends
+  without acknowledging asks you to resend or dismiss it. A permission or question
   dialog stays yours to answer in the step pane, where you also read replies.
   An accepted revision sends a pending delivery back to the same conversation,
   resuming it if you already quit.
@@ -206,7 +217,8 @@ is an ordinary session in its pane, which you can watch and type into.
   until the task needs something the supervisor has not been told (a step
   began, a delivery awaits an answer, a step is held or stalled, a session has
   not started, starts after that, or waits at a permission prompt, the run
-  stopped, the workflow finished, or a tell attempt has an outcome),
+  stopped, the workflow finished, or a tell attempt was acknowledged or has an
+  outcome),
   prints it and wakes the supervisor's session: Claude Code by exiting, Codex
   by queueing the line to its own session with `codex queue`. The task record
   keeps what was last reported so a new supervisor hears where the task stands.

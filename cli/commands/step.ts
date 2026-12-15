@@ -51,7 +51,11 @@ export const step: Entity = {
     },
     deliver: {
       summary: "say the step's work is finished (run by its session)",
-      details: ["Refused while the step's evidence is missing, with what is missing."],
+      details: [
+        "Refused while the step's evidence is missing, with what is missing.",
+        "Refused while the person's tells have yet to reach the session, await its acknowledgement, or await the person's decision.",
+        "A tell accepted afterwards withdraws the delivery, so the session delivers again once it has addressed the tell.",
+      ],
       run: async ({ config }) => {
         const { deliverStep } = await import("../supervisor");
         return deliverStep(await settingsIn(config), process.env);
@@ -62,7 +66,7 @@ export const step: Entity = {
       args: "<ref>",
       details: [
         "A mid-turn tell arrives as context naming this command with its attempt's reference.",
-        "Refused once the turn it was passed into has ended; the supervisor then asks the person.",
+        "Refused once the turn it was passed into has ended or the person has decided on it; the supervisor then asks the person.",
       ],
       run: async ({ positionals }) => {
         if (positionals.length !== 1)
