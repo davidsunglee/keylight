@@ -442,6 +442,30 @@ export function tellProgress(
   };
 }
 
+/**
+ * Why the occurrence's tells forbid a delivery now, without their words: some
+ * have yet to reach the session, one passed to it is unacknowledged, or one
+ * awaits the person's decision.
+ */
+export function deliveryObstacle(stored: TellHistory, occurrence: string | undefined): string | undefined {
+  if (!occurrence) return;
+  const unsettled = unsettledAttempts(stored, occurrence);
+  const undecided = unsettled.find(
+    (attempt) => needsDecision(attempt) && !(attempt.turnEndDecision ?? attempt.decision),
+  );
+  if (undecided)
+    return `the supervisor is waiting for the person to decide what to do with tell attempt ${undecided.ref}`;
+  const unacknowledged = unsettled.find(
+    (attempt) => attempt.hook && !attempt.acknowledgedAt && !attempt.receipt && !attempt.lostLaunch,
+  );
+  if (unacknowledged)
+    return `tell attempt ${unacknowledged.ref} reached this session and is not acknowledged. Follow the instructions in its context, then deliver again.`;
+  const waiting =
+    unclaimedTells(stored, occurrence).length + unsettled.filter((attempt) => awaitingResend(attempt)).length;
+  if (waiting)
+    return "the person sent instructions that have not reached this session yet. They arrive after a tool call or as this turn finishes. Address them, then deliver again.";
+}
+
 function attemptTells(stored: TellHistory, attempt: TellAttempt) {
   const ids = new Set(attempt.tells);
   return (stored.tells ?? []).filter((tell) => ids.has(tell.id));

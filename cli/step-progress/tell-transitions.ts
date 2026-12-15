@@ -177,7 +177,7 @@ export function acceptTell(ctx: StepContext, token: StepToken, words: string, re
     if (typeof readiness === "object") {
       step.withdrawnDelivery = readiness;
       step.state = { is: "working" };
-    }
+    } else if (!seen.exited) step.withdrawnDelivery = { eventCount: ctx.log().events.length };
     if (processIsAlive(step.checkingAnswer)) step.freshAnswer = true;
     const busy = seen.exited ? undefined : openTurn(ctx.log().events, target);
     stored.tells ??= [];

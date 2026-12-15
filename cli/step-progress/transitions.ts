@@ -7,7 +7,7 @@ import { TaskError } from "../errors";
 import type { RecordedRun } from "../record";
 import type { StepContext } from "./context";
 import { deriveStepState } from "./derive";
-import { logObservation } from "./log";
+import { appendObservation } from "./log";
 import {
   type AnswerOutcome,
   concluded,
@@ -20,7 +20,7 @@ import {
   stepIn,
   targetedStep,
 } from "./stored";
-import { applyObservations, observedAttempts } from "./tells";
+import { applyObservations, deliveryObstacle, observedAttempts } from "./tells";
 import { type StepToken, sameRunner, see, seenIn, stateStillDerived, stillConcludes } from "./token";
 
 export interface OpenOptions {
@@ -288,6 +288,13 @@ export function deliver(
   const step = ctx.opened(current?.occurrence === occurrence ? current : undefined);
   const problem = ctx.missingEvidence(step);
   if (problem) return { problem };
-  logObservation(ctx.folder, ctx.name, { event: "delivery", session, occurrence, launch });
-  return { step, pending: Boolean(current?.pendingTells || current?.freshAnswer) };
+  // Checked and logged under one lock, so a tell accepted meanwhile either refuses this delivery or withdraws it.
+  const refused = ctx.change((stored) => {
+    const obstacle = deliveryObstacle(stored, occurrence);
+    if (obstacle) return obstacle;
+    appendObservation(ctx.folder, ctx.name, { event: "delivery", session, occurrence, launch });
+    return false;
+  });
+  if (refused) return { refused };
+  return { step, pending: Boolean(ctx.current()?.pendingTells || current?.freshAnswer) };
 }

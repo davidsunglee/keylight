@@ -603,16 +603,16 @@ describe.serial("revising a delivery after a clean exit", () => {
             (e) => e.event === "prompt" && e.launch === resumed.env.KEYLIGHT_STEP_LAUNCH && e.by === "harness",
           ),
         ).toBe(true);
-        if (program === "codex" && runner === "current") {
-          rex.programStatus("block:fake-1", { app: "codex", state: "working" });
-          expect((await tell("One more revision after the claim.")).code).toBe(0);
-          expect(history()[1]?.state).toBe("waiting");
-        }
         harness.cue("redeliver");
         await eventually(
           () => events().some((e) => e.event === "delivery" && e.launch === resumed.env.KEYLIGHT_STEP_LAUNCH),
           "the new delivery",
         );
+        if (program === "codex" && runner === "current") {
+          rex.programStatus("block:fake-1", { app: "codex", state: "working" });
+          expect((await tell("One more revision after the delivery.")).code).toBe(0);
+          expect(history()[1]?.state).toBe("waiting");
+        }
         const stop = hook("turn-end", message);
         if (program === "codex" && runner === "current") {
           // The revision's Stop passes the later tell, so the turn goes on until the session acknowledges it.
