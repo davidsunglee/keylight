@@ -694,6 +694,36 @@ ${words.join("\n\n")}`;
     expect(sends()).toHaveLength(1);
   }, 15_000);
 
+  test("a Codex turn interrupted after a mid-turn claim, before acknowledgement, asks the person", async () => {
+    using repo = tempRepo({ tasks: ["demo"] });
+    using fixture = supervised(repo, PAIR + profile);
+    const { harness, rex } = fixture;
+    const native = (state: string) =>
+      rex.programStatus(pane, { app: "codex", state, updated_at: new Date().toISOString() });
+    const sends = () => harness.launches().filter((launch) => launch.argv[0] === "queue");
+    harness.plan({ [step]: [{ session: [{ hook: "prompt", payload: "prompt" }] }] });
+    expect((await keylight("step", "open")).code).toBe(0);
+    await eventually(() => stepRecords(repo)[step]?.session?.id, "the first prompt");
+    native("working");
+    const env = harness.launches()[0]!.env;
+    const opening = eventReader(repo.folder("demo"), step)().find((event) => event.event === "prompt")!;
+    const turn = (kind: string) =>
+      recordHook(kind, JSON.stringify({ session_id: "codex-thread", turn_id: opening.turn, tool_name: "Bash" }), env);
+    expect((await tell("Change course.")).code).toBe(0);
+    expect(turn("tool-end")).toMatchObject({ output: expect.stringContaining("Change course.") });
+    const history = () => readRecord(repo).tellHistory(step);
+    expect(history()[0]).toMatchObject({ state: "ack requested" });
+    native("idle");
+    const lost = await eventually(
+      () => (history()[0]?.decisionRef ? history()[0] : undefined),
+      "the lost turn",
+      12_000,
+    );
+    expect(lost).toMatchObject({ state: "uncertain", decisionRef: lost.ref });
+    expect((await keylight("task", "wait")).stdout).toContain(`tell attempt ${lost.ref} is uncertain`);
+    expect(sends()).toHaveLength(0);
+  }, 20_000);
+
   test("checks the native dialog, startup and foreground turn before recording the exact words", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, PAIR + profile);
