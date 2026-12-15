@@ -162,24 +162,25 @@ export function register(on) {
   on("turn.complete", async ($, event, next) => {
     if (runtime.directory && event.agentId === undefined) {
       if (runtime.session !== (await $.session.id())) return next(event);
+      const prompt = runtime.turn === event.turnId ? runtime.prompt : undefined;
       if (runtime.turn === undefined || runtime.turn === event.turnId) {
         runtime.turn = null;
         runtime.prompt = null;
       }
-      if (runtime.turns.has(event.turnId)) {
-        await reportOutcome(
-          $,
-          runtime,
-          "tell-end",
-          {
-            session_id: await $.session.id(),
-            turn_id: event.turnId,
-            outcome: event.reason,
-          },
-          event.turnId,
-        );
-        runtime.turns.delete(event.turnId);
-      }
+      // Every turn's end is reported, since a mid-turn tell is claimed after its turn starts.
+      await reportOutcome(
+        $,
+        runtime,
+        "tell-end",
+        {
+          session_id: await $.session.id(),
+          turn_id: event.turnId,
+          ...(prompt && { prompt_id: prompt }),
+          outcome: event.reason,
+        },
+        event.turnId,
+      );
+      runtime.turns.delete(event.turnId);
     }
     return next(event);
   });

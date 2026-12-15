@@ -263,10 +263,11 @@ export const claude: Harness = {
     const session = text(payload.session_id);
     const turn = text(payload.turn_id);
     const outcome = text(payload.outcome);
-    if (kind === "tell-end" && session && turn && outcome) return { event: kind, session, turn, outcome };
+    const promptId = text(payload.prompt_id);
+    if (kind === "tell-end" && session && turn && outcome)
+      return { event: kind, session, turn, outcome, ...(promptId && { promptId }) };
     const message = text(payload.prompt) ?? "";
     if (kind === "tell-drop") return droppedTell(session, message, payload.outcome, matchTell);
-    const promptId = text(payload.prompt_id);
     if (kind === "tell-prompt" && session && promptId) {
       const ref = matchTell?.(session, message);
       if (ref) return { event: kind, session, ref, promptId };
