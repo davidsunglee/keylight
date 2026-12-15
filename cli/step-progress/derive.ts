@@ -150,7 +150,8 @@ function applyObservation(latest: Launched, event: StepEvent, standing: boolean,
     event.event === "tell-end" ||
     event.event === "tell-prompt" ||
     event.event === "tell-drop" ||
-    event.event === "tell-gap"
+    event.event === "tell-gap" ||
+    event.event === "tell-continue"
   )
     return;
   if (event.event === "exit") {

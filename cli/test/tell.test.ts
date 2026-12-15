@@ -585,7 +585,8 @@ ${words.join("\n\n")}`;
     hook("prompt", "work", "Start a background check and poll it.");
     const words = [" Use this fixture.  ", "Also cover\n\nthe empty case.", "One more instruction."];
     for (const word of words.slice(0, 2)) expect((await tell(word)).code).toBe(0);
-    hook("tool-end", "work");
+    // A sub-agent's tool call names its parent's turn, and carries none of its tells.
+    recordHook("tool-end", JSON.stringify({ session_id: "codex-thread", turn_id: "work", agent_id: "helper" }), env);
     status("blocked", "question");
     hook("turn-end", "work");
     expect((await tell("while blocked")).stderr).toContain("question dialog");

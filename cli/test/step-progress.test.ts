@@ -6,11 +6,12 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { recordHook } from "../hooks";
 import { TaskRecord } from "../record";
 import { loadSettings } from "../settings";
 import { logObservation, matchSubmission, type TellTarget } from "../step-progress";
 import { type RecordWithSteps, withSteps } from "./run-support";
-import { tempDir } from "./support";
+import { keylight, scopedEnv, tempDir } from "./support";
 
 type Observation = Parameters<typeof logObservation>[2];
 
@@ -548,6 +549,116 @@ describe("tells", () => {
     expect(claimSubmission(record, target)).toBeUndefined();
     expect(replacement.tellHistory("tdd")).toHaveLength(1);
     expect(replacement.step("tdd")?.pendingTells).toBeUndefined();
+  });
+});
+
+/**
+ * The tdd step of a fresh task, open in a supervised `harness` session whose
+ * launch "a" reported its opening prompt for turn "t1", with that harness's
+ * hooks run as the session's would be.
+ */
+function busyStep(harness: "claude" | "codex") {
+  const demo = task();
+  const record = demo.open();
+  const { since } = record.takeRunner(PANE, () => null);
+  const session = harness === "codex" ? "thread" : "s1";
+  record.openStep("tdd", { harness, id: session }, { pane: PANE });
+  const occurrence = record.step("tdd")!.occurrence!;
+  const target: TellTarget = { step: "tdd", occurrence, session, pane: PANE, since, launch: "a" };
+  logObservation(demo.folder, "tdd", { event: "launch", prompted: true, pane: PANE, occurrence, launch: "a", session });
+  const env = {
+    KEYLIGHT_HARNESS: harness,
+    KEYLIGHT_TASK_FOLDER: demo.folder,
+    KEYLIGHT_STEP: "tdd",
+    KEYLIGHT_STEP_OCCURRENCE: occurrence,
+    KEYLIGHT_STEP_LAUNCH: "a",
+  };
+  const named = harness === "codex" ? "turn_id" : "prompt_id";
+  const tool = harness === "codex" ? "tool-end" : "tool-batch";
+  const hook = (kind: string, turn: string, more: object = {}, hookEnv: object = env) => {
+    const result = recordHook(kind, JSON.stringify({ session_id: session, [named]: turn, ...more }), {
+      ...hookEnv,
+    } as Record<string, string>);
+    return result && typeof result === "object" ? result.output : undefined;
+  };
+  /** The context a tool hook in `turn` passes, if any. */
+  const afterTool = (turn: string, more: object = {}, hookEnv: object = env) => {
+    const output = hook(tool, turn, { tool_name: "Bash", tool_input: {}, ...more }, hookEnv);
+    return output
+      ? (JSON.parse(output) as { hookSpecificOutput: Record<string, string> }).hookSpecificOutput
+      : undefined;
+  };
+  const sessionVar = harness === "codex" ? "CODEX_THREAD_ID" : "CLAUDE_CODE_SESSION_ID";
+  const ack = async (ref: string) => {
+    using _session = scopedEnv({
+      ...env,
+      CODEX_THREAD_ID: undefined,
+      CLAUDE_CODE_SESSION_ID: undefined,
+      [sessionVar]: session,
+    });
+    return await keylight("step", "ack", ref);
+  };
+  hook("prompt", "t1", { prompt: "Write the design." });
+  const history = () => demo.open().tellHistory("tdd");
+  return { demo, record, target, env, hook, afterTool, ack, history, [Symbol.dispose]: () => demo[Symbol.dispose]() };
+}
+
+describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn", (harness) => {
+  test("passes after a top-level tool call in its turn, and waits for acknowledgement before the next batch", async () => {
+    using busy = busyStep(harness);
+    const { record, target } = busy;
+    acceptTell(record, target, "  Check the edge.\n");
+    expect(busy.afterTool("t1", { agent_id: "helper" })).toBeUndefined();
+    expect(busy.afterTool("t2")).toBeUndefined();
+    expect(busy.afterTool("t1", {}, { ...busy.env, KEYLIGHT_STEP_LAUNCH: "b" })).toBeUndefined();
+    expect(busy.afterTool("t1", { session_id: "other" })).toBeUndefined();
+
+    const passed = busy.afterTool("t1")!;
+    expect(passed.hookEventName).toBe(harness === "codex" ? "PostToolUse" : "PostToolBatch");
+    const [first] = busy.history();
+    const ref = first!.ref!;
+    expect(first).toMatchObject({ state: "ack requested", hook: "tool", target: "t1" });
+    expect(passed.additionalContext).toContain(`run \`keylight step ack ${ref}\``);
+    expect(passed.additionalContext).toEndWith(
+      `--- tell 1 of 1 · ${ref} ---\n  Check the edge.\n\n--- end of tell 1 of 1 · ${ref} ---`,
+    );
+    expect(busy.afterTool("t1")).toBeUndefined();
+    expect(claimSubmission(record, target)).toBeUndefined();
+
+    acceptTell(record, target, "And the empty case.");
+    expect(busy.afterTool("t1")).toBeUndefined();
+    expect(await busy.ack("feedface")).toMatchObject({ code: 1 });
+    expect((await busy.ack(ref)).stdout).toBe(`Acknowledged tell attempt ${ref}. Follow its instructions now.\n`);
+    expect((await busy.ack(ref)).stdout).toBe(`Tell attempt ${ref} is already acknowledged.\n`);
+    expect(busy.history()[0]).toMatchObject({ state: "ack received", turn: "t1" });
+
+    const next = busy.afterTool("t1")!;
+    expect(next.additionalContext).toEndWith(
+      "\nAnd the empty case.\n--- end of tell 1 of 1 · " + busy.history()[1]!.ref + " ---",
+    );
+    busy.hook("turn-end", "t1", { background_tasks: [] });
+    const [acknowledged, unacknowledged] = busy.history();
+    expect(acknowledged).toMatchObject({ state: "turn ended" });
+    expect(unacknowledged).toMatchObject({ state: "uncertain", decisionRef: unacknowledged!.ref });
+    expect((await busy.ack(unacknowledged!.ref!)).code).toBe(1);
+  });
+
+  test("stays waiting for idle submission when the turn is unproven or the batch would not arrive whole", () => {
+    using busy = busyStep(harness);
+    const { record, target, demo } = busy;
+    busy.hook("turn-end", "t1", { background_tasks: [] });
+    acceptTell(record, target, "Accepted while idle.");
+    busy.hook("prompt", "t2", { prompt: "Carry on." });
+    expect(busy.afterTool("t2")).toBeUndefined();
+    expect(busy.history()[0]).toMatchObject({ state: "waiting" });
+    expect(claimSubmission(record, target)?.message).toEndWith("]:\nAccepted while idle.");
+
+    using oversized = busyStep(harness);
+    acceptTell(oversized.record, oversized.target, "x".repeat(10_001));
+    acceptTell(oversized.record, oversized.target, "Behind it.");
+    expect(oversized.afterTool("t1")).toBeUndefined();
+    expect(oversized.history().map((tell) => tell.state)).toEqual(["waiting", "waiting"]);
+    expect(demo.folder).not.toBe(oversized.demo.folder);
   });
 });
 

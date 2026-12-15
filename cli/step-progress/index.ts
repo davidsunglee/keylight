@@ -9,6 +9,7 @@ export {
   logObservation,
   type StillRunning,
 } from "./log";
+export { acknowledgeAttempt, passToTurn, type TurnHook } from "./mid-turn";
 export type { StepCondition } from "./questions";
 export { type AnswerOutcome, openedStep, type RecordedSession, type StepState } from "./stored";
 export { type TaskStep, type TaskSteps, taskSteps } from "./task-steps";

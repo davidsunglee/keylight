@@ -57,6 +57,22 @@ export const step: Entity = {
         return deliverStep(await settingsIn(config), process.env);
       },
     },
+    ack: {
+      summary: "acknowledge a mid-turn tell (run by its session, first)",
+      args: "<ref>",
+      details: [
+        "A mid-turn tell arrives as context naming this command with its attempt's reference.",
+        "Refused once the turn it was passed into has ended; the supervisor then asks the person.",
+      ],
+      run: async ({ positionals }) => {
+        if (positionals.length !== 1)
+          throw new TaskError(
+            `keylight step ack takes the tell attempt's reference.\n${nextLine("keylight step ack --help")}`,
+          );
+        const { acknowledgeTell } = await import("../supervisor");
+        return acknowledgeTell(process.env, positionals[0]!);
+      },
+    },
     answer: {
       summary: "give the person's answer to whether the open step is complete",
       args: "<done | done-stop | open>",

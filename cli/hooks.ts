@@ -2,9 +2,16 @@
 // into the step's event log, and the runner's watch on a tell's turn.
 
 import { replayClaudeReports } from "./claude-tell";
-import { HARNESSES, hookKinds, isHookKind, stepHarness } from "./harness";
+import { HARNESSES, type Harness, type HookKind, hookKinds, isHookKind, stepHarness } from "./harness";
 import { nativeProgramStatus } from "./rex";
-import { hasActiveTurn, interruptedTurns, logObservation, matchSubmission, type TaskStep } from "./step-progress";
+import {
+  hasActiveTurn,
+  interruptedTurns,
+  logObservation,
+  matchSubmission,
+  passToTurn,
+  type TaskStep,
+} from "./step-progress";
 
 /**
  * Replays the report files Claude's tell mod left for the step's unended
@@ -125,6 +132,7 @@ export function recordHook(
       );
     return { output: JSON.stringify(logInterruptedTurns(folder, step, launched)) };
   }
+  const passed = passMidTurn(harness, kind, parsed, { folder, step, occurrence, launch });
   const observation = harness.readHook(kind, parsed, (session, message, promptId) =>
     matchSubmission(folder, step, { occurrence, launch, session, message, promptId }),
   );
@@ -132,5 +140,23 @@ export function recordHook(
     logObservation(folder, step, { ...observation, occurrence, launch });
     if (observation.event === "tell-start") return { output: observation.ref };
   }
-  return null;
+  return passed ? { output: passed } : null;
+}
+
+/**
+ * Claims the step's waiting tells for the busy turn a top-level tool hook
+ * fired in, and returns what the hook prints to pass them, when it can carry
+ * them whole. The claim is recorded before the words leave this process.
+ */
+function passMidTurn(
+  harness: Harness,
+  kind: HookKind,
+  payload: unknown,
+  { folder, step, occurrence, launch }: { folder: string; step: string; occurrence?: string; launch?: string },
+): string | undefined {
+  const point = harness.turnHook(kind, payload);
+  if (point?.hook !== "tool") return undefined;
+  const fits = (message: string) => harness.contextOutput(point.hook, message) !== undefined;
+  const passed = passToTurn(folder, step, { ...point, occurrence, launch }, fits);
+  return passed && harness.contextOutput(point.hook, passed.message);
 }

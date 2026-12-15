@@ -5,7 +5,7 @@ import { TaskRecord } from "./record";
 import { isPaneAlive } from "./rex";
 import { nextLine, shellQuote, stepAnswerCommand, stepOpenCommand, stepReleaseCommand } from "./say";
 import { asksPerson, type ResolvedStep, type ResolvedWorkflow, type Settings } from "./settings";
-import { type AnswerOutcome, openedStep, type TaskStep, taskSteps } from "./step-progress";
+import { type AnswerOutcome, acknowledgeAttempt, openedStep, type TaskStep, taskSteps } from "./step-progress";
 import { currentRepo, currentTask, locateTask, taskFolder } from "./task";
 
 /** `keylight step deliver`, run by a supervised session as its last act. Refused while the evidence is missing. */
@@ -35,6 +35,21 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
   console.log(
     `${name} is delivered. ${pending ? "It stays open for outstanding tells and any fresh completion answer." : then}`,
   );
+  return 0;
+}
+
+/** `keylight step ack`, run by a supervised session as its first act on a mid-turn tell. */
+export function acknowledgeTell(env: Record<string, string | undefined>, ref: string): number {
+  const { KEYLIGHT_TASK_FOLDER: folder, KEYLIGHT_STEP: name } = env;
+  const harness = stepHarness(env);
+  if (!folder || !name || !harness)
+    throw new TaskError("keylight step ack is run by a supervised step's session, for a tell passed to it.");
+  const launched = {
+    occurrence: env.KEYLIGHT_STEP_OCCURRENCE,
+    launch: env.KEYLIGHT_STEP_LAUNCH,
+    session: harness.sessionId(env),
+  };
+  console.log(acknowledgeAttempt(folder, name, launched, ref));
   return 0;
 }
 

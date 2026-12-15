@@ -46,8 +46,9 @@ async function check($, runtime, name) {
   const path = `${directory}/${name}`;
   const offer = JSON.parse(await $.fs.read(path));
   if (offer.launch !== launch || offer.occurrence !== occurrence || offer.session !== (await $.session.id())) return;
-  const state = offer.observingTurn
-    ? runtime.turns.has(offer.observingTurn) || runtime.turn === offer.observingTurn
+  const watched = offer.observingTurn;
+  const state = watched
+    ? runtime.turns.has(watched) || runtime.turn === watched || runtime.prompt === watched
       ? "working"
       : "unknown"
     : await readiness($, runtime, offer.pane);
@@ -142,9 +143,10 @@ export function register(on) {
     if (runtime.directory && event.agentId === undefined) {
       if (runtime.session !== (await $.session.id())) return next(event);
       runtime.turn = event.turnId;
+      runtime.prompt = (await $.session.info()).promptId;
       const ref = await observe($, "tell-start", {
         session_id: await $.session.id(),
-        prompt_id: (await $.session.info()).promptId,
+        prompt_id: runtime.prompt,
         prompt: event.text,
         turn_id: event.turnId,
       });
@@ -160,7 +162,10 @@ export function register(on) {
   on("turn.complete", async ($, event, next) => {
     if (runtime.directory && event.agentId === undefined) {
       if (runtime.session !== (await $.session.id())) return next(event);
-      if (runtime.turn === undefined || runtime.turn === event.turnId) runtime.turn = null;
+      if (runtime.turn === undefined || runtime.turn === event.turnId) {
+        runtime.turn = null;
+        runtime.prompt = null;
+      }
       if (runtime.turns.has(event.turnId)) {
         await reportOutcome(
           $,
