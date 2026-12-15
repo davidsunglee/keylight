@@ -182,12 +182,16 @@ export function acknowledgeAttempt(
       return false;
     }
     const target = attempt.target!;
-    if (attempt.receipt || attempt.lostLaunch || openTurn(read(), { occurrence, launch, session }) !== target)
+    const decision = attempt.turnEndDecision ?? attempt.decision;
+    const pursued = !attempt.receipt && decision?.action !== "dismiss" && !decision?.resendRef;
+    if (!pursued || openTurn(read(), { occurrence, launch, session }) !== target)
       throw new TaskError(
-        `Tell attempt ${ref}'s turn has ended, so this cannot acknowledge it. The supervisor asks the person what to do with it.`,
+        `Tell attempt ${ref}'s turn has ended or the person has decided on it, so this cannot acknowledge it.`,
       );
     attempt.acknowledgedAt = now();
     attempt.turn = target;
+    // The turn its watch lost is still the session's foreground turn.
+    attempt.lostLaunch = undefined;
     const resend = awaitingResend(attempt);
     if (resend) resend.following = true;
     said = `Acknowledged tell attempt ${ref}. Follow its instructions now.`;

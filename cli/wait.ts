@@ -224,17 +224,21 @@ function reportPermission(
 }
 
 function reportTell(steps: TaskSteps, waiter: Waiter, attempt: NonNullable<ReturnType<TaskSteps["nextTellReport"]>>) {
-  const { ref, step, tells, outcome } = attempt;
+  const { ref, step, tells, outcome, turnOutcome, problem, hook } = attempt;
   const claim = steps.claimTellReport(waiter, ref, outcome);
   if (!claim) return null;
   const fresh = claim.freshAnswer;
   let delivered = false;
   try {
+    const interrupted = !!hook && (turnOutcome === "aborted" || turnOutcome === "interrupted");
     const lines = {
-      "turn-ended": `${step}'s turn for tell attempt ${ref} ended.`,
+      "ack-received": `${step} acknowledged mid-turn tell attempt ${ref} in turn ${attempt.turn}. The wait reports how that turn ends.`,
+      "turn-ended": interrupted
+        ? `${step}'s turn for tell attempt ${ref} was interrupted. The step needs a fresh delivery, or the person can finish it explicitly.`
+        : `${step}'s turn for tell attempt ${ref} ended.`,
       "turn-end-uncertain": `${step}'s original tell attempt ${ref} reached turn ${attempt.turn}, whose end is uncertain.`,
       following: `${step}'s original tell attempt ${ref} reached turn ${attempt.turn}. Following that turn.`,
-      uncertain: `The outcome of ${step}'s tell attempt ${ref} is uncertain.`,
+      uncertain: `The outcome of ${step}'s tell attempt ${ref} is uncertain${hook && problem ? `: ${problem}` : ""}.`,
       failed: `Submission of ${step}'s tell attempt ${ref} failed.`,
     };
     const choice = claim.choice;

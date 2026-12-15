@@ -26,7 +26,7 @@ export interface Tell {
 }
 
 export type TellDecision = "resend" | "dismiss";
-export type TellOutcome = "uncertain" | "failed" | "following" | "turn-end-uncertain" | "turn-ended";
+export type TellOutcome = "uncertain" | "failed" | "following" | "ack-received" | "turn-end-uncertain" | "turn-ended";
 
 interface RecordedDecision {
   action: TellDecision;
@@ -145,6 +145,17 @@ function leavesTurn(event: TellObservation, turn: string, since: string | undefi
   return event.event === "prompt" && !!event.turn && event.turn !== turn && !!since && event.at > since;
 }
 
+/** What the end of a mid-turn tell's turn settles: its outcome once acknowledged, else an uncertain receipt. */
+function endedMidTurn(attempt: TellAttempt, event: TellObservation & { outcome?: string }): AttemptUpdate | undefined {
+  if (attempt.acknowledgedAt) return { endedAt: event.at, outcome: event.outcome };
+  if (!attempt.receipt) return { missed: `its turn ended before the session ran ${acknowledgeCommand(attempt.ref)}` };
+}
+
+/** An acknowledgement proves the session still had the turn a gap before it seemed to lose. */
+function disprovedGap(attempt: TellAttempt, event: TellObservation) {
+  return event.event === "tell-gap" && !!attempt.acknowledgedAt && event.at <= attempt.acknowledgedAt;
+}
+
 /**
  * A mid-turn tell's turn as its hooks reported it: its end, or what lost it.
  * Before acknowledgement, an end leaves the batch's receipt uncertain.
@@ -154,12 +165,9 @@ function observedMidTurnAttempt(attempt: TellAttempt, events: TellObservation[])
   let lostLaunch = attempt.lostLaunch;
   for (const event of events) {
     if (!fromAttemptLaunch(attempt, event)) continue;
-    if (endsTurn(event, turn)) {
-      if (attempt.acknowledgedAt) return { endedAt: event.at, outcome: event.outcome };
-      if (!attempt.receipt)
-        return { missed: `its turn ended before the session ran ${acknowledgeCommand(attempt.ref)}` };
-    }
-    if (leavesTurn(event, turn, attempt.at)) lostLaunch = true;
+    const ended = endsTurn(event, turn) && endedMidTurn(attempt, event);
+    if (ended) return ended;
+    if (!disprovedGap(attempt, event) && leavesTurn(event, turn, attempt.at)) lostLaunch = true;
   }
   if (lostLaunch !== attempt.lostLaunch) return { lostLaunch };
 }
@@ -302,7 +310,8 @@ export function decideAttempt(
 export function nextTellReport(stored: TellRecord) {
   for (const attempt of stored.tellAttempts ?? []) {
     const report = tellReport(stored, attempt);
-    if (report) return { ...attempt, ...report };
+    if (report)
+      return { ...attempt, ...(report.outcome === "turn-ended" && { turnOutcome: attempt.outcome }), ...report };
   }
 }
 
@@ -326,6 +335,9 @@ export function acknowledgeTellReport(attempt: TellAttempt, outcome: TellOutcome
 }
 
 function reportableOutcome(attempt: TellAttempt): TellOutcome | undefined {
+  // Receipt is news of its own, ahead of the turn's outcome, unless the person must decide on the attempt first.
+  const heard = Array.isArray(attempt.reported) && attempt.reported.includes("ack-received");
+  if (attempt.acknowledgedAt && !heard && !needsDecision(attempt)) return "ack-received";
   if (attempt.endedAt) return "turn-ended";
   if (attempt.turnEndDecision) return;
   if (missingTurnEnd(attempt)) return "turn-end-uncertain";

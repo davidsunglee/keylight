@@ -599,8 +599,37 @@ function busyStep(harness: "claude" | "codex") {
     return await keylight("step", "ack", ref);
   };
   hook("prompt", "t1", { prompt: "Write the design." });
-  const history = () => demo.open().tellHistory("tdd");
-  return { demo, record, target, env, hook, afterTool, ack, history, [Symbol.dispose]: () => demo[Symbol.dispose]() };
+  record.recordSupervisor("supervisor", () => null);
+  /** The step's tells, read as the supervisor's watch reads them, with the log folded in first. */
+  const history = () => {
+    const fresh = demo.open();
+    fresh.steps().reconcile();
+    return fresh.tellHistory("tdd");
+  };
+  /** Every report the supervisor has not heard, in order, each claimed and delivered. */
+  const reports = () => {
+    const heard: string[] = [];
+    for (;;) {
+      const steps = demo.open().steps();
+      const next = steps.nextTellReport();
+      if (!next) return heard;
+      const claimed = steps.claimTellReport({ pane: "supervisor" }, next.ref, next.outcome)!;
+      steps.finishTellReport({ pane: "supervisor" }, claimed, true);
+      heard.push(`${next.tells.length}:${next.outcome}${next.turnOutcome ? `:${next.turnOutcome}` : ""}`);
+    }
+  };
+  return {
+    demo,
+    record,
+    target,
+    env,
+    hook,
+    afterTool,
+    ack,
+    history,
+    reports,
+    [Symbol.dispose]: () => demo[Symbol.dispose](),
+  };
 }
 
 describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn", (harness) => {
@@ -676,6 +705,32 @@ describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn",
   });
 
   if (harness === "claude")
+    test("reports an observed abort after acknowledgement as an interruption", async () => {
+      using busy = busyStep(harness);
+      acceptTell(busy.record, busy.target, "Stop and rethink.");
+      busy.afterTool("t1");
+      expect((await busy.ack(busy.history()[0]!.ref!)).code).toBe(0);
+      recordHook(
+        "tell-end",
+        JSON.stringify({ session_id: "s1", turn_id: "native", prompt_id: "t1", outcome: "aborted" }),
+        busy.env,
+      );
+      expect(busy.history()[0]).toMatchObject({ state: "turn ended", outcome: "aborted" });
+      expect(busy.reports()).toEqual(["1:ack-received", "1:turn-ended:aborted"]);
+    });
+
+  if (harness === "codex")
+    test("loses an acknowledged turn that Codex followed with another without its Stop", async () => {
+      using busy = busyStep(harness);
+      acceptTell(busy.record, busy.target, "Keep going.");
+      busy.afterTool("t1");
+      const ref = busy.history()[0]!.ref!;
+      expect((await busy.ack(ref)).code).toBe(0);
+      busy.hook("prompt", "t2", { prompt: "Escape, then something else." });
+      expect(busy.history()[0]).toMatchObject({ state: "turn end uncertain", decisionRef: `${ref}/2` });
+    });
+
+  if (harness === "claude")
     test("leaves a Stop with background work running to end its turn", () => {
       using busy = busyStep(harness);
       acceptTell(busy.record, busy.target, "Wait for the helpers.");
@@ -683,6 +738,82 @@ describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn",
       expect(busy.hook("turn-end", "t1", { background_tasks: background })).toBeUndefined();
       expect(busy.history()[0]).toMatchObject({ state: "waiting" });
     });
+
+  test("follows several batches through their shared turn, and resends only the unacknowledged one", async () => {
+    using busy = busyStep(harness);
+    const { record, target } = busy;
+    const refs: string[] = [];
+    for (const words of ["A", "B", "C"]) {
+      acceptTell(record, target, words);
+      expect(busy.afterTool("t1")).toBeDefined();
+      refs.push(busy.history().at(-1)!.ref!);
+      if (words !== "C") expect((await busy.ack(refs.at(-1)!)).code).toBe(0);
+    }
+    expect(busy.reports()).toEqual(["1:ack-received", "1:ack-received"]);
+    busy.hook("turn-end", "t1", { background_tasks: [] });
+    expect(busy.history().map((tell) => tell.state)).toEqual(["turn ended", "turn ended", "uncertain"]);
+    expect(busy.reports()).toEqual(["1:turn-ended", "1:turn-ended", "1:uncertain"]);
+    expect(busy.history()[2]?.decisionRef).toBe(refs[2]);
+    record.progress("tdd").decideSubmission(refs[2]!, "resend");
+    const resent = claimSubmission(record, target)!;
+    expect(resent.message).toBe(`A note from the user for this step [tell ${resent.ref}]:\nC`);
+  });
+
+  test("a late acknowledgement follows the original before a resend claim, and is refused after it", async () => {
+    using busy = busyStep(harness);
+    const { record, target, demo } = busy;
+    const { occurrence } = target;
+    const gap = () =>
+      logObservation(demo.folder, "tdd", {
+        event: "tell-gap",
+        session: target.session,
+        turn: "t1",
+        occurrence,
+        launch: "a",
+      });
+    acceptTell(record, target, "Passed before the gap.");
+    busy.afterTool("t1");
+    const [first] = busy.history();
+    gap();
+    expect(busy.history()[0]).toMatchObject({ state: "uncertain", decisionRef: first!.ref });
+    record.progress("tdd").decideSubmission(first!.ref!, "resend");
+    expect((await busy.ack(first!.ref!)).code).toBe(0);
+    expect(busy.history()[0]).toMatchObject({ state: "ack received", decision: { action: "resend", following: true } });
+    expect(claimSubmission(record, target)).toBeUndefined();
+    busy.hook("turn-end", "t1", { background_tasks: [] });
+    expect(busy.reports()).toEqual(["1:ack-received", "1:turn-ended"]);
+
+    using later = busyStep(harness);
+    acceptTell(later.record, later.target, "Passed, then resent.");
+    later.afterTool("t1");
+    const [passed] = later.history();
+    logObservation(later.demo.folder, "tdd", {
+      event: "tell-gap",
+      session: later.target.session,
+      turn: "t1",
+      occurrence: later.target.occurrence,
+      launch: "a",
+    });
+    later.record.progress("tdd").decideSubmission(passed!.ref!, "resend");
+    later.hook("turn-end", "t1", { background_tasks: [] });
+    const resent = claimSubmission(later.record, later.target)!;
+    expect(resent.message).toEndWith("]:\nPassed, then resent.");
+    later.hook("prompt", "t2", { prompt: "Carry on." });
+    expect((await later.ack(passed!.ref!)).code).toBe(1);
+    expect(later.history()[0]?.attempts?.map((attempt) => attempt.ref)).toEqual([passed!.ref!, resent.ref]);
+  });
+
+  test("a dismissed attempt stops holding later tells back", () => {
+    using busy = busyStep(harness);
+    const { record, target } = busy;
+    acceptTell(record, target, "Never acknowledged.");
+    busy.afterTool("t1");
+    busy.hook("turn-end", "t1", { background_tasks: [] });
+    acceptTell(record, target, "Accepted after it.");
+    expect(claimSubmission(record, target)).toBeUndefined();
+    record.progress("tdd").decideSubmission(busy.history()[0]!.ref!, "dismiss");
+    expect(claimSubmission(record, target)?.message).toEndWith("]:\nAccepted after it.");
+  });
 
   test("stays waiting for idle submission when the turn is unproven or the batch would not arrive whole", () => {
     using busy = busyStep(harness);
