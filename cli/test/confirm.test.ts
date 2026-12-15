@@ -580,10 +580,10 @@ describe.serial("revising a delivery after a clean exit", () => {
         expect(message).toContain("keylight step deliver");
         expect(readRecord(repo).notes("tdd")).toEqual([]);
         expect(opening()?.state?.is).not.toBe("delivered");
-        const hook = (kind: string, prompt: string, turn = "revision", thread = session) =>
+        const hook = (kind: string, prompt: string, turn = "revision", thread = session, more: object = {}) =>
           recordHook(
             kind,
-            JSON.stringify({ session_id: thread, prompt_id: "first", turn_id: turn, prompt }),
+            JSON.stringify({ session_id: thread, prompt_id: "first", turn_id: turn, prompt, ...more }),
             resumed.env,
           );
         hook("prompt", message, "wrong", "other-session");
@@ -613,7 +613,18 @@ describe.serial("revising a delivery after a clean exit", () => {
           () => events().some((e) => e.event === "delivery" && e.launch === resumed.env.KEYLIGHT_STEP_LAUNCH),
           "the new delivery",
         );
-        hook("turn-end", message);
+        const stop = hook("turn-end", message);
+        if (program === "codex" && runner === "current") {
+          // The revision's Stop passes the later tell, so the turn goes on until the session acknowledges it.
+          const passed = history().at(-1)!;
+          expect(passed).toMatchObject({ hook: "stop", state: "ack requested" });
+          expect(stop).toMatchObject({ output: expect.stringContaining('"decision":"block"') });
+          {
+            using _session = scopedEnv({ ...resumed.env, CODEX_THREAD_ID: session });
+            expect((await keylight("step", "ack", passed.ref!)).code).toBe(0);
+          }
+          hook("turn-end", message, "revision", session, { stop_hook_active: true });
+        }
         if (mod) await mod.fire("turn.complete", { turnId: "revision", reason: "answer" });
         await eventually(() => history()[0]?.endedAt, "the reported revision");
         const report = (await wait()).stdout;

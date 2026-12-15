@@ -11,7 +11,7 @@ import { TaskRecord } from "../record";
 import { loadSettings } from "../settings";
 import { logObservation, matchSubmission, type TellTarget } from "../step-progress";
 import { type RecordWithSteps, withSteps } from "./run-support";
-import { keylight, scopedEnv, tempDir } from "./support";
+import { eventReader, keylight, scopedEnv, tempDir } from "./support";
 
 type Observation = Parameters<typeof logObservation>[2];
 
@@ -642,6 +642,47 @@ describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn",
     expect(unacknowledged).toMatchObject({ state: "uncertain", decisionRef: unacknowledged!.ref });
     expect((await busy.ack(unacknowledged!.ref!)).code).toBe(1);
   });
+
+  test("continues a turn once at an eligible Stop, which ends neither the turn nor the step", async () => {
+    using busy = busyStep(harness);
+    const { record, target, demo } = busy;
+    const stop = (more: object = {}) => {
+      const output = busy.hook("turn-end", "t1", { background_tasks: [], stop_hook_active: false, ...more });
+      return output ? JSON.parse(output) : undefined;
+    };
+    acceptTell(record, target, "Answer in one word.");
+    const continued = stop();
+    const [attempt] = busy.history();
+    const context = harness === "codex" ? continued.reason : continued.hookSpecificOutput.additionalContext;
+    if (harness === "codex") expect(continued.decision).toBe("block");
+    else expect(continued.hookSpecificOutput.hookEventName).toBe("Stop");
+    expect(context).toContain(`keylight step ack ${attempt!.ref}`);
+    expect(attempt).toMatchObject({ hook: "stop", state: "ack requested" });
+    const events = eventReader(demo.folder, "tdd");
+    expect(events().map((event) => event.event)).toEqual(["launch", "prompt", "tell-continue"]);
+    expect(record.progress("tdd").track({ sessionRunning: true }).state).toEqual({ is: "working" });
+
+    expect((await busy.ack(attempt!.ref!)).code).toBe(0);
+    acceptTell(record, target, "Too late for the continuation.");
+    expect(stop()).toBeUndefined();
+    expect(events().at(-1)).toMatchObject({ event: "turn-end" });
+    expect(busy.history().map((tell) => tell.state)).toEqual(["turn ended", "waiting"]);
+    expect(claimSubmission(record, target)?.message).toEndWith("]:\nToo late for the continuation.");
+
+    using again = busyStep(harness);
+    acceptTell(again.record, again.target, "Not after another hook's continuation.");
+    expect(again.hook("turn-end", "t1", { background_tasks: [], stop_hook_active: true })).toBeUndefined();
+    expect(again.history()[0]).toMatchObject({ state: "waiting" });
+  });
+
+  if (harness === "claude")
+    test("leaves a Stop with background work running to end its turn", () => {
+      using busy = busyStep(harness);
+      acceptTell(busy.record, busy.target, "Wait for the helpers.");
+      const background = [{ id: "a1", type: "subagent", status: "running" }];
+      expect(busy.hook("turn-end", "t1", { background_tasks: background })).toBeUndefined();
+      expect(busy.history()[0]).toMatchObject({ state: "waiting" });
+    });
 
   test("stays waiting for idle submission when the turn is unproven or the batch would not arrive whole", () => {
     using busy = busyStep(harness);
