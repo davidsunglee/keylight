@@ -8,7 +8,7 @@ import { lendChange, lendSnapshot, processIsAlive, type RecordedRun, TaskRecord 
 import type { Launch, Step } from "../settings";
 import type { StepContext } from "./context";
 import { deriveStepState, type StepDerivation } from "./derive";
-import { eventReader, type StepEvent } from "./log";
+import { eventReader, openTurn, type StepEvent } from "./log";
 import { freshAnswerKey } from "./questions";
 import {
   canAskForAnswer,
@@ -179,8 +179,16 @@ export function acceptTell(ctx: StepContext, token: StepToken, words: string, re
       step.state = { is: "working" };
     }
     if (processIsAlive(step.checkingAnswer)) step.freshAnswer = true;
+    const busy = seen.exited ? undefined : openTurn(ctx.log().events, target);
     stored.tells ??= [];
-    stored.tells.push({ id, at: now(), step: name, occurrence: target.occurrence, text: words });
+    stored.tells.push({
+      id,
+      at: now(),
+      step: name,
+      occurrence: target.occurrence,
+      text: words,
+      ...(busy && { target: busy }),
+    });
   });
   return id;
 }

@@ -209,7 +209,7 @@ export const codex: Harness = {
     const observed = readCodexHook(kind, raw);
     const payload = (raw ?? {}) as HookPayload;
     const turn = text(payload.turn_id);
-    if (turn && observed?.event === "turn-end") return { ...observed, turn };
+    if (turn && (observed?.event === "turn-end" || observed?.event === "tool-end")) return { ...observed, turn };
     if (turn && observed?.event === "prompt") {
       const ref = observed.session && matchTell?.(observed.session, text(payload.prompt) ?? "");
       return { ...observed, turn, ...(ref && { ref, by: "harness" }) };

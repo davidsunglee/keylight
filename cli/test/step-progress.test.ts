@@ -300,6 +300,32 @@ describe("tells", () => {
     expect(demo.open().steps().nextTellReport()).toBeUndefined();
   });
 
+  test("a tell during a busy turn names that turn, and an authorized resend goes before later tells", () => {
+    using demo = task();
+    const record = demo.open();
+    const target = supervisedStep(record, "tdd");
+    observe(demo.folder, target, "prompt", "busy");
+    acceptTell(record, target, "During the turn.");
+    observe(demo.folder, target, "turn-end", "busy");
+    acceptTell(record, target, "While idle.");
+    expect(record.tellHistory("tdd").map((tell) => tell.target)).toEqual(["busy", undefined]);
+
+    const first = claimSubmission(record, target)!;
+    expect(first.message).toEndWith("During the turn.\n\nWhile idle.");
+    const progress = record.progress("tdd");
+    progress.recordReceipt(first.ref, { receipt: "failed", problem: "queue stopped" });
+    progress.decideSubmission(first.ref, "resend");
+    acceptTell(record, target, "Accepted after the decision.");
+    const resent = claimSubmission(record, target)!;
+    expect(resent.ref).not.toBe(first.ref);
+    expect(resent.message).toEndWith("During the turn.\n\nWhile idle.");
+    expect(claimSubmission(record, target)).toBeUndefined();
+    observe(demo.folder, target, "prompt", "resent", resent.ref);
+    observe(demo.folder, target, "turn-end", "resent");
+    const last = claimSubmission(record, target)!;
+    expect(last.message).toEndWith("]:\nAccepted after the decision.");
+  });
+
   test("observations another process logs settle an attempt, and its launch is replayed only until then", () => {
     using demo = task();
     const record = demo.open();
