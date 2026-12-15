@@ -77,11 +77,14 @@ function recordedOutcome(folder: string, step: string, outcome: Observation) {
  * automatic completion must agree on which arrived first.
  */
 export function logObservation(folder: string, step: string, observation: Observation) {
-  withRecordLock(folder, () => {
-    if (recordedOutcome(folder, step, observation)) return;
-    mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
-    appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
-  });
+  withRecordLock(folder, () => appendObservation(folder, step, observation));
+}
+
+/** Appends an observation for a lent change, which already holds the record lock. */
+export function appendObservation(folder: string, step: string, observation: Observation) {
+  if (recordedOutcome(folder, step, observation)) return;
+  mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
+  appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
 }
 
 function parseLine(line: string): StepEvent | null {

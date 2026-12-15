@@ -26,6 +26,7 @@ export function deliverStep(settings: Settings, env: Record<string, string | und
     .deliver({ session: harness.sessionId(env), occurrence, launch: env.KEYLIGHT_STEP_LAUNCH });
   if ("problem" in delivered)
     throw new TaskError(`${name} is not finished: ${delivered.problem}. Put that right, then deliver it again.`);
+  if ("refused" in delivered) throw new TaskError(`${name} cannot be delivered yet: ${delivered.refused}`);
   const { step, pending } = delivered;
   const then = asksPerson(step)
     ? "Once this turn ends, it waits for the person to confirm it in the supervisor."
