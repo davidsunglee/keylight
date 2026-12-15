@@ -162,6 +162,12 @@ An instruction the person sends through the supervisor to an open step. The task
 **Submission attempt**:
 One attempt by the runner to give a tell or group of tells to a step's session. Its reference links the submitted words to the observed foreground turn.
 
+**Mid-turn tell**:
+A submission attempt that reaches a busy session during its current turn, as context from the session's own hook after a top-level tool call or at its Stop, instead of as a new prompt once it is idle.
+
+**Acknowledgement**:
+A session's proof that a mid-turn tell reached it, made by running `keylight step ack REF` in the turn the tell was passed into. Its states are _ack requested_ and _ack received_.
+
 **Reopen**:
 To resume a step's recorded session in a further pane, outside the run, with `keylight step reopen`; the task's progress does not change.
 _Avoid_: revisit (which is a run going back into a step with `--from`)
