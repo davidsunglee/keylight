@@ -78,6 +78,8 @@ type TellReadiness = "idle" | "working" | "permission" | "question" | "unknown" 
 
 export interface Harness {
   prepare(request: SessionRequest): PreparedSession;
+  /** Whether the session in `pane` has stopped the turn whose last activity was at `activityAt`, without a Stop hook. */
+  turnInterrupted?(pane: string, activityAt: string): boolean;
   tellRuntime?: {
     open(launch: string, artifactRoot: string, folder: string): string | undefined;
     close(launch: string, directory: string, folder: string, replay?: (kind: string, payload: string) => void): void;

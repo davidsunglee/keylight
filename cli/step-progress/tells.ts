@@ -454,7 +454,7 @@ export function deliveryObstacle(stored: TellHistory, occurrence: string | undef
     (attempt) => needsDecision(attempt) && !(attempt.turnEndDecision ?? attempt.decision),
   );
   if (undecided)
-    return `the supervisor is waiting for the person to decide what to do with tell attempt ${undecided.ref}`;
+    return `the person has yet to decide in the supervisor what to do with tell attempt ${undecided.ref}. Wait for their decision, then deliver again.`;
   const unacknowledged = unsettled.find(
     (attempt) => attempt.hook && !attempt.acknowledgedAt && !attempt.receipt && !attempt.lostLaunch,
   );

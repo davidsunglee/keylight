@@ -42,28 +42,55 @@ function foregroundReadiness(
 /**
  * Every 5 s while the foreground launch has an unended submission attempt,
  * replays the report files Claude's tell mod left in its directory, and logs
- * a gap once the harness no longer sees the watched turn working. The last
+ * a gap once the harness no longer sees the watched turn working. A harness
+ * without a mod loses the turn once its session reads idle after the turn's
+ * last activity, as an interrupt that fires no Stop leaves it. The last
  * step's session stays open once it concludes, and a tell's turn in it can
  * still end. The runner's next pass reconciles.
  */
 export function tellObservationMonitor(folder: string, step: TaskStep) {
   let nextCheck = Date.now() + 5000;
-  return async (foreground?: { launch: string; pane: string; directory?: string }) => {
-    if (!foreground?.directory || Date.now() < nextCheck) return;
+  return async (foreground?: { launch: string; pane: string; directory?: string; activityAt?: string }) => {
+    if (!foreground || Date.now() < nextCheck) return;
     const launches = step.unendedLaunches();
     if (!launches.length) return;
     nextCheck = Date.now() + 5000;
     const unended = launches.find(({ launch }) => launch === foreground.launch);
-    if (!unended) return;
     const harness = step.session()?.harness;
-    const runtime = harness && HARNESSES[harness].tellRuntime;
-    if (!runtime) return;
+    if (!unended || !harness) return;
     const { session, occurrence, turn } = unended;
     const target = { ...foreground, session, occurrence };
-    runtime.replay(target.launch, foreground.directory, folder, replayHook(folder, step.name, harness, target));
-    if (turn && !(await runtime.observesTurn(target, turn)))
+    const lost = await losesTurn(folder, step.name, harness, target, turn);
+    if (lost && turn)
       logObservation(folder, step.name, { event: "tell-gap", session, occurrence, launch: target.launch, turn });
   };
+}
+
+/**
+ * Replays the launch's report files, then whether the harness has lost
+ * `turn`: Claude's mod no longer sees it, or Codex went idle after its last
+ * activity without a Stop.
+ */
+async function losesTurn(
+  folder: string,
+  step: string,
+  harness: keyof typeof HARNESSES,
+  target: {
+    launch: string;
+    pane: string;
+    directory?: string;
+    activityAt?: string;
+    session: string;
+    occurrence: string;
+  },
+  turn: string | undefined,
+) {
+  const { tellRuntime, turnInterrupted } = HARNESSES[harness];
+  if (tellRuntime && target.directory)
+    tellRuntime.replay(target.launch, target.directory, folder, replayHook(folder, step, harness, target));
+  if (!turn) return false;
+  if (tellRuntime) return !!target.directory && !(await tellRuntime.observesTurn(target, turn));
+  return !!target.activityAt && !!turnInterrupted?.(target.pane, target.activityAt);
 }
 
 export function replayHook(

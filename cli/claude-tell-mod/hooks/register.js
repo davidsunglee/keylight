@@ -107,6 +107,13 @@ async function tick($, runtime) {
   }
 }
 
+/** Forgets the foreground turn once it has ended, unless another started meanwhile. */
+function leaveTurn(runtime, turnId) {
+  if (runtime.turn !== undefined && runtime.turn !== turnId) return;
+  runtime.turn = null;
+  runtime.prompt = null;
+}
+
 export function register(on) {
   const runtime = { pending: new Set(), reports: new Map() };
   on("session.start", async ($, event, next) => {
@@ -162,12 +169,10 @@ export function register(on) {
   on("turn.complete", async ($, event, next) => {
     if (runtime.directory && event.agentId === undefined) {
       if (runtime.session !== (await $.session.id())) return next(event);
+      const ending = runtime.turn === undefined || runtime.turn === event.turnId;
       const prompt = runtime.turn === event.turnId ? runtime.prompt : undefined;
-      if (runtime.turn === undefined || runtime.turn === event.turnId) {
-        runtime.turn = null;
-        runtime.prompt = null;
-      }
-      // Every turn's end is reported, since a mid-turn tell is claimed after its turn starts.
+      // Every turn's end is reported, since a mid-turn tell is claimed after its turn starts. The turn
+      // stays observed until its report is on disk, so the runner never sees it vanish unreported.
       await reportOutcome(
         $,
         runtime,
@@ -181,6 +186,7 @@ export function register(on) {
         event.turnId,
       );
       runtime.turns.delete(event.turnId);
+      if (ending) leaveTurn(runtime, event.turnId);
     }
     return next(event);
   });

@@ -209,6 +209,11 @@ function queueCodex(thread: string, message: string): TellReceipt {
  */
 const CODEX_CONTEXT_BYTES = 5_000;
 
+/** Escape can interrupt a Codex turn without a Stop hook. Its native idle update follows that turn's activity. */
+function idleAfter(status: ReturnType<typeof nativeProgramStatus>, activityAt: string) {
+  return status?.state === "idle" && Date.parse(status.updated_at ?? "") > Date.parse(activityAt);
+}
+
 export const codex: Harness = {
   prepare: prepareCodex,
   readHook(kind, raw, matchTell) {
@@ -228,11 +233,9 @@ export const codex: Harness = {
     if (status?.state === "working") return "working";
     if (status?.state !== "done" && status?.state !== "idle") return "unknown";
     if (!foregroundActivityAt) return "idle";
-    // Escape can interrupt a Codex turn without a Stop hook. Its native idle update follows that turn's activity.
-    const interrupted =
-      status.state === "idle" && Date.parse(status.updated_at ?? "") > Date.parse(foregroundActivityAt);
-    return interrupted ? "idle" : "working";
+    return idleAfter(status, foregroundActivityAt) ? "idle" : "working";
   },
+  turnInterrupted: (pane, activityAt) => idleAfter(nativeProgramStatus(pane, "codex"), activityAt),
   submitTell: (target, attempt) => queueCodex(target.session, attempt.message),
   turnHook(kind, raw) {
     const payload = (raw ?? {}) as HookPayload;
