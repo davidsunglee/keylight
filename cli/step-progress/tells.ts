@@ -186,16 +186,6 @@ interface AttemptUpdate {
 /** The command the session runs to acknowledge a mid-turn tell. */
 export const acknowledgeCommand = (ref: string) => `keylight step ack ${ref}`;
 
-export function observedAttempts(attempts: TellAttempt[] | undefined, name: string, events: TellObservation[]) {
-  const updates = new Map<string, AttemptUpdate>();
-  for (const attempt of attempts ?? []) {
-    if (attempt.step !== name || attempt.endedAt) continue;
-    const observed = attempt.hook ? observedMidTurnAttempt(attempt, events) : observedAttempt(attempt, events);
-    if (observed) updates.set(attempt.ref, observed);
-  }
-  return updates;
-}
-
 function applyObservation(attempt: TellAttempt, update: AttemptUpdate | undefined) {
   if (!update || attempt.endedAt) return false;
   const resend = awaitingResend(attempt);
@@ -234,8 +224,12 @@ export function checkResumeTurn(attempt: TellAttempt | undefined, events: TellOb
   return true;
 }
 
-export function applyObservations(attempts: TellAttempt[] | undefined, updates: ReturnType<typeof observedAttempts>) {
-  for (const attempt of attempts ?? []) applyObservation(attempt, updates.get(attempt.ref));
+export function reconcileAttempts(attempts: TellAttempt[] | undefined, name: string, events: TellObservation[]) {
+  let changed = false;
+  for (const attempt of attempts ?? []) {
+    if (attempt.step === name && observeAttempt(attempt, events)) changed = true;
+  }
+  return changed;
 }
 
 const heading = "A note from the user for this step [tell ";
@@ -419,13 +413,18 @@ export function tellProgress(
   lastTell?: string;
   activeAttempt?: string;
   observedTurn?: { turn: string; launch: string };
+  steeredTurns?: { turn: string; launch: string }[];
   resend?: RecordedDecision;
   queuedTell?: true;
   pendingTells?: true;
 } {
   const last = stored.tells?.findLast((tell) => tell.occurrence === occurrence);
   if (!last) return {};
-  const unsettled = unsettledAttempts(stored, occurrence);
+  const attempts = stored.tellAttempts?.filter((attempt) => attempt.occurrence === occurrence) ?? [];
+  const unsettled = attempts.filter((attempt) => !settled(attempt));
+  const steeredTurns = attempts.flatMap(({ hook, acknowledgedAt, turn, launch }) =>
+    hook && acknowledgedAt && turn ? [{ turn, launch }] : [],
+  );
   // The earliest authorized resend goes first, ahead of every tell accepted after it.
   const resend = unsettled.map(awaitingResend).find((decision) => decision !== undefined);
   const active = unsettled.filter((attempt) => !awaitingResend(attempt));
@@ -438,6 +437,7 @@ export function tellProgress(
     ...(queued && { queuedTell: true as const }),
     ...(watched && { activeAttempt: watched.ref }),
     ...(watched && turn && { observedTurn: { turn, launch: watched.launch } }),
+    ...(steeredTurns.length && { steeredTurns }),
     ...((queued || active.length > 0) && { pendingTells: true as const }),
   };
 }

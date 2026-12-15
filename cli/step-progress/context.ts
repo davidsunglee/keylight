@@ -15,7 +15,7 @@ import {
   type StoredStep,
   stepIn,
 } from "./stored";
-import { applyObservations, isTellObservation, observedAttempts } from "./tells";
+import { isTellObservation, reconcileAttempts } from "./tells";
 
 /** The task a step belongs to, with the settings its caller last gave and the workflow they resolve. */
 export interface StepOwner {
@@ -102,7 +102,8 @@ export class StepContext {
     this.reconciled = { size: log.size, events: log.events.length, attempts: attempts.length };
     const evidence = log.events.slice(from).filter(isTellObservation);
     if (!evidence.length) return;
-    const updates = observedAttempts(attempts, this.name, evidence);
-    if (updates.size) this.change((stored) => applyObservations(stored.tellAttempts, updates));
+    this.change(({ tellAttempts }) =>
+      reconcileAttempts(tellAttempts, this.name, tellAttempts?.length === attempts.length ? evidence : log.events),
+    );
   }
 }

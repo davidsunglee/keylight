@@ -240,10 +240,9 @@ export const codex: Harness = {
   turnHook(kind, raw) {
     const payload = (raw ?? {}) as HookPayload;
     const hook = kind === "tool-end" ? "tool" : kind === "turn-end" ? "stop" : undefined;
-    return turnHookOf({ ...payload, turn: payload.turn_id }, hook);
+    return turnHookOf({ ...payload, turn: payload.turn_id }, hook, { unit: "utf8", limit: CODEX_CONTEXT_BYTES });
   },
   contextOutput(hook, message) {
-    if (Buffer.byteLength(message) > CODEX_CONTEXT_BYTES) return undefined;
     return JSON.stringify(
       hook === "tool"
         ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: message } }

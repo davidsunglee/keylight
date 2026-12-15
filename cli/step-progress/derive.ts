@@ -4,7 +4,7 @@
 // and record.
 
 import { asksPerson, type Step } from "../settings";
-import type { StepEvent } from "./log";
+import { abortedTurn, type StepEvent, turnKey } from "./log";
 import type { StepProgress, StepState } from "./stored";
 
 /** How long after its launch a session that has sent no hook counts as not started. */
@@ -46,9 +46,10 @@ interface Launched {
   heard: boolean;
   /** The runner's own message is yet to reach it. */
   awaitingOwn: boolean;
-  deliveryTurns?: Set<string | undefined>;
-  /** When its delivery first finished, by its turn ending or a clean exit. */
-  finishedAt?: string;
+  deliveryTurns: Map<string | undefined, string | undefined>;
+  steeredTurns: Set<string>;
+  /** A finished delivery that stood when this conversation resumed. */
+  resumedDeliveryAt?: string;
   /** Its turn has ended and nothing has happened since. */
   idle: boolean;
   /** The background work its last turn end listed. */
@@ -58,7 +59,7 @@ interface Launched {
   permissionPrompt?: string;
 }
 
-function launched(launch?: Launched["launch"]): Launched {
+function launched(launch?: Launched["launch"], steering: StepProgress["steeredTurns"] = []): Launched {
   const prompted = launch?.prompted ?? false;
   return {
     launch,
@@ -66,16 +67,27 @@ function launched(launch?: Launched["launch"]): Launched {
     awaitingOwn: prompted,
     idle: false,
     background: 0,
+    deliveryTurns: new Map(),
+    steeredTurns: new Set(steering.filter((attempt) => attempt.launch === launch?.launch).map(({ turn }) => turn)),
   };
 }
 
+/** A steered Claude turn must finish by its prompt ID. Ordinary Claude Stops can be anonymous. */
+function deliveryTurn(session: Launched, { promptId, turn }: Extract<StepEvent, { event: "prompt" | "turn-end" }>) {
+  return promptId && session.steeredTurns.has(promptId) ? promptId : turn;
+}
+
 function endTurn(session: Launched, event: Extract<StepEvent, { event: "turn-end" }>) {
-  const foreground = session.foregroundTurn === event.turn;
-  if (session.deliveryTurns?.has(event.turn)) session.finishedAt ??= event.at;
-  if (!foreground) return;
+  const turn = deliveryTurn(session, event);
+  if (session.deliveryTurns.has(turn) && !session.deliveryTurns.get(turn)) session.deliveryTurns.set(turn, event.at);
+  if (session.foregroundTurn !== turn) return;
+  rest(session);
+  session.background = event.background ?? 0;
+}
+
+function rest(session: Launched) {
   session.idle = true;
   session.foregroundActivityAt = undefined;
-  session.background = event.background ?? 0;
   session.permissionPrompt = undefined;
 }
 
@@ -93,7 +105,7 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean) {
   if (event.event === "prompt" || session.foregroundActivityAt) session.foregroundActivityAt = event.at;
   session.idle = false;
   if (event.event === "prompt") {
-    session.foregroundTurn = event.turn;
+    session.foregroundTurn = deliveryTurn(session, event);
     if (session.awaitingOwn) {
       session.awaitingOwn = false;
       session.openingPrompt = Boolean(named);
@@ -104,20 +116,22 @@ function applyHook(session: Launched, event: StepEvent, standing: boolean) {
       session.permissionPrompt = undefined;
     }
   } else if (event.event === "delivery") {
-    if (standing) {
-      session.deliveryTurns ??= new Set();
-      session.deliveryTurns.add(session.foregroundTurn);
-    }
+    const turn = session.foregroundTurn;
+    if (standing) session.deliveryTurns.set(turn, session.deliveryTurns.get(turn));
     session.permissionPrompt = undefined;
   } else if (event.event === "permission-prompt") session.permissionPrompt = event.id;
   else if (event.event === "tool-end") session.permissionPrompt = undefined;
 }
 
-function nextLaunch(event: Extract<StepEvent, { event: "launch" }>, previous: Launched | undefined): Launched {
-  const session = launched(event);
-  session.firstInOccurrence = !!event.occurrence && !previous?.launch;
+function nextLaunch(
+  event: Extract<StepEvent, { event: "launch" }>,
+  previous: Launched,
+  steering: StepProgress["steeredTurns"],
+): Launched {
+  const session = launched(event, steering);
+  session.firstInOccurrence = !!event.occurrence && !previous.launch;
   session.session = event.session;
-  if (event.resumed && previous && event.session === previous.session) session.finishedAt = previous.finishedAt;
+  if (event.resumed && event.session === previous.session) session.resumedDeliveryAt = finishedDelivery(previous);
   return session;
 }
 
@@ -126,13 +140,14 @@ function readLaunches(
   occurrence: string | undefined,
   sentBack: string | undefined,
   withdrawn = 0,
+  steering?: StepProgress["steeredTurns"],
 ) {
   let latest = launched();
   const standing = (index: number, at: string) => index >= withdrawn && (sentBack === undefined || at > sentBack);
   for (const [index, event] of events.entries()) {
     if (event.occurrence !== occurrence) continue;
     if (event.event === "launch") {
-      latest = nextLaunch(event, latest);
+      latest = nextLaunch(event, latest, steering);
       continue;
     }
     if (occurrence && !latest.launch) continue;
@@ -145,9 +160,16 @@ function readLaunches(
 }
 
 function applyObservation(latest: Launched, event: StepEvent, standing: boolean, index: number) {
+  if (event.event === "tell-end") {
+    const turn = turnKey(event);
+    if (abortedTurn(event) && turn && latest.steeredTurns.has(turn)) {
+      latest.deliveryTurns.delete(turn);
+      if (latest.foregroundTurn === turn) rest(latest);
+    }
+    return;
+  }
   if (
     event.event === "tell-start" ||
-    event.event === "tell-end" ||
     event.event === "tell-prompt" ||
     event.event === "tell-drop" ||
     event.event === "tell-gap" ||
@@ -156,7 +178,6 @@ function applyObservation(latest: Launched, event: StepEvent, standing: boolean,
     return;
   if (event.event === "exit") {
     latest.exit = { code: event.code, at: event.at, standing, launch: latest.launch?.launch ?? `exit-${index}` };
-    if (latest.deliveryTurns && event.code === 0 && standing) latest.finishedAt ??= event.at;
     // A session that has exited asks nothing, even one whose prompt the person dismissed without a hook.
     latest.permissionPrompt = undefined;
   } else applyHook(latest, event, standing);
@@ -168,26 +189,44 @@ function restingState(
   step: Step,
   held: boolean,
   endedAt: string | undefined,
+  confirmation: boolean,
   now: number,
 ): StepState {
   const { launch } = session;
   const unheard = launch?.prompted && !session.heard && !session.exit;
   if (unheard && now - Date.parse(launch.at) >= scaled(NOT_STARTED_AFTER_MS)) return { is: "not-started" };
   if (held) return { is: "held", delivered: endedAt !== undefined };
-  if (endedAt !== undefined) return asksPerson(step) ? { is: "delivered", at: endedAt } : { is: "working" };
+  if (endedAt !== undefined) return confirmation ? { is: "delivered", at: endedAt } : { is: "working" };
   if (!session.idle || session.background) return { is: "working" };
   return step.mode === "headless" ? { is: "stalled" } : { is: "waiting" };
 }
 
-function sessionEnd({ exit, finishedAt, idle }: Launched, step: Step) {
+/** A clean exit can finish a delivery made outside a steered turn. */
+function finishedDelivery(session: Launched) {
+  let at = session.resumedDeliveryAt;
+  for (const finished of session.deliveryTurns.values()) {
+    if (finished && (!at || finished < at)) at = finished;
+  }
+  if (at) return at;
+  const { exit } = session;
+  if (exit?.code !== 0 || !exit.standing) return undefined;
+  for (const turn of session.deliveryTurns.keys()) {
+    if (!turn || !session.steeredTurns.has(turn)) return exit.at;
+  }
+}
+
+function sessionEnd(session: Launched, step: Step, steered: boolean) {
+  const { exit, idle } = session;
+  const finishedAt = finishedDelivery(session);
   // A session that quit before the person sent its delivery back has not delivered again.
   const quitAt = exit?.code === 0 && exit.standing ? exit.at : undefined;
   const endedAt = finishedAt ?? (step.mode !== "headless" ? quitAt : undefined);
+  const confirmation = asksPerson(step) || Boolean(endedAt && !finishedAt && steered);
   if (exit && exit.code !== 0 && (!finishedAt || (!idle && step.mode === "headless")))
-    return { quitAt, endedAt, problem: `the session exited with status ${exit.code}` };
+    return { quitAt, endedAt, confirmation, problem: `the session exited with status ${exit.code}` };
   if (quitAt !== undefined && endedAt === undefined)
-    return { quitAt, endedAt, problem: "the session exited without delivering" };
-  return { quitAt, endedAt };
+    return { quitAt, endedAt, confirmation, problem: "the session exited without delivering" };
+  return { quitAt, endedAt, confirmation };
 }
 
 /**
@@ -204,7 +243,13 @@ export function deriveStepState(
 ): StepDerivation {
   const { answer, occurrence } = progress;
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
-  const latest = readLaunches(events, occurrence, sentBack, progress.withdrawnDelivery?.eventCount);
+  const latest = readLaunches(
+    events,
+    occurrence,
+    sentBack,
+    progress.withdrawnDelivery?.eventCount,
+    progress.steeredTurns,
+  );
   const withdrawn = !!latest.exit && latest.exit.launch === progress.withdrawnDelivery?.exitedLaunch;
   const derived = stateFromLaunch(latest, step, progress, now, withdrawn);
   const { launch } = latest;
@@ -251,16 +296,16 @@ function stateFromLaunch(
 ): StepDerivation {
   const { answer, heldAt } = progress;
   const { session } = latest;
-  const { quitAt, endedAt, problem } = sessionEnd(latest, step);
+  const { quitAt, endedAt, confirmation, problem } = sessionEnd(latest, step, !!progress.steeredTurns?.length);
   const held = step.mode === "headless" && heldAt !== undefined;
-  const state = restingState(latest, step, held, endedAt, now);
+  const state = restingState(latest, step, held, endedAt, confirmation, now);
   const waitingExit = queuedExitProblem(latest, progress, withdrawn, problem);
   if (waitingExit) return { state: waitingExit, session };
   const request = latest.permissionPrompt;
   const active: StepDerivation = { state: request ? { is: "permission", request } : state, session };
   if (state.is === "delivered") active.awaitingConfirmation = true;
   if (progress.pendingTells) return active;
-  const ready = !problem && endedAt !== undefined && !asksPerson(step) && (latest.idle || quitAt !== undefined);
+  const ready = !problem && endedAt !== undefined && !confirmation && (latest.idle || quitAt !== undefined);
   const waiting: StepDerivation = ready ? { ...active, awaitingDecision: true } : active;
   if (progress.checkingAnswer) return waiting;
   if (progress.freshAnswer) return active;

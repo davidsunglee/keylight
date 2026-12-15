@@ -247,7 +247,7 @@ function claudeTurnHook(kind: HookKind, raw: unknown) {
   const tasks = payload.background_tasks;
   const background = Array.isArray(tasks) && tasks.length > 0;
   const hook = kind === "tool-batch" ? "tool" : kind === "turn-end" && !background ? "stop" : undefined;
-  return turnHookOf({ ...payload, turn: payload.prompt_id }, hook);
+  return turnHookOf({ ...payload, turn: payload.prompt_id }, hook, { unit: "utf16", limit: CLAUDE_CONTEXT_LIMIT });
 }
 
 export const claude: Harness = {
@@ -282,7 +282,6 @@ export const claude: Harness = {
   submitTell: offerClaude,
   turnHook: claudeTurnHook,
   contextOutput(hook, message) {
-    if (message.length > CLAUDE_CONTEXT_LIMIT) return undefined;
     const hookEventName = hook === "tool" ? "PostToolBatch" : "Stop";
     return JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: message } });
   },

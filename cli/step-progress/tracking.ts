@@ -7,7 +7,7 @@ import type { StepContext } from "./context";
 import { deriveStepState, type StepDerivation } from "./derive";
 import { recordedStep, type StepSession, type StepState, type StoredProgress } from "./stored";
 import { type LiveTell, liveTell } from "./tell-transitions";
-import { applyObservations, observedAttempts } from "./tells";
+import { reconcileAttempts } from "./tells";
 import { type StepToken, see } from "./token";
 import { recordDerivedState, recordSession } from "./transitions";
 
@@ -106,7 +106,7 @@ function loseUnendedAttempts(ctx: StepContext) {
   const { name } = ctx;
   if (!ctx.progress().tellAttempts?.some((attempt) => attempt.step === name && !attempt.endedAt)) return;
   ctx.change((stored: StoredProgress) => {
-    applyObservations(stored.tellAttempts, observedAttempts(stored.tellAttempts, name, ctx.log().events));
+    reconcileAttempts(stored.tellAttempts, name, ctx.log().events);
     for (const attempt of stored.tellAttempts ?? []) {
       if (attempt.step === name && !attempt.endedAt) attempt.lostLaunch = true;
     }
