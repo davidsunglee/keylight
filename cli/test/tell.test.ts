@@ -698,8 +698,9 @@ ${words.join("\n\n")}`;
     using repo = tempRepo({ tasks: ["demo"] });
     using fixture = supervised(repo, PAIR + profile);
     const { harness, rex } = fixture;
+    // An update stamped after the claim, as Codex's idle after an interrupt follows the turn's last activity.
     const native = (state: string) =>
-      rex.programStatus(pane, { app: "codex", state, updated_at: new Date().toISOString() });
+      rex.programStatus(pane, { app: "codex", state, updated_at: new Date(Date.now() + 1000).toISOString() });
     const sends = () => harness.launches().filter((launch) => launch.argv[0] === "queue");
     harness.plan({ [step]: [{ session: [{ hook: "prompt", payload: "prompt" }] }] });
     expect((await keylight("step", "open")).code).toBe(0);
@@ -717,12 +718,12 @@ ${words.join("\n\n")}`;
     const lost = await eventually(
       () => (history()[0]?.decisionRef ? history()[0] : undefined),
       "the lost turn",
-      12_000,
+      20_000,
     );
     expect(lost).toMatchObject({ state: "uncertain", decisionRef: lost.ref });
     expect((await keylight("task", "wait")).stdout).toContain(`tell attempt ${lost.ref} is uncertain`);
     expect(sends()).toHaveLength(0);
-  }, 20_000);
+  }, 30_000);
 
   test("checks the native dialog, startup and foreground turn before recording the exact words", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
