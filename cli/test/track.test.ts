@@ -244,8 +244,29 @@ describe("deriveStepState", () => {
     const sentBack = answer("open");
     const ended = [...delivered, turnEnd()];
     const told = [...ended, prompt("harness"), turnEnd(), at({ event: "exit", session: "s", code: 0 })];
-    const progress = { ...sentBack, withdrawnDelivery: { eventCount: ended.length } };
+    const progress = { ...sentBack, withdrawnDelivery: { eventCount: ended.length, sentBackAt: sentBack.answer!.at } };
     expect(deriveStepState(told, step, progress).conclude).toBe("done");
+  });
+
+  test("sending a withdrawn delivery back leaves it withdrawn, before or after the quit", () => {
+    const step = { ...interactive, confirm: false };
+    const quit = () => at({ event: "exit", session: "s", code: 0 });
+    const resumed = () => at({ event: "launch", session: "s", prompted: true, resumed: true });
+    const delivered = [...started(), delivery(), turnEnd()];
+    const withdrawnDelivery = { eventCount: delivered.length };
+    const told = [...delivered, prompt("harness"), turnEnd()];
+    const quitThenOpen = [...told, quit()];
+    const sentBackAfterQuit = { withdrawnDelivery, ...answer("open") };
+    const resumedQuit = [...quitThenOpen, resumed(), prompt(), turnEnd(), quit()];
+    expect(deriveStepState(resumedQuit, step, sentBackAfterQuit)).toMatchObject({
+      state: { is: "delivered" },
+      awaitingConfirmation: true,
+    });
+    const sentBackBeforeQuit = { withdrawnDelivery, ...answer("open") };
+    expect(deriveStepState([...told, quit()], step, sentBackBeforeQuit)).toMatchObject({
+      state: { is: "delivered" },
+      awaitingConfirmation: true,
+    });
   });
 
   test("a session that fails has a problem, unless it had already finished", () => {

@@ -15,6 +15,7 @@ import {
   now,
   type StepWithTellProgress,
   type StoredProgress,
+  type StoredStep,
   stepIn,
   type WithdrawnDelivery,
 } from "./stored";
@@ -155,6 +156,12 @@ function stillReady(
   return deriveStepState(events, step, current).awaitingConfirmation ? { eventCount: events.length } : true;
 }
 
+function withdraw(step: StoredStep, withdrawal: WithdrawnDelivery) {
+  // A later tell keeps the first one's bound, so an answer between them cannot restore a withdrawn delivery.
+  const sentBackAt = step.withdrawnDelivery ? step.withdrawnDelivery.sentBackAt : step.answer?.at;
+  step.withdrawnDelivery = { ...withdrawal, ...(sentBackAt && { sentBackAt }) };
+}
+
 /**
  * Accepts a tell for where `token`'s read sent it: a live session, the
  * target the caller found ready, or an exited one, whose delivery it then
@@ -175,9 +182,9 @@ export function acceptTell(ctx: StepContext, token: StepToken, words: string, re
     const step = stored.steps[name]!;
     if (step.answer && step.answer.outcome !== "open") throw new TaskError(`${name} has already been confirmed.`);
     if (typeof readiness === "object") {
-      step.withdrawnDelivery = readiness;
+      withdraw(step, readiness);
       step.state = { is: "working" };
-    } else if (!seen.exited) step.withdrawnDelivery = { eventCount: ctx.log().events.length };
+    } else if (!seen.exited) withdraw(step, { eventCount: ctx.log().events.length });
     if (processIsAlive(step.checkingAnswer)) step.freshAnswer = true;
     const busy = seen.exited ? undefined : openTurn(ctx.log().events, target);
     stored.tells ??= [];
