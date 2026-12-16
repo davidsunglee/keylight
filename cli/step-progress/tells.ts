@@ -108,10 +108,6 @@ function fromAttemptLaunch(attempt: TellAttempt, event: TellObservation) {
   return event.occurrence === attempt.occurrence && event.launch === attempt.launch && sessionMatches;
 }
 
-function lostObservation(event: TellObservation, turn?: string) {
-  return event.event === "exit" || (event.event === "tell-gap" && event.turn === turn);
-}
-
 function observedDrop(attempt: TellAttempt, event: TellObservation) {
   if (event.event === "tell-drop" && event.ref === attempt.ref && attempt.receipt !== "failed") return event.outcome;
 }
@@ -122,7 +118,7 @@ function observedAttempt(attempt: TellAttempt, events: TellObservation[]) {
   for (const event of events) {
     if (!fromAttemptLaunch(attempt, event)) continue;
     drop ??= observedDrop(attempt, event);
-    if (lostObservation(event, turn)) lostLaunch = true;
+    if (leavesTurn(event, turn)) lostLaunch = true;
     if (event.ref === attempt.ref && event.turn) {
       turn ??= event.turn;
       prompt ??= event.promptId;
@@ -139,7 +135,7 @@ function endsTurn(event: TellObservation, turn: string) {
 }
 
 /** The launch went, its watch lost the turn, or Codex started another turn without reporting this one's end. */
-function leavesTurn(event: TellObservation, turn: string, since: string | undefined) {
+function leavesTurn(event: TellObservation, turn: string | undefined, since?: string) {
   if (event.event === "exit") return true;
   if (event.event === "tell-gap") return event.turn === turn;
   return event.event === "prompt" && !!event.turn && event.turn !== turn && !!since && event.at > since;
