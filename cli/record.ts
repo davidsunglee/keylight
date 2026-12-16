@@ -25,7 +25,8 @@ export interface Supervisor {
   pane: string;
   session?: string;
   told?: string;
-  tellDecisions?: Record<string, string>;
+  /** Per step, the decisions it was asked for that were still outstanding; a single one from an earlier keylight. */
+  tellDecisions?: Record<string, string | string[]>;
   permissionReports?: Record<string, string>;
 }
 
@@ -155,7 +156,7 @@ function forgetReopened(stored: StoredTask, step: string) {
 
 /** What the supervisor was told about a tell: the decision it was asked for, and the condition it now knows. */
 interface ToldSupervisor {
-  decision?: { step: string; told: string };
+  decision?: { step: string; told: string[] };
   condition?: string;
 }
 

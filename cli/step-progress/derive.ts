@@ -50,6 +50,8 @@ interface Launched {
   steeredTurns: Set<string>;
   /** A finished delivery that stood when this conversation resumed. */
   resumedDeliveryAt?: string;
+  /** A tell withdrew a delivery it made. */
+  deliveryWithdrawn?: boolean;
   /** Its turn has ended and nothing has happened since. */
   idle: boolean;
   /** The background work its last turn end listed. */
@@ -135,6 +137,14 @@ function nextLaunch(
   return session;
 }
 
+/** Whether `event` came from the latest launch and its conversation, which it names when it is the first to. */
+function fromLaunch(latest: Launched, event: StepEvent, occurrence: string | undefined) {
+  if (occurrence && !latest.launch) return false;
+  if (event.launch && event.launch !== latest.launch?.launch) return false;
+  latest.session ??= event.session;
+  return !(latest.session && event.session && event.session !== latest.session);
+}
+
 function readLaunches(
   events: StepEvent[],
   occurrence: string | undefined,
@@ -150,10 +160,8 @@ function readLaunches(
       latest = nextLaunch(event, latest, steering);
       continue;
     }
-    if (occurrence && !latest.launch) continue;
-    if (event.launch && event.launch !== latest.launch?.launch) continue;
-    latest.session ??= event.session;
-    if (latest.session && event.session && event.session !== latest.session) continue;
+    if (!fromLaunch(latest, event, occurrence)) continue;
+    if (event.event === "delivery" && index < withdrawn) latest.deliveryWithdrawn = true;
     applyObservation(latest, event, standing(index, event.at), index);
   }
   return latest;
@@ -221,7 +229,9 @@ function sessionEnd(session: Launched, step: Step, steered: boolean) {
   // A session that quit before the person sent its delivery back has not delivered again.
   const quitAt = exit?.code === 0 && exit.standing ? exit.at : undefined;
   const endedAt = finishedAt ?? (step.mode !== "headless" ? quitAt : undefined);
-  const confirmation = asksPerson(step) || Boolean(endedAt && !finishedAt && steered);
+  // After steering, or a tell that withdrew its delivery, a quit cannot stand in for the delivery the step still needs.
+  const unfinished = steered || !!session.deliveryWithdrawn;
+  const confirmation = asksPerson(step) || Boolean(endedAt && !finishedAt && unfinished);
   if (exit && exit.code !== 0 && (!finishedAt || (!idle && step.mode === "headless")))
     return { quitAt, endedAt, confirmation, problem: `the session exited with status ${exit.code}` };
   if (quitAt !== undefined && endedAt === undefined)

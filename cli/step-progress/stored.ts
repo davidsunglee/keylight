@@ -78,7 +78,7 @@ export interface StoredProgress extends TellHistory {
   steps: Record<string, StoredStep>;
   /** The wait process delivering a tell report to the supervisor. */
   tellReporter?: number;
-  readonly supervisor?: { readonly tellDecisions?: Readonly<Record<string, string>> };
+  readonly supervisor?: { readonly tellDecisions?: Readonly<Record<string, string | readonly string[]>> };
 }
 
 type TellProgress = ReturnType<typeof tellProgress>;

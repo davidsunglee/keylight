@@ -13,7 +13,7 @@ import { tempDir } from "./support";
 const WORKFLOW = [
   "defaults: { workflow: two }",
   "workflows:",
-  "  two: { description: A test workflow., steps: [research, tdd] }",
+  "  two: { description: A test workflow., steps: [research, tdd, implement-outline] }",
   "  one: { description: A shorter workflow., steps: [tdd] }",
   "",
 ].join("\n");
