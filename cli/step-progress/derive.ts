@@ -50,7 +50,7 @@ interface Launched {
   steeredTurns: Set<string>;
   /** A finished delivery that stood when this conversation resumed. */
   resumedDeliveryAt?: string;
-  /** A tell withdrew a delivery it made. */
+  /** A tell withdrew a standing delivery of the occurrence, and none has followed it. */
   deliveryWithdrawn?: boolean;
   /** Its turn has ended and nothing has happened since. */
   idle: boolean;
@@ -133,6 +133,7 @@ function nextLaunch(
   const session = launched(event, steering);
   session.firstInOccurrence = !!event.occurrence && !previous.launch;
   session.session = event.session;
+  session.deliveryWithdrawn = previous.deliveryWithdrawn;
   if (event.resumed && event.session === previous.session) session.resumedDeliveryAt = finishedDelivery(previous);
   return session;
 }
@@ -153,7 +154,8 @@ function readLaunches(
   steering?: StepProgress["steeredTurns"],
 ) {
   let latest = launched();
-  const standing = (index: number, at: string) => index >= withdrawn && (sentBack === undefined || at > sentBack);
+  const afterSentBack = (at: string) => sentBack === undefined || at > sentBack;
+  const standing = (index: number, at: string) => index >= withdrawn && afterSentBack(at);
   for (const [index, event] of events.entries()) {
     if (event.occurrence !== occurrence) continue;
     if (event.event === "launch") {
@@ -161,7 +163,8 @@ function readLaunches(
       continue;
     }
     if (!fromLaunch(latest, event, occurrence)) continue;
-    if (event.event === "delivery" && index < withdrawn) latest.deliveryWithdrawn = true;
+    if (event.event === "delivery")
+      latest.deliveryWithdrawn = index < withdrawn && (latest.deliveryWithdrawn || afterSentBack(event.at));
     applyObservation(latest, event, standing(index, event.at), index);
   }
   return latest;

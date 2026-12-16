@@ -219,6 +219,35 @@ describe("deriveStepState", () => {
     expect(deriveStepState(quit, interactive, answer("open"))).toEqual({ state: { is: "working" }, session: "s" });
   });
 
+  test("a delivery a tell withdrew needs a fresh one before a quit concludes, across launches", () => {
+    const step = { ...interactive, confirm: false };
+    const quit = (session = "s", code = 0) => at({ event: "exit", session, code });
+    const resumed = () => at({ event: "launch", session: "s", prompted: true, resumed: true });
+    const delivered = [...started(), delivery(), turnEnd()];
+    const progress = { withdrawnDelivery: { eventCount: delivered.length } };
+    const told = [...delivered, prompt("harness"), turnEnd()];
+    for (const events of [
+      [...told, quit()],
+      [...told, quit("s", 1), resumed(), prompt(), turnEnd(), quit()],
+    ])
+      expect(deriveStepState(events, step, progress)).toMatchObject({
+        state: { is: "delivered" },
+        awaitingConfirmation: true,
+      });
+    const freshThenNewSession = [...told, delivery(), turnEnd(), quit(), launch("s2"), quit("s2")];
+    expect(deriveStepState(freshThenNewSession, step, progress).conclude).toBe("done");
+  });
+
+  test("a tell withdraws no delivery the person had already sent back", () => {
+    const step = { ...interactive, confirm: false };
+    const delivered = [...started(), delivery()];
+    const sentBack = answer("open");
+    const ended = [...delivered, turnEnd()];
+    const told = [...ended, prompt("harness"), turnEnd(), at({ event: "exit", session: "s", code: 0 })];
+    const progress = { ...sentBack, withdrawnDelivery: { eventCount: ended.length } };
+    expect(deriveStepState(told, step, progress).conclude).toBe("done");
+  });
+
   test("a session that fails has a problem, unless it had already finished", () => {
     const failed = [launch("s"), at({ event: "exit", session: "s", code: 3 })];
     expect(deriveStepState(failed, autonomous)).toEqual({
