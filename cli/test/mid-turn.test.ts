@@ -402,6 +402,33 @@ describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn",
     expect(action.state).toMatchObject({ is: "delivered" });
   });
 
+  test("a tell after the person sent a fresh delivery back adds no confirmation to a clean quit", () => {
+    using busy = busyStep(harness, "implement-outline");
+    const { demo, record, target } = busy;
+    writeFileSync(join(demo.folder, "revision"), "");
+    const step = () => demo.open().progress("implement-outline");
+    const dismissAll = () => {
+      for (const told of busy.history().filter((each) => each.decisionRef))
+        step().decideSubmission(told.decisionRef!, "dismiss");
+    };
+    expect(step().deliver(target)).toMatchObject({ pending: false });
+    acceptTell(record, target, "Preserve existing behaviour.");
+    busy.afterTool("t1");
+    busy.hook("turn-end", "t1", { background_tasks: [] });
+    dismissAll();
+    busy.hook("prompt", "t2", { prompt: "Carry on." });
+    expect(step().deliver(target)).toMatchObject({ pending: false });
+    busy.hook("turn-end", "t2", { background_tasks: [] });
+    expect(step().answer("open")).toEqual({ deferred: false });
+    busy.hook("prompt", "t3", { prompt: "Look again." });
+    acceptTell(record, target, "And keep the tests.");
+    busy.afterTool("t3");
+    busy.hook("turn-end", "t3", { background_tasks: [] });
+    dismissAll();
+    logObservation(demo.folder, "implement-outline", { ...target, event: "exit", code: 0 });
+    expect(step().track({ sessionRunning: false }).do).toBe("conclude");
+  });
+
   test("stays waiting for idle submission when the turn is unproven or the batch would not arrive whole", () => {
     using busy = busyStep(harness);
     const { record, target, demo } = busy;
