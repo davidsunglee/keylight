@@ -2,7 +2,7 @@
 // the acknowledgement it sends back, and what the supervisor hears of them.
 
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordHook } from "../hooks";
 import { logObservation, type TellTarget } from "../step-progress";
@@ -63,10 +63,10 @@ function busyStep(harness: "claude" | "codex", step = "tdd") {
     fresh.steps().reconcile();
     return fresh.tellHistory(step);
   };
-  /** Every report the supervisor has not heard, in order, each claimed and delivered. */
+  /** Every report the supervisor has not heard, in order, each claimed and delivered; at most ten, so a repeat shows. */
   const reports = () => {
     const heard: string[] = [];
-    for (;;) {
+    while (heard.length < 10) {
       const steps = demo.open().steps();
       const next = steps.nextTellReport();
       if (!next) return heard;
@@ -74,6 +74,7 @@ function busyStep(harness: "claude" | "codex", step = "tdd") {
       steps.finishTellReport({ pane: "supervisor" }, claimed, true);
       heard.push(`${next.tells.length}:${next.outcome}${next.turnOutcome ? `:${next.turnOutcome}` : ""}`);
     }
+    return heard;
   };
   return {
     demo,
@@ -355,6 +356,27 @@ describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn",
     expect(demo.open().progress("research").answer("done")).toEqual({ deferred: false });
   });
 
+  test("a dismissed unacknowledged correction leaves a withdrawn delivery needing a fresh one, even after a clean quit", () => {
+    using busy = busyStep(harness, "implement-outline");
+    const { demo, record, target } = busy;
+    writeFileSync(join(demo.folder, "revision"), "");
+    const step = () => demo.open().progress("implement-outline");
+    expect(step().deliver(target)).toMatchObject({ pending: false });
+    acceptTell(record, target, "Preserve existing behaviour.");
+    busy.afterTool("t1");
+    busy.hook("turn-end", "t1", { background_tasks: [] });
+    const [tell] = busy.history();
+    expect(tell).toMatchObject({ state: "uncertain", decisionRef: tell!.ref });
+    step().decideSubmission(tell!.decisionRef!, "dismiss");
+    logObservation(demo.folder, "implement-outline", { ...target, event: "exit", code: 0 });
+    const action = step().track({ sessionRunning: false });
+    expect(action.do).not.toBe("conclude");
+    expect(action.state).toMatchObject({ is: "delivered" });
+    expect(demo.open().isDone("implement-outline")).toBe(false);
+    expect(step().answer("done")).toEqual({ deferred: false });
+    expect(step().track({ sessionRunning: false }).do).toBe("conclude");
+  });
+
   test("stays waiting for idle submission when the turn is unproven or the batch would not arrive whole", () => {
     using busy = busyStep(harness);
     const { record, target, demo } = busy;
@@ -371,5 +393,55 @@ describe.each(["claude", "codex"] as const)("a mid-turn tell to a busy %s turn",
     expect(oversized.afterTool("t1")).toBeUndefined();
     expect(oversized.history().map((tell) => tell.state)).toEqual(["waiting", "waiting"]);
     expect(demo.folder).not.toBe(oversized.demo.folder);
+  });
+});
+
+describe("an uncertain Codex turn with two acknowledged batches", () => {
+  test("asks each decision once, however many waits follow", async () => {
+    using busy = busyStep("codex");
+    for (const text of ["A", "B"]) {
+      acceptTell(busy.record, busy.target, text);
+      busy.afterTool("t1");
+      expect((await busy.ack(busy.history().at(-1)!.ref!)).code).toBe(0);
+    }
+    expect(busy.reports()).toEqual(["1:ack-received", "1:ack-received"]);
+    busy.hook("prompt", "t2", { prompt: "Escape, then something else." });
+    const [a, b] = busy.history();
+    expect(busy.reports()).toEqual(["1:turn-end-uncertain", "1:turn-end-uncertain"]);
+    expect([a!.decisionRef, b!.decisionRef]).toEqual([`${a!.ref}/2`, `${b!.ref}/2`]);
+    expect(busy.reports()).toEqual([]);
+
+    // A wake that fails to reach the supervisor leaves the decision to ask again.
+    const ask = (pane: string, delivered: boolean) => {
+      const steps = busy.demo.open().steps();
+      const next = steps.nextTellReport();
+      if (!next) return undefined;
+      const claimed = steps.claimTellReport({ pane }, next.ref, next.outcome)!;
+      steps.finishTellReport({ pane }, claimed, delivered);
+      return claimed.choice?.ref;
+    };
+    busy.demo.open().recordSupervisor("block:new-supervisor", () => null);
+    expect(ask("block:new-supervisor", false)).toBe(`${a!.ref}/2`);
+    expect(ask("block:new-supervisor", true)).toBe(`${a!.ref}/2`);
+    expect(ask("block:new-supervisor", true)).toBe(`${b!.ref}/2`);
+    expect(ask("block:new-supervisor", true)).toBeUndefined();
+
+    // Deciding one leaves the other told.
+    busy.record.progress("tdd").decideSubmission(`${a!.ref}/2`, "dismiss");
+    expect(ask("block:new-supervisor", true)).toBeUndefined();
+  });
+
+  test("a single decision an earlier keylight recorded still counts as told", async () => {
+    using busy = busyStep("codex");
+    acceptTell(busy.record, busy.target, "A");
+    busy.afterTool("t1");
+    const [a] = busy.history();
+    expect((await busy.ack(a!.ref!)).code).toBe(0);
+    busy.hook("prompt", "t2", { prompt: "Escape, then something else." });
+    const file = join(busy.demo.folder, ".keylight.json");
+    const stored = JSON.parse(readFileSync(file, "utf8"));
+    stored.supervisor.tellDecisions = { tdd: `${a!.ref}:turn-end-uncertain` };
+    writeFileSync(file, JSON.stringify(stored));
+    expect(busy.reports()).toEqual([]);
   });
 });

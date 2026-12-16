@@ -71,7 +71,7 @@ export interface TellHistory {
 
 interface TellRecord extends TellHistory {
   steps: Record<string, { status: "open" | "done"; occurrence?: string }>;
-  readonly supervisor?: { readonly tellDecisions?: Readonly<Record<string, string>> };
+  readonly supervisor?: { readonly tellDecisions?: Readonly<Record<string, string | readonly string[]>> };
 }
 
 export function openOccurrence(stored: TellRecord, name: string) {
@@ -313,14 +313,38 @@ export function tellReport(stored: TellRecord, attempt: TellAttempt) {
   const outcome = reportableOutcome(attempt);
   if (!outcome) return;
   const decisionRef = pendingDecisionRef(attempt, openOccurrence(stored, attempt.step));
-  const told = stored.supervisor?.tellDecisions?.[attempt.step];
-  if (decisionRef ? told === toldDecision(attempt, outcome) : attempt.reported?.includes(outcome)) return;
+  const told = decisionRef ? toldDecisions(stored, attempt.step).includes(toldDecision(attempt, outcome)) : false;
+  if (decisionRef ? told : attempt.reported?.includes(outcome)) return;
   return { outcome, decisionRef };
 }
 
 /** How the supervisor's record of the decisions it was asked for names this one. */
-export function toldDecision(attempt: TellAttempt, outcome: TellOutcome) {
+function toldDecision(attempt: TellAttempt, outcome: TellOutcome) {
   return `${attempt.ref}:${outcome}`;
+}
+
+function toldDecisions(stored: TellRecord, step: string): readonly string[] {
+  const told = stored.supervisor?.tellDecisions?.[step];
+  return typeof told === "string" ? [told] : (told ?? []);
+}
+
+/**
+ * The step's decisions the supervisor has been asked for once it hears this
+ * one, keeping only those still outstanding, so each is asked once and the
+ * record does not grow.
+ */
+export function toldDecisionsWith(stored: TellRecord, attempt: TellAttempt, outcome: TellOutcome) {
+  const occurrence = openOccurrence(stored, attempt.step);
+  const outstanding = new Set(
+    (stored.tellAttempts ?? []).flatMap((candidate) => {
+      const pending = candidate.step === attempt.step && pendingDecisionRef(candidate, occurrence);
+      const asked = pending && reportableOutcome(candidate);
+      return asked ? [toldDecision(candidate, asked)] : [];
+    }),
+  );
+  const told = toldDecisions(stored, attempt.step).filter((key) => outstanding.has(key));
+  const key = toldDecision(attempt, outcome);
+  return told.includes(key) ? told : [...told, key];
 }
 
 export function acknowledgeTellReport(attempt: TellAttempt, outcome: TellOutcome) {

@@ -35,7 +35,7 @@ import {
   tellMessage,
   tellReference,
   tellReport,
-  toldDecision,
+  toldDecisionsWith,
 } from "./tells";
 import { eventsSparingTarget, logUnchanged, type StepToken, see, seenIn } from "./token";
 
@@ -322,7 +322,7 @@ export function finishTellReport(
     if (!delivered) return;
     const attempt = stored.tellAttempts?.find((candidate) => candidate.ref === ref);
     if (attempt) acknowledgeTellReport(attempt, outcome);
-    const decision = attempt && choice && { step: attempt.step, told: toldDecision(attempt, outcome) };
+    const decision = attempt && choice && { step: attempt.step, told: toldDecisionsWith(stored, attempt, outcome) };
     run.toldSupervisor(pane, session, {
       ...(decision && { decision }),
       ...(freshAnswer && { condition: freshAnswer }),
