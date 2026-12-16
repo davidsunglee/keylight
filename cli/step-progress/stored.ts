@@ -48,7 +48,7 @@ export interface WithdrawnDelivery {
   /** The event log prefix whose delivery and clean exit no longer stand. */
   eventCount: number;
   exitedLaunch?: string;
-  /** When the person had last sent the step back as the occurrence's first tell was accepted. Only a delivery after it is withdrawn, whatever they answer later. */
+  /** When the person had last sent the step back as the first tell since the occurrence's latest delivery was accepted. Only a delivery after it is withdrawn, whatever they answer later. */
   sentBackAt?: string;
 }
 

@@ -156,9 +156,13 @@ function stillReady(
   return deriveStepState(events, step, current).awaitingConfirmation ? { eventCount: events.length } : true;
 }
 
-function withdraw(step: StoredStep, withdrawal: WithdrawnDelivery) {
-  // A later tell keeps the first one's bound, so an answer between them cannot restore a withdrawn delivery.
-  const sentBackAt = step.withdrawnDelivery ? step.withdrawnDelivery.sentBackAt : step.answer?.at;
+function withdraw(step: StoredStep, withdrawal: WithdrawnDelivery, events: StepEvent[]) {
+  const previous = step.withdrawnDelivery;
+  const deliveredSince = events
+    .slice(previous?.eventCount ?? 0)
+    .some((event) => event.event === "delivery" && event.occurrence === step.occurrence);
+  // Until a fresh delivery, a later tell keeps the earlier one's bound, so an answer between them cannot restore a withdrawn delivery.
+  const sentBackAt = previous && !deliveredSince ? previous.sentBackAt : step.answer?.at;
   step.withdrawnDelivery = { ...withdrawal, ...(sentBackAt && { sentBackAt }) };
 }
 
@@ -181,10 +185,11 @@ export function acceptTell(ctx: StepContext, token: StepToken, words: string, re
     if (!readiness) throw new TaskError(`${name} changed. Check its status and try again.`);
     const step = stored.steps[name]!;
     if (step.answer && step.answer.outcome !== "open") throw new TaskError(`${name} has already been confirmed.`);
+    const events = ctx.log().events;
     if (typeof readiness === "object") {
-      withdraw(step, readiness);
+      withdraw(step, readiness, events);
       step.state = { is: "working" };
-    } else if (!seen.exited) withdraw(step, { eventCount: ctx.log().events.length });
+    } else if (!seen.exited) withdraw(step, { eventCount: events.length }, events);
     if (processIsAlive(step.checkingAnswer)) step.freshAnswer = true;
     const busy = seen.exited ? undefined : openTurn(ctx.log().events, target);
     stored.tells ??= [];
