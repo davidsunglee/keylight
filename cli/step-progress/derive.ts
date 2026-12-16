@@ -5,7 +5,7 @@
 
 import { asksPerson, type Step } from "../settings";
 import { abortedTurn, type StepEvent, turnKey } from "./log";
-import type { StepProgress, StepState } from "./stored";
+import type { StepProgress, StepState, WithdrawnDelivery } from "./stored";
 
 /** How long after its launch a session that has sent no hook counts as not started. */
 export const NOT_STARTED_AFTER_MS = 15_000;
@@ -150,12 +150,13 @@ function readLaunches(
   events: StepEvent[],
   occurrence: string | undefined,
   sentBack: string | undefined,
-  withdrawn = 0,
+  withdrawal: WithdrawnDelivery | undefined,
   steering?: StepProgress["steeredTurns"],
 ) {
   let latest = launched();
-  const afterSentBack = (at: string) => sentBack === undefined || at > sentBack;
-  const standing = (index: number, at: string) => index >= withdrawn && afterSentBack(at);
+  const withdrawn = withdrawal?.eventCount ?? 0;
+  const after = (bound: string | undefined, at: string) => bound === undefined || at > bound;
+  const standing = (index: number, at: string) => index >= withdrawn && after(sentBack, at);
   for (const [index, event] of events.entries()) {
     if (event.occurrence !== occurrence) continue;
     if (event.event === "launch") {
@@ -164,7 +165,8 @@ function readLaunches(
     }
     if (!fromLaunch(latest, event, occurrence)) continue;
     if (event.event === "delivery")
-      latest.deliveryWithdrawn = index < withdrawn && (latest.deliveryWithdrawn || afterSentBack(event.at));
+      latest.deliveryWithdrawn =
+        index < withdrawn && (latest.deliveryWithdrawn || after(withdrawal?.sentBackAt, event.at));
     applyObservation(latest, event, standing(index, event.at), index);
   }
   return latest;
@@ -256,13 +258,7 @@ export function deriveStepState(
 ): StepDerivation {
   const { answer, occurrence } = progress;
   const sentBack = answer?.outcome === "open" ? answer.at : undefined;
-  const latest = readLaunches(
-    events,
-    occurrence,
-    sentBack,
-    progress.withdrawnDelivery?.eventCount,
-    progress.steeredTurns,
-  );
+  const latest = readLaunches(events, occurrence, sentBack, progress.withdrawnDelivery, progress.steeredTurns);
   const withdrawn = !!latest.exit && latest.exit.launch === progress.withdrawnDelivery?.exitedLaunch;
   const derived = stateFromLaunch(latest, step, progress, now, withdrawn);
   const { launch } = latest;
