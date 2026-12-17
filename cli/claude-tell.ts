@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
-import type { TellReceipt, TellTarget } from "./step-progress";
+import type { LiveTellTarget, TellReceipt } from "./step-progress";
 
 export const CLAUDE_TELL_MOD = join(import.meta.dir, "claude-tell-mod");
 
@@ -106,7 +106,7 @@ function publish(path: string, data: object) {
 const readinessStates = ["idle", "working", "question", "permission", "unknown"] as const;
 
 export async function sampleClaude(
-  target: Pick<TellTarget, "launch" | "directory" | "occurrence" | "session" | "pane"> | undefined,
+  target: Pick<LiveTellTarget, "launch" | "directory" | "occurrence" | "session" | "pane"> | undefined,
   observingTurn?: string,
 ) {
   const path = target && launchDirectory(target.launch, target.directory);
@@ -130,7 +130,10 @@ export async function sampleClaude(
   return "unavailable";
 }
 
-export async function offerClaude(target: TellTarget, attempt: { ref: string; message: string }): Promise<TellReceipt> {
+export async function offerClaude(
+  target: LiveTellTarget,
+  attempt: { ref: string; message: string },
+): Promise<TellReceipt> {
   const path = launchDirectory(target.launch, target.directory);
   if (!path) return { receipt: "failed", problem: "the Claude tell mod has no launch directory" };
   const offer = join(path, `offer-${attempt.ref}`);

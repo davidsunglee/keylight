@@ -1,7 +1,13 @@
 // What keylight knows about Rex: the shared harness's pane operations, worded
 // as keylight's errors, and the status keylight reports for its own pane.
 
-import { openPane, type PaneSplit, paneRunning, programStatus } from "../plugin/skills/review-loop/scripts/harness";
+import {
+  openPane,
+  type PaneSplit,
+  PROGRAM_APP,
+  paneRunning,
+  programStatus,
+} from "../plugin/skills/review-loop/scripts/harness";
 import { TaskError } from "./errors";
 
 /** The pane this process runs in, or undefined outside Rex. */
@@ -30,6 +36,10 @@ export function isPaneAlive(pane: string): boolean {
 
 /** The program's own record, which can coexist with the runner's status in the same pane. */
 export const nativeProgramStatus = programStatus;
+
+/** What a native harness last told Rex about its program in `pane`. */
+export const harnessProgramStatus = (pane: string, harness: keyof typeof PROGRAM_APP) =>
+  programStatus(pane, PROGRAM_APP[harness]);
 
 /** `isPaneAlive`, asking Rex once per pane: for reading a task's facts at one moment. */
 export function paneLivenessOnce(): (pane: string) => boolean {

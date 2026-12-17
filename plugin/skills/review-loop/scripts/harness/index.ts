@@ -15,12 +15,15 @@ export {
   type HookPayload,
   type NativeHarness,
   readTopLevelHook,
+  type TellCarrier,
   TOP_LEVEL_HOOK_EVENTS,
   type TopLevelHookKind,
+  tellCarrier,
+  tellContextOutput,
   text,
 } from "./hooks";
 export { processAlive, type StartedProcess, startProcess } from "./process";
-export { closePane, openPane, type PaneSplit, paneRunning, programStatus, typeLine } from "./rex";
+export { closePane, openPane, type PaneSplit, PROGRAM_APP, paneRunning, programStatus, typeLine } from "./rex";
 export { REX_SESSION_VARS } from "./rex-env";
 
 export const HEADLESS: Record<"claude" | "codex", HeadlessProvider> = { claude: claudeHeadless, codex: codexHeadless };

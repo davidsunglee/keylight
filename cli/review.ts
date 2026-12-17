@@ -5,7 +5,7 @@
 // drives the round and this command reserves it and waits.
 
 import { join } from "node:path";
-import type { Review, ReviewsByBoundary } from "../plugin/skills/review-loop/scripts/contracts";
+import type { Review, ReviewerObservation, ReviewsByBoundary } from "../plugin/skills/review-loop/scripts/contracts";
 import { type RoundArgs, roundDriver, runRound } from "../plugin/skills/review-loop/scripts/round-command";
 import { TaskError } from "./errors";
 import { readReviewContext } from "./evidence";
@@ -55,6 +55,7 @@ type StepReviews = ReturnType<TaskStep["reviews"]>;
 const workflowObservations = (reviews: StepReviews) => ({
   destination: () => ({ command: REVIEW_EVENT_COMMAND, context: reviews.destination }),
   read: (review: Review) => reviews.observations(review),
+  record: (review: Review, observation: ReviewerObservation) => reviews.record(review, observation),
 });
 
 /** Whether the runner still has work on a review: a round to launch or follow, or a clean reviewer's pane to close. */
@@ -68,8 +69,9 @@ function needsDriving(review: Review | undefined): review is Review {
 /**
  * The runner's share of a supervised step's reviews: each pass starts a
  * drive of every review that needs one and has none under way, so a pass
- * never waits on a reviewer. A drive that stops short records why, for the
- * round command waiting on it.
+ * never waits on a reviewer, and the drive tells the reviewer the person's
+ * words. A drive that stops short records why, for the round command
+ * waiting on it.
  */
 export function reviewDriver(step: TaskStep, pane: string | undefined, env: Record<string, string | undefined>) {
   const underWay = new Set<string>();
@@ -80,7 +82,11 @@ export function reviewDriver(step: TaskStep, pane: string | undefined, env: Reco
     if (bound?.occurrence !== occurrence) {
       const stepReviews = step.reviews(occurrence);
       const host = { checkout: stepReviews.checkout, env, pane, observations: workflowObservations(stepReviews) };
-      bound = { occurrence, drive: roundDriver(host, stepReviews.lifecycle), reviews: stepReviews };
+      bound = {
+        occurrence,
+        drive: roundDriver(host, stepReviews.lifecycle, stepReviews.steering),
+        reviews: stepReviews,
+      };
     }
     const { drive, reviews: bindings } = bound;
     for (const review of due) {

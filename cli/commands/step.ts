@@ -127,25 +127,32 @@ export const step: Entity = {
       "You can release the step while its runner is down.",
     ]),
     tell: {
-      summary: "send an instruction to an open supervised step",
-      args: "[--task TASK] (-- STEP TEXT | STEP --resend REF | STEP --dismiss REF)",
+      summary: "send an instruction to an open supervised step, or to its reviewer",
+      args: "[--task TASK] [--reviewer BOUNDARY] (-- STEP TEXT | STEP --resend REF | STEP --dismiss REF)",
       options: {
         ...TASK,
+        reviewer: { value: "BOUNDARY", once: true, about: "send it to the reviewer of the step's review of BOUNDARY" },
         resend: { value: "REF", once: true, about: "authorize another submission of this attempt's tells" },
         dismiss: { value: "REF", once: true, about: "stop waiting for this attempt" },
       },
       details: [
         "For a new tell, pass STEP and TEXT as two shell-quoted literal arguments after --.",
         "A busy step receives waiting tells together on its next available turn. A tell sends a pending delivery back for revision.",
+        "With --reviewer, a tell during a review round makes the reviewer answer that round again with the words; after a findings verdict it waits for the next round's prompt. A clean verdict takes no more tells.",
         "Use task status to see the words and progress, and task wait for the outcome. Use the reported decision reference to resend or dismiss.",
       ],
       run: async ({ config, task, positionals, value }) => {
         const resend = value("resend");
         const dismiss = value("dismiss");
+        const reviewer = value("reviewer");
         const deciding = resend !== undefined || dismiss !== undefined;
-        if ((resend !== undefined && dismiss !== undefined) || positionals.length !== (deciding ? 1 : 2))
+        if (
+          (resend !== undefined && dismiss !== undefined) ||
+          (deciding && reviewer !== undefined) ||
+          positionals.length !== (deciding ? 1 : 2)
+        )
           throw new TaskError(
-            `keylight step tell takes -- STEP TEXT with one quoted instruction, or STEP with --resend REF or --dismiss REF.
+            `keylight step tell takes -- STEP TEXT with one quoted instruction, optionally with --reviewer BOUNDARY, or STEP with --resend REF or --dismiss REF.
 ${nextLine("keylight step tell --help")}`,
           );
         const { tellStep } = await import("../tell");
@@ -155,6 +162,7 @@ ${nextLine("keylight step tell --help")}`,
           task,
           positionals[0]!,
           deciding ? { action: resend !== undefined ? "resend" : "dismiss", ref: resend ?? dismiss! } : positionals[1]!,
+          reviewer,
         );
       },
     },

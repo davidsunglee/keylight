@@ -15,8 +15,14 @@ import {
   stepStatus,
   unendedLaunches,
 } from "./questions";
-import { type ReviewCaller, stepReviews } from "./reviews";
-import type { AnswerOutcome, StepSession, StepState, StoredProgress } from "./stored";
+import {
+  acceptReviewerTell,
+  type ReviewCaller,
+  type ReviewerTellRoute,
+  resolveReviewerRoute,
+  stepReviews,
+} from "./reviews";
+import { type AnswerOutcome, reviewBoundary, type StepSession, type StepState, type StoredProgress } from "./stored";
 import {
   acceptTell,
   type ClaimedTellReport,
@@ -27,10 +33,10 @@ import {
   decideSubmission,
   finishTellReport,
   recordReceipt,
+  resolveTellRoute,
   type SupervisorIdentity,
-  tellTarget,
 } from "./tell-transitions";
-import { nextTellReport, type TellDecision, type TellOutcome, type TellReceipt, type TellTarget } from "./tells";
+import { type LiveTellTarget, nextTellReport, type TellDecision, type TellOutcome, type TellReceipt } from "./tells";
 import type { StepToken } from "./token";
 import { recover, track } from "./tracking";
 import {
@@ -119,15 +125,25 @@ export class TaskStep {
   }
 
   /** Where a tell would go now, with the token to accept it by once the caller has checked the target is ready. */
-  tellTarget() {
-    return tellTarget(this.ctx);
+  resolveTellRoute() {
+    return resolveTellRoute(this.ctx);
   }
 
-  acceptTell(token: StepToken, words: string, ready?: TellTarget) {
+  acceptTell(token: StepToken, words: string, ready?: LiveTellTarget) {
     return acceptTell(this.ctx, token, words, ready);
   }
 
-  claimSubmission(token: StepToken, target: TellTarget) {
+  /** The current review of `boundary` a tell for its reviewer would reach, for the caller to check its pane. */
+  resolveReviewerRoute(boundary: string) {
+    return resolveReviewerRoute(this.ctx, boundary);
+  }
+
+  /** Accepts a tell for the reviewer `route` reaches, which wins over a verdict not yet accepted. */
+  acceptReviewerTell(route: ReviewerTellRoute, words: string) {
+    return acceptReviewerTell(this.ctx, route, words);
+  }
+
+  claimSubmission(token: StepToken, target: LiveTellTarget) {
     return claimSubmission(this.ctx, token, target);
   }
 
@@ -233,10 +249,17 @@ export class TaskSteps implements StepOwner {
     for (const name of steps) this.entry(name).context.reconcile();
   }
 
-  /** The next tell outcome the supervisor has not heard, once every step's unended attempts are reconciled. */
+  /**
+   * The next tell outcome the supervisor has not heard, once every step's
+   * unended attempts are reconciled, with the boundary of the review whose
+   * reviewer it went to.
+   */
   nextTellReport() {
     this.reconcile();
-    return nextTellReport(lendSnapshot<StoredProgress>(this.record));
+    const stored = lendSnapshot<StoredProgress>(this.record);
+    const report = nextTellReport(stored);
+    const boundary = report?.reviewNumber !== undefined && reviewBoundary(stored, report.step, report.reviewNumber);
+    return report && { ...report, ...(boundary && { boundary }) };
   }
 
   /**

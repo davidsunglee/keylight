@@ -22,18 +22,23 @@ export interface HookPayload {
 
 export const text = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
 
-export type TopLevelHookKind = "prompt" | "tool-end" | "turn-end" | "interrupt";
+export type TopLevelHookKind = "prompt" | "tool-end" | "tool-batch" | "turn-end" | "interrupt";
 
-/** The event each harness fires for each kind; Claude Code has no hook for an interrupted turn. */
+/**
+ * The event each harness fires for each kind. Claude Code has no hook for an
+ * interrupted turn, and passes context after a batch of tool calls; Codex
+ * passes it after each one.
+ */
 export const TOP_LEVEL_HOOK_EVENTS: Record<NativeHarness, Partial<Record<TopLevelHookKind, string>>> = {
-  claude: { prompt: "UserPromptSubmit", "tool-end": "PostToolUse", "turn-end": "Stop" },
+  claude: { prompt: "UserPromptSubmit", "tool-end": "PostToolUse", "tool-batch": "PostToolBatch", "turn-end": "Stop" },
   codex: { prompt: "UserPromptSubmit", "tool-end": "PostToolUse", "turn-end": "Stop", interrupt: "Interrupt" },
 };
 
 /** A hook of the session's own agent, in a turn named as its harness names it: Claude Code by prompt, Codex by turn. */
 export type TopLevelHook = { session: string; turn: string } & (
-  | { event: "prompt" }
+  | { event: "prompt"; prompt?: string }
   | { event: "tool-end"; written: string[] }
+  | { event: "tool-batch" }
   /** The turn ended with this much background work still running, which a later turn picks up. */
   | { event: "turn-end"; background: number }
   | { event: "interrupt" }
@@ -65,11 +70,53 @@ export function readTopLevelHook(
   if (payload.agent_id !== undefined || !session || !turn) return undefined;
   const at = { session, turn };
   if (kind === "tool-end") return { ...at, event: kind, written: writtenFiles(harness, payload) };
-  if (kind === "turn-end") {
-    const tasks = payload.background_tasks;
-    return { ...at, event: kind, background: Array.isArray(tasks) ? tasks.length : 0 };
-  }
+  if (kind === "turn-end") return { ...at, event: kind, background: backgroundTasks(payload) };
+  if (kind === "prompt") return { ...at, event: kind, ...(text(payload.prompt) && { prompt: text(payload.prompt) }) };
   return { ...at, event: kind };
+}
+
+const backgroundTasks = ({ background_tasks: tasks }: HookPayload) => (Array.isArray(tasks) ? tasks.length : 0);
+
+/**
+ * A busy top-level turn's hook that can add context to the turn: after tool
+ * calls, or a Stop that may continue the turn once, within what its harness
+ * passes whole. Claude Code saves context over 10,000 characters to a file;
+ * Codex spills about 2,500 tokens, which two bytes a token keeps under.
+ */
+export interface TellCarrier {
+  hook: "tool" | "stop";
+  session: string;
+  turn: string;
+  capacity: { unit: "utf16" | "utf8"; limit: number };
+}
+
+const CAPACITY: Record<NativeHarness, TellCarrier["capacity"]> = {
+  claude: { unit: "utf16", limit: 10_000 },
+  codex: { unit: "utf8", limit: 5_000 },
+};
+
+/**
+ * Where a hook of the session's own agent can carry context into its busy
+ * turn. A Stop already continued once carries none, nor does a Claude Code
+ * Stop with background work, which ends the turn without the context.
+ */
+export function tellCarrier(harness: NativeHarness, kind: string, raw: unknown): TellCarrier | undefined {
+  const payload = (raw ?? {}) as HookPayload;
+  const tool = harness === "claude" ? kind === "tool-batch" : kind === "tool-end";
+  const stop =
+    kind === "turn-end" && payload.stop_hook_active !== true && (harness === "codex" || backgroundTasks(payload) === 0);
+  if (!tool && !stop) return undefined;
+  const session = text(payload.session_id);
+  const turn = text(harness === "claude" ? payload.prompt_id : payload.turn_id);
+  if (!session || !turn || payload.agent_id !== undefined) return undefined;
+  return { hook: tool ? "tool" : "stop", session, turn, capacity: CAPACITY[harness] };
+}
+
+/** What a hook prints to add `message` to its turn's context: Codex continues a Stop by blocking it. */
+export function tellContextOutput(harness: NativeHarness, hook: TellCarrier["hook"], message: string): string {
+  if (harness === "codex" && hook === "stop") return JSON.stringify({ decision: "block", reason: message });
+  const hookEventName = hook === "stop" ? "Stop" : harness === "claude" ? "PostToolBatch" : "PostToolUse";
+  return JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: message } });
 }
 
 /** Codex clamps a longer Interrupt hook timeout to this, and warns in the pane. */

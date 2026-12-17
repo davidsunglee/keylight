@@ -1,5 +1,5 @@
 import { type HookPayload, text } from "../../plugin/skills/review-loop/scripts/harness";
-import type { StillRunning, TurnHook } from "../step-progress";
+import type { StillRunning } from "../step-progress";
 import type { Harness, HookKind } from "./session";
 
 export { type HookPayload, text };
@@ -32,23 +32,6 @@ export const hookKinds: HookKind[] = [
 ];
 
 export const isHookKind = (kind: string): kind is HookKind => hookKinds.includes(kind as HookKind);
-
-/**
- * The busy top-level turn a hook fired in, named by `turn`, from the hook
- * that carries context after a tool call and from a Stop no hook has already
- * continued. A sub-agent's hook names its parent's turn, so it carries none.
- */
-export function turnHookOf(
-  payload: HookPayload & { turn?: unknown },
-  hook: TurnHook["hook"] | undefined,
-  capacity: TurnHook["capacity"],
-): TurnHook | undefined {
-  const session = text(payload.session_id);
-  const turn = text(payload.turn);
-  if (!hook || !session || !turn || payload.agent_id !== undefined) return undefined;
-  if (hook === "stop" && payload.stop_hook_active === true) return undefined;
-  return { hook, session, turn, capacity };
-}
 
 /** Both harnesses name the session in the payload's `session_id`; for Codex it is the thread id. */
 const sessionOf = (payload: HookPayload) => {

@@ -34,6 +34,8 @@ export interface ReviewerLaunch {
   conversation?: string;
   /** The Rex pane a native reviewer runs in. */
   pane?: string;
+  /** The request a native reviewer was last told to answer; a revised request still has to reach it. */
+  request?: string;
 }
 
 /**
@@ -71,21 +73,55 @@ export interface Review {
 }
 
 /** What a native reviewer's own agent did, as its hooks reported it. Nothing here holds the reviewer's words. */
-export type ReviewerObservation = { launch: string; session: string; turn: string } & (
-  | { event: "prompt" }
+export type ReviewerObservation = {
+  launch: string;
+  session: string;
+  turn: string;
+  at?: string;
+} /** A prompt, with the tell attempt it carries by reference and the digest of its whole text. */ & (
+  | { event: "prompt"; ref?: string; digest?: string }
   /** A top-level write of the findings file for `request`, captured as the bytes digested by `sha256`. */
   | { event: "submission"; request: string; sha256: string }
+  /** A top-level write of the acknowledgement file of tell attempt `ref`. */
+  | { event: "acknowledgement"; ref: string }
   | { event: "turn-end"; background: number }
+  /** A Stop that passed tell attempt `ref` into its turn, which continues instead of ending. */
+  | { event: "tell-continue"; ref: string }
   | { event: "interrupt" }
 );
+
+/** The file a native reviewer writes its findings for `request` to, in its launch's private directory. */
+export const findingsFileName = (request: string) => `findings-${request}.json`;
+
+/** The file a native reviewer writes, in its launch's private directory, to acknowledge tell attempt `ref`. */
+export const acknowledgementFileName = (ref: string) => `acknowledgement-${ref}`;
+
+/**
+ * The person's words, each exactly, between lines that carry the attempt's
+ * reference, which none of the words contain, so a reader can tell where
+ * each tell begins and ends.
+ */
+export function tellBlocks(ref: string, words: string[]): string[] {
+  return words.map((text, index) => {
+    const label = `tell ${index + 1} of ${words.length} · ${ref}`;
+    return `--- ${label} ---\n${text}\n--- end of ${label} ---`;
+  });
+}
 
 /** The current review of each boundary. */
 export type ReviewsByBoundary = Partial<Record<string, Review>>;
 
+/**
+ * Whether steering a host recorded for the review has yet to reach the
+ * reviewer, judged in the same locked change, so findings that predate it
+ * cannot be accepted.
+ */
+export type SteeringCheck = (review: Review) => boolean;
+
 /** Commits one decision about the reviews, under whatever lock its store holds. */
 export interface ReviewStore {
-  change<T>(apply: (reviews: ReviewsByBoundary) => T): T;
+  change<T>(apply: (reviews: ReviewsByBoundary, unreached?: SteeringCheck) => T): T;
 }
 
 /** A decision the lifecycle reached: the review as it now stands, or why it refused. */
-export type Decision = { review: Review } | { refused: string; lost?: true };
+export type Decision = { review: Review } | { refused: string; lost?: true; revised?: true };

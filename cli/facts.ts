@@ -33,6 +33,8 @@ interface StepFacts {
   launch?: string;
   /** The notes kept for the step that no session has taken, oldest first, a done step's included. */
   notes?: string[];
+  /** The current review of each boundary the step started, with its round and where that round stands. */
+  reviews?: ReturnType<TaskStep["facts"]>["reviews"];
   tells?: ReturnType<TaskStep["facts"]>["tells"];
   freshAnswer?: true;
 }
@@ -99,7 +101,7 @@ function stepFacts(
 ) {
   const { name, step } = resolved;
   const status = progress.status();
-  const { state, problem, freshAnswer, tells } = progress.facts();
+  const { state, problem, freshAnswer, reviews, tells } = progress.facts();
   const facts: StepFacts = { step: name, status: status.is === "absent" ? "not started" : status.is };
   if (state) facts.state = state;
   if (problem) facts.problem = problem;
@@ -108,6 +110,7 @@ function stepFacts(
   else facts.launch = launchLabel(resolved, record.folder, problems);
   const notes = record.notes(name);
   if (notes.length) facts.notes = notes;
+  if (reviews) facts.reviews = reviews;
   if (tells.length) facts.tells = tells;
   if (freshAnswer) facts.freshAnswer = true;
   return facts;

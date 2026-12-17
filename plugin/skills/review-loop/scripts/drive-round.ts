@@ -6,7 +6,29 @@
 import type { Review, ReviewerLaunch } from "./contracts";
 import { type Publication, publishFindings, stageFindings } from "./findings";
 import { type LaunchRef, lostConversation, type ReviewLifecycle } from "./lifecycle";
-import type { Conversation, ReviewerSession } from "./reviewer-session";
+import type { Conversation, ReviewerSession, Steered } from "./reviewer-session";
+
+/** A prompt to a native reviewer's conversation, which can carry the tells waiting for it. */
+export interface SteeringPrompt {
+  launchId: string;
+  /** The conversation the prompt reaches, by the id its hooks report. */
+  session: string;
+  request: string;
+}
+
+/**
+ * The person's tells for a native reviewer, as a host that supervises the
+ * review keeps them: claimed under the host's lock into the prompt that
+ * carries them, the claim refused once the review moved on.
+ */
+export interface Steering {
+  /** Whether tells wait for the reviewer, as the host last read them. */
+  waiting(review: Review): boolean;
+  /** The tells waiting for the reviewer, claimed into the prompt `line` makes for them; "waiting" while an earlier attempt is unsettled. */
+  claim(review: Review, to: SteeringPrompt, line: (ref: string) => string): Steered | "waiting" | undefined;
+  /** What the harness made of the prompt that carried the claimed tells. */
+  received(ref: string, receipt: { receipt: "queued" | "failed"; problem?: string }): void;
+}
 
 export interface RoundWork {
   lifecycle: ReviewLifecycle;
@@ -14,6 +36,7 @@ export interface RoundWork {
   /** The process driving, recorded as the owner of each launch it claims. */
   owner: number;
   signal?: AbortSignal;
+  steering?: Steering;
 }
 
 export type RoundOutcome = Publication | { waiting: string } | { problem: string; lost: true };
@@ -72,7 +95,8 @@ function finish(
     conversation: run.conversation,
     ...staged,
   });
-  if ("refused" in accepted) return { problem: accepted.refused };
+  // A revised request is the same round's work, which the reviewer is told next.
+  if ("refused" in accepted) return accepted.revised ? { waiting: accepted.refused } : { problem: accepted.refused };
   return closeIfClean(accepted.review, work, publishFindings(accepted.review, staged.staged));
 }
 
@@ -90,20 +114,68 @@ function paneToReuse(review: Review, work: RoundWork, previous?: ReviewerLaunch)
   return { reused: reusable };
 }
 
-/** Opens the round's native reviewer, or tells the one kept open, and returns while it works. */
+/** The conversation a prompt to the launch reaches, once it is known before the reviewer reports it. */
+function knownConversation(review: Review, conversation?: Conversation) {
+  if (!conversation) return review.conversation;
+  return "resume" in conversation ? conversation.resume : conversation.start;
+}
+
+/** Claims the tells waiting for the reviewer into a prompt to `session`, while nothing earlier is unsettled. */
+function claimSteering(
+  review: Review,
+  work: RoundWork,
+  launchId: string,
+  session: string | undefined,
+  line: (ref: string) => string,
+) {
+  if (!work.steering || !session) return undefined;
+  return work.steering.claim(review, { launchId, session, request: review.current.requestId }, line);
+}
+
+/** Opens the round's native reviewer, or tells the one kept open, with the tells waiting for it, and returns while it works. */
 async function startNative(
   review: Review,
   work: RoundWork,
   launch: { ref: LaunchRef; conversation?: Conversation; reuse?: string },
 ): Promise<RoundOutcome> {
   const { ref } = launch;
-  const started = await work.session.start(review, { launchId: ref.launchId, ...launch });
+  const { session } = work;
+  const steered = claimSteering(review, work, ref.launchId, knownConversation(review, launch.conversation), (tell) =>
+    session.promptLine(review, tell),
+  );
+  const carried = typeof steered === "object" ? steered : undefined;
+  const started = await session.start(review, { launchId: ref.launchId, ...launch, steered: carried });
+  if (carried)
+    work.steering?.received(
+      carried.ref,
+      "problem" in started ? { receipt: "failed", ...started } : { receipt: "queued" },
+    );
   if ("problem" in started) {
     work.lifecycle.releaseLaunch({ ...ref, problem: started.problem });
     return { problem: started.problem };
   }
-  work.lifecycle.recordProcess(ref, started);
+  work.lifecycle.recordProcess(ref, { ...started, request: review.current.requestId });
   return { waiting: `The reviewer works on round ${review.current.round} in pane ${started.pane}.` };
+}
+
+/**
+ * Tells an idle native reviewer what its round now asks: the tells waiting
+ * for it, or a request revised after steering it has not yet been told.
+ * Nothing is sent while an earlier tell attempt is unsettled.
+ */
+function steer(review: Review, work: RoundWork, current: ReviewerLaunch): string | undefined {
+  const { session, steering } = work;
+  const request = review.current.requestId;
+  const revised = (current.request ?? request) !== request;
+  if (!steering || (!revised && !steering.waiting(review)) || !session.idle(review, current)) return undefined;
+  const steered = claimSteering(review, work, current.launchId, current.conversation ?? review.conversation, (tell) =>
+    session.promptLine(review, tell),
+  );
+  if (steered === "waiting" || (!steered && !revised)) return undefined;
+  const problem = session.tell(review, current, steered);
+  if (steered) steering.received(steered.ref, problem ? { receipt: "failed", problem } : { receipt: "queued" });
+  if (problem) return `The reviewer in pane ${current.pane} could not be told the revised round: ${problem}`;
+  work.lifecycle.recordProcess(refOf(review, current.launchId), { request });
 }
 
 async function launch(review: Review, work: RoundWork, previous?: ReviewerLaunch): Promise<RoundOutcome> {
@@ -161,7 +233,8 @@ function follow(review: Review, work: RoundWork, current: ReviewerLaunch): Round
   }
   if (followed.conversation && !current.conversation)
     work.lifecycle.recordProcess(ref, { conversation: followed.conversation });
-  return { waiting: followed.waiting };
+  const unsteered = steer(review, work, { ...current, conversation: current.conversation ?? followed.conversation });
+  return { waiting: unsteered ?? followed.waiting };
 }
 
 /**

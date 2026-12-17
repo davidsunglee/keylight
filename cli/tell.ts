@@ -4,18 +4,24 @@ import { stepCwd, stepEnv, worktreeProblem } from "./evidence";
 import { HARNESSES, sessionStartupProblem } from "./harness";
 import { replayTellReports } from "./hooks";
 import { documentedSteps, TaskRecord } from "./record";
-import { isPaneAlive } from "./rex";
+import { harnessProgramStatus, isPaneAlive } from "./rex";
 import type { SessionRun } from "./run";
 import { nextLine, shellQuote, stepOpenCommand, stepReopenCommand } from "./say";
 import { type LaunchSettings, resolveWorkflow, type Settings, type Step } from "./settings";
-import { type LiveTell, type RunnerAction, type TaskStep, taskSteps } from "./step-progress";
+import {
+  type ReviewerTellRoute,
+  type RunnerAction,
+  type TaskStep,
+  type TellReadiness,
+  taskSteps,
+} from "./step-progress";
 import { locateTask } from "./task";
 
 /**
  * Whether the live session a tell would reach can take one: its runner's pane
  * is alive and its harness is ready, asked outside the record's lock.
  */
-async function sampleTell(name: string, live: LiveTell) {
+async function sampleTell(name: string, live: TellReadiness) {
   if ("problem" in live) return { problem: live.problem };
   const { pane, target } = live;
   const harness = HARNESSES[live.harness];
@@ -36,12 +42,24 @@ async function sampleTell(name: string, live: LiveTell) {
   return { canSubmit: readiness === "idle", target, harness };
 }
 
+/** Why the reviewer a tell would reach cannot take one now: its pane is gone or shows a dialog. Asked outside the lock. */
+function reviewerTellProblem(route: ReviewerTellRoute) {
+  const { launch } = route;
+  if (!launch) return undefined;
+  const named = `The reviewer of review ${route.reviewNumber} for ${route.boundary}`;
+  if (!isPaneAlive(launch.pane)) return `${named} has no live pane.`;
+  const status = harnessProgramStatus(launch.pane, launch.harness);
+  if (status?.state === "blocked")
+    return `${named} has a ${status.kind ?? "question"} dialog open in pane ${launch.pane}.`;
+}
+
 export async function tellStep(
   config: Config,
   settings: Settings,
   named: string | undefined,
   name: string,
   instruction: string | { action: "resend" | "dismiss"; ref: string },
+  reviewer?: string,
 ) {
   const { task, folder } = locateTask(config, named);
   const record = TaskRecord.open(folder);
@@ -52,7 +70,7 @@ export async function tellStep(
     console.log(step.decideSubmission(instruction.ref, instruction.action));
     return 0;
   }
-  return acceptStepTell(record, settings, folder, task, name, instruction);
+  return acceptStepTell(record, settings, folder, task, name, instruction, reviewer);
 }
 
 async function acceptStepTell(
@@ -62,8 +80,22 @@ async function acceptStepTell(
   task: string,
   name: string,
   words: string,
+  reviewer: string | undefined,
 ) {
   if (!words.trim()) throw new TaskError("a tell needs some text.");
+  const { open, step } = openStep(record, settings, folder, task, name);
+  if (reviewer !== undefined) return acceptReviewerTell(step, reviewer, words);
+  const { id, exited } = await acceptTell(open, step, task, words);
+  console.log(`Accepted tell ${id} for ${name}.`);
+  if (exited) {
+    const runner = open.runner?.pane;
+    if (!runner || !isPaneAlive(runner)) console.log(nextLine(stepOpenCommand(task)));
+  }
+  return 0;
+}
+
+/** The open step a tell is for, with its record; refused, saying what to run instead, for one that is done or not yet open. */
+function openStep(record: TaskRecord | null, settings: Settings, folder: string, task: string, name: string) {
   const workflow =
     record?.resolved(settings) ?? resolveWorkflow(settings, settings.defaults.workflow, settings.defaults.profile);
   const resolved = workflow.steps.find((candidate) => candidate.name === name);
@@ -80,12 +112,16 @@ async function acceptStepTell(
     const command = shellQuote(["keylight", "step", "note", "--task", task, `--step=${name}`, "TEXT"]);
     throw new TaskError(`${name} has not opened.\n${nextLine(command)}`);
   }
-  const { id, exited } = await acceptTell(record, step, task, words);
-  console.log(`Accepted tell ${id} for ${name}.`);
-  if (exited) {
-    const runner = record.runner?.pane;
-    if (!runner || !isPaneAlive(runner)) console.log(nextLine(stepOpenCommand(task)));
-  }
+  return { open: record, step };
+}
+
+/** Accepts a tell for the step's reviewer of `boundary`, once its pane, while a round runs there, can take one. */
+function acceptReviewerTell(step: TaskStep, boundary: string, words: string) {
+  const route = step.resolveReviewerRoute(boundary);
+  const problem = reviewerTellProblem(route);
+  if (problem) throw new TaskError(problem);
+  const id = step.acceptReviewerTell(route, words);
+  console.log(`Accepted tell ${id} for ${step.name}'s ${boundary} reviewer (review ${route.reviewNumber}).`);
   return 0;
 }
 
@@ -107,7 +143,7 @@ function checkResume(record: TaskRecord, task: string, name: string, step: Step,
 }
 
 async function acceptTell(record: TaskRecord, step: TaskStep, task: string, words: string) {
-  const route = step.tellTarget();
+  const route = step.resolveTellRoute();
   if (route.via === "resume") {
     checkResume(record, task, step.name, route.step, route.launch, route.session);
     return { id: step.acceptTell(route.token, words), exited: true };

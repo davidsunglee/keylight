@@ -3,10 +3,12 @@
 // prints, the launches whose report files the harness side replays, and
 // across steps, the next confirmed permission prompt.
 
+import type { Review } from "../../plugin/skills/review-loop/scripts/contracts";
 import type { StepContext } from "./context";
 import type { StepEvent } from "./log";
-import { canAskForAnswer, recordedSession, recordedStep } from "./stored";
-import { tellProgress, tellStatus } from "./tells";
+import { canAskForAnswer, recordedSession, recordedStep, reviewBoundary, reviewStillOpen } from "./stored";
+import { recipientTellState } from "./tell-state";
+import { tellStatus } from "./tells";
 
 /** Whether the step is absent, open or done, when its entry last changed, and for a done step the answer that ended it. */
 export type StepStatus =
@@ -71,16 +73,56 @@ export function stepCondition(ctx: StepContext): StepCondition | null {
   return { key, ...state };
 }
 
-/** What `keylight task status` states of the step: its cached state while open, a fresh answer it awaits, and its tells. */
+interface TellReviewer {
+  reviewNumber: number;
+  boundary?: string;
+  closed?: true;
+}
+
+/** Where a review's current round stands, as status names it. */
+function roundState({ current }: Review) {
+  if (current.accepted) return current.accepted.verdict;
+  if (current.lost) return "lost";
+  if (current.launch) return "reviewing";
+  return current.problem ? "stopped" : "requested";
+}
+
+/**
+ * What `keylight task status` states of the step: its cached state while
+ * open, a fresh answer it awaits, the current review of each boundary, and
+ * its tells, each naming the reviewer it is for, which is closed once its
+ * review is clean or gone.
+ */
 export function stepFacts(ctx: StepContext) {
   const stored = ctx.progress();
   const current = recordedStep(stored, ctx.name);
   const state = current?.status === "open" ? current.state : undefined;
+  /** The reviewer a tell is for, by its review's boundary, closed once no prompt can reach it. */
+  const reviewerOf = (reviewNumber: number | undefined): { reviewer?: TellReviewer } => {
+    if (reviewNumber === undefined) return {};
+    const boundary = reviewBoundary(stored, ctx.name, reviewNumber);
+    const closed = !reviewStillOpen(stored.reviews?.[ctx.name], reviewNumber);
+    return { reviewer: { reviewNumber, ...(boundary && { boundary }), ...(closed && { closed }) } };
+  };
+  const reviews = Object.values(stored.reviews?.[ctx.name] ?? {}).flatMap((review) =>
+    review
+      ? [
+          {
+            boundary: review.boundary,
+            reviewNumber: review.reviewNumber,
+            round: review.current.round,
+            state: roundState(review),
+          },
+        ]
+      : [],
+  );
+  const tells = tellStatus(stored, ctx.name).map((tell) => ({ ...tell, ...reviewerOf(tell.reviewNumber) }));
   return {
     ...(state && { state: state.is }),
     ...(state?.is === "problem" && { problem: state.problem }),
     ...(current?.freshAnswer && { freshAnswer: true as const }),
-    tells: tellStatus(stored, ctx.name),
+    ...(reviews.length && { reviews }),
+    tells,
   };
 }
 
@@ -93,17 +135,18 @@ interface UnendedLaunch {
   turn?: string;
 }
 
-/** The launches whose report files can still settle an unended submission attempt, for the harness side to replay or watch. */
+/** The step session's launches whose report files can still settle an unended submission attempt, for the harness side to replay or watch. */
 export function unendedLaunches(ctx: StepContext): UnendedLaunch[] {
   const stored = ctx.progress();
   const launches = new Map<string, UnendedLaunch>();
   for (const attempt of stored.tellAttempts ?? []) {
-    if (attempt.step !== ctx.name || attempt.endedAt || launches.has(attempt.launch)) continue;
+    if (attempt.step !== ctx.name || attempt.reviewNumber !== undefined) continue;
+    if (attempt.endedAt || launches.has(attempt.launch)) continue;
     const { launch, occurrence, session } = attempt;
     const { events } = ctx.log();
     const launched = events.findLast((e) => e.event === "launch" && e.occurrence === occurrence && e.launch === launch);
     const directory = launched?.event === "launch" ? launched.directory : undefined;
-    const watched = tellProgress(stored, occurrence).observedTurn;
+    const watched = recipientTellState(stored, { step: ctx.name, occurrence }).observedTurn;
     launches.set(launch, {
       launch,
       ...(directory && { directory }),

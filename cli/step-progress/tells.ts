@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
+import {
+  awaitingResend,
+  recipientTellState,
+  type TellRecipient,
+  unclaimedTells,
+  unsettledAttempts,
+} from "./tell-state";
 
-export interface TellTarget {
+/** The live session of the step a tell reaches, in the runner's pane. */
+export interface LiveTellTarget {
   step: string;
   occurrence: string;
   pane: string;
@@ -15,12 +23,21 @@ export interface TellReceipt {
   problem?: string;
 }
 
+/** Records what the harness made of a submission, unless the attempt already has an outcome, such as a dropped tell. */
+export function noteReceipt(stored: TellHistory, ref: string, receipt: TellReceipt): false | undefined {
+  const attempt = stored.tellAttempts?.find((candidate) => candidate.ref === ref);
+  if (!attempt || attempt.receipt) return false;
+  Object.assign(attempt, receipt);
+}
+
 export interface Tell {
   id: string;
   at: string;
   text: string;
   step: string;
   occurrence: string;
+  /** The numbered review whose reviewer it is for; absent for the step's session. */
+  reviewNumber?: number;
   /** The busy turn it was accepted during, as the harness names it. Only a hook in that turn passes it on. */
   target?: string;
 }
@@ -28,7 +45,7 @@ export interface Tell {
 export type TellDecision = "resend" | "dismiss";
 export type TellOutcome = "uncertain" | "failed" | "following" | "ack-received" | "turn-end-uncertain" | "turn-ended";
 
-interface RecordedDecision {
+export interface RecordedDecision {
   action: TellDecision;
   at: string;
   /** The last exited launch observed under the resend decision's lock, or null if there was none. */
@@ -39,7 +56,7 @@ interface RecordedDecision {
 
 export interface TellAttempt extends Partial<TellReceipt> {
   ref: string;
-  /** When a hook claimed it, for a mid-turn tell. */
+  /** When a hook claimed it, for a mid-turn tell, or when it was claimed for a reviewer's prompt. */
   at?: string;
   /** The hook that passed a mid-turn tell into its turn: after a tool batch, or at the turn's Stop. */
   hook?: "tool" | "stop";
@@ -48,10 +65,14 @@ export interface TellAttempt extends Partial<TellReceipt> {
   acknowledgedAt?: string;
   step: string;
   occurrence: string;
+  /** The numbered review whose reviewer it went to, in that reviewer's launch and conversation; absent for the step's session. */
+  reviewNumber?: number;
+  /** The round's request the reviewer was told to answer, with its findings file. */
+  request?: string;
   launch: string;
   session: string;
   tells: string[];
-  /** Identifies the complete first message, including notes and runner instructions. */
+  /** Identifies the complete message that carries it, for a resumed session or a reviewer's prompt, including everything around the tells. */
   resumeDigest?: string;
   /** Claude Code's prompt ID for the turn the attempt reached, which its hooks name the turn by. */
   prompt?: string;
@@ -144,7 +165,12 @@ function leavesTurn(event: TellObservation, turn: string | undefined, since?: st
 /** What the end of a mid-turn tell's turn settles: its outcome once acknowledged, else an uncertain receipt. */
 function endedMidTurn(attempt: TellAttempt, event: TellObservation & { outcome?: string }): AttemptUpdate | undefined {
   if (attempt.acknowledgedAt) return { endedAt: event.at, outcome: event.outcome };
-  if (!attempt.receipt) return { missed: `its turn ended before the session ran ${acknowledgeCommand(attempt.ref)}` };
+  if (attempt.receipt) return;
+  const acknowledgement =
+    attempt.reviewNumber === undefined
+      ? `the session ran ${acknowledgeCommand(attempt.ref)}`
+      : "the reviewer wrote its acknowledgement";
+  return { missed: `its turn ended before ${acknowledgement}` };
 }
 
 /** An acknowledgement proves the session still had the turn a gap before it seemed to lose. */
@@ -220,10 +246,11 @@ export function checkResumeTurn(attempt: TellAttempt | undefined, events: TellOb
   return true;
 }
 
+/** Folds the step log's events into the attempts for the step's session; a reviewer's are observed through its review's log. */
 export function reconcileAttempts(attempts: TellAttempt[] | undefined, name: string, events: TellObservation[]) {
   let changed = false;
   for (const attempt of attempts ?? []) {
-    if (attempt.step === name && observeAttempt(attempt, events)) changed = true;
+    if (attempt.step === name && attempt.reviewNumber === undefined && observeAttempt(attempt, events)) changed = true;
   }
   return changed;
 }
@@ -399,77 +426,20 @@ export function tellStatus(stored: TellRecord, name: string) {
     });
 }
 
-export function awaitingResend(attempt: TellAttempt) {
-  const decision = attempt.turnEndDecision ?? attempt.decision;
-  if (decision?.action === "resend" && !decision.following && !decision.resendRef && !attempt.endedAt) return decision;
-}
-
-/** An attempt nothing more is awaited from: its turn ended, the person dismissed it, or a resend replaced it. */
-function settled(attempt: TellAttempt) {
-  const decision = attempt.turnEndDecision ?? attempt.decision;
-  return !!attempt.endedAt || decision?.action === "dismiss" || (!!decision?.resendRef && !decision.following);
-}
-
-/** The occurrence's attempts still awaiting something: an observation, a decision or a resend. */
-export function unsettledAttempts(stored: TellHistory, occurrence: string) {
-  return (stored.tellAttempts ?? []).filter((attempt) => attempt.occurrence === occurrence && !settled(attempt));
-}
-
-/** The occurrence's tells after the last one any attempt claimed, in acceptance order. */
-export function unclaimedTells(stored: TellHistory, occurrence: string) {
-  const tells = stored.tells ?? [];
-  const claimed = new Set(
-    (stored.tellAttempts ?? []).flatMap((attempt) => (attempt.occurrence === occurrence ? attempt.tells : [])),
-  );
-  let from = 0;
-  for (const [index, tell] of tells.entries()) if (claimed.has(tell.id)) from = index + 1;
-  return tells.slice(from).filter((tell) => tell.occurrence === occurrence);
-}
-
-export function tellProgress(
-  stored: TellHistory,
-  occurrence: string,
-): {
-  lastTell?: string;
-  activeAttempt?: string;
-  observedTurn?: { turn: string; launch: string };
-  steeredTurns?: { turn: string; launch: string }[];
-  resend?: RecordedDecision;
-  queuedTell?: true;
-  pendingTells?: true;
-} {
-  const last = stored.tells?.findLast((tell) => tell.occurrence === occurrence);
-  if (!last) return {};
-  const attempts = stored.tellAttempts?.filter((attempt) => attempt.occurrence === occurrence) ?? [];
-  const unsettled = attempts.filter((attempt) => !settled(attempt));
-  const steeredTurns = attempts.flatMap(({ hook, acknowledgedAt, turn, launch }) =>
-    hook && acknowledgedAt && turn ? [{ turn, launch }] : [],
-  );
-  // The earliest authorized resend goes first, ahead of every tell accepted after it.
-  const resend = unsettled.map(awaitingResend).find((decision) => decision !== undefined);
-  const active = unsettled.filter((attempt) => !awaitingResend(attempt));
-  const queued = !!resend || unclaimedTells(stored, occurrence).length > 0;
-  const watched = active.at(-1);
-  const turn = watched && !watched.lostLaunch ? (watched.turn ?? watched.target) : undefined;
-  return {
-    lastTell: last.id,
-    ...(resend && { resend }),
-    ...(queued && { queuedTell: true as const }),
-    ...(watched && { activeAttempt: watched.ref }),
-    ...(watched && turn && { observedTurn: { turn, launch: watched.launch } }),
-    ...(steeredTurns.length && { steeredTurns }),
-    ...((queued || active.length > 0) && { pendingTells: true as const }),
-  };
-}
-
 /**
- * Why the occurrence's tells forbid a delivery now, without their words: some
- * have yet to reach the session, one passed to it is unacknowledged, or one
- * awaits the person's decision.
+ * Why the tells for the occurrence's session forbid a delivery now, without
+ * their words: some have yet to reach the session, one passed to it is
+ * unacknowledged, or one awaits the person's decision. A reviewer's tells
+ * hold the step open without refusing the session's delivery.
  */
-export function deliveryObstacle(stored: TellHistory, occurrence: string | undefined): string | undefined {
+export function deliveryObstacle(
+  stored: TellHistory,
+  step: string,
+  occurrence: string | undefined,
+): string | undefined {
   if (!occurrence) return;
-  const unsettled = unsettledAttempts(stored, occurrence);
+  const session = { step, occurrence };
+  const unsettled = unsettledAttempts(stored, session);
   const undecided = unsettled.find(
     (attempt) => needsDecision(attempt) && !(attempt.turnEndDecision ?? attempt.decision),
   );
@@ -481,7 +451,7 @@ export function deliveryObstacle(stored: TellHistory, occurrence: string | undef
   if (unacknowledged)
     return `tell attempt ${unacknowledged.ref} reached this session and is not acknowledged. Follow the instructions in its context, then deliver again.`;
   const waiting =
-    unclaimedTells(stored, occurrence).length + unsettled.filter((attempt) => awaitingResend(attempt)).length;
+    unclaimedTells(stored, session).length + unsettled.filter((attempt) => awaitingResend(attempt)).length;
   if (waiting)
     return "the person sent instructions that have not reached this session yet. They arrive after a tool call or as this turn finishes. Address them, then deliver again.";
 }
@@ -504,24 +474,37 @@ export function newAttemptRef(stored: TellHistory, tells: Tell[]) {
   return ref;
 }
 
-export function resumeDigest(message: string) {
+/** Identifies a whole message that carries an attempt, which the recipient's hook later matches its turn by. */
+export function submissionDigest(message: string) {
   return createHash("sha256").update(message).digest("hex");
 }
 
 /**
- * Claims the waiting tells as one submission attempt. A resumed session's
- * first message is the marked tells followed by `resume.after`, and its digest
- * is how the session's hook later matches the turn.
+ * The tells the recipient's next attempt carries, with a fresh reference:
+ * those of the earliest authorized resend, else every unclaimed one. Nothing
+ * while an attempt is active or nothing waits. Marks the resend as replaced.
  */
-export function claimWaitingTells(stored: TellHistory, target: TellTarget, resume?: { after: string }) {
-  const { step, occurrence, launch, session } = target;
-  const progress = tellProgress(stored, occurrence);
+export function takeWaitingTells(stored: TellHistory, recipient: TellRecipient) {
+  const progress = recipientTellState(stored, recipient);
   if (!progress.queuedTell || progress.activeAttempt) return;
-  const resent = unsettledAttempts(stored, occurrence).find(awaitingResend);
+  const resent = unsettledAttempts(stored, recipient).find(awaitingResend);
   const authorization = resent && awaitingResend(resent);
-  const waiting = resent ? attemptTells(stored, resent) : unclaimedTells(stored, occurrence);
+  const waiting = resent ? attemptTells(stored, resent) : unclaimedTells(stored, recipient);
   const ref = newAttemptRef(stored, waiting);
   if (authorization) authorization.resendRef = ref;
+  return { ref, waiting };
+}
+
+/**
+ * Claims the session's waiting tells as one submission attempt. A resumed
+ * session's first message is the marked tells followed by `resume.after`,
+ * and its digest is how the session's hook later matches the turn.
+ */
+export function claimWaitingTells(stored: TellHistory, target: LiveTellTarget, resume?: { after: string }) {
+  const { step, occurrence, launch, session } = target;
+  const taken = takeWaitingTells(stored, { step, occurrence });
+  if (!taken) return;
+  const { ref, waiting } = taken;
   const marked = tellMessage(
     ref,
     waiting.map((tell) => tell.text),
@@ -535,7 +518,7 @@ export function claimWaitingTells(stored: TellHistory, target: TellTarget, resum
     launch,
     session,
     tells: waiting.map((tell) => tell.id),
-    ...(resume && { resumeDigest: resumeDigest(message) }),
+    ...(resume && { resumeDigest: submissionDigest(message) }),
   });
   return { ref, marked, message };
 }

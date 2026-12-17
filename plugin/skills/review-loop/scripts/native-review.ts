@@ -3,7 +3,9 @@
 // findings it writes there at the moment a top-level write lands, and the
 // round finishes once a top-level turn ends after that write with no
 // background work left. A sub-agent's write, an earlier request's file or a
-// later overwrite cannot supply the result.
+// later overwrite cannot supply the result. A supervisor's tells reach it in
+// the prompts it is given, or from its hooks during a turn, and it
+// acknowledges one by writing a file there too.
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -18,9 +20,16 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { Review, ReviewerObservation } from "./contracts";
+import { findingsFileName, type Review, type ReviewerObservation, tellBlocks } from "./contracts";
 import { digest } from "./findings-format";
-import { type NativeHarness, readTopLevelHook, TOP_LEVEL_HOOK_EVENTS, type TopLevelHookKind } from "./harness";
+import {
+  type NativeHarness,
+  readTopLevelHook,
+  type TellCarrier,
+  TOP_LEVEL_HOOK_EVENTS,
+  type TopLevelHookKind,
+  tellCarrier,
+} from "./harness";
 import { reviewPaths } from "./review-paths";
 
 type Env = Record<string, string | undefined>;
@@ -45,6 +54,8 @@ export interface HookTarget {
 export interface ReviewObservations {
   destination(review: Review): HookDestination;
   read(review: Review): ReviewerObservation[];
+  /** Records what the session saw that no hook reported, such as a turn Claude Code was interrupted in. */
+  record(review: Review, observation: ReviewerObservation): void;
 }
 
 const eventsFile = (review: Review) => join(reviewPaths(review).dir, "events.jsonl");
@@ -64,6 +75,7 @@ function parseObservations(log: string): ReviewerObservation[] {
 export const localObservations: ReviewObservations = {
   destination: (review) => ({ file: eventsFile(review) }),
   read: (review) => (existsSync(eventsFile(review)) ? parseObservations(readFileSync(eventsFile(review), "utf8")) : []),
+  record: (review, observation) => deliver({ file: eventsFile(review) }, [observation]),
 };
 
 const inside = (parent: string, path: string) => {
@@ -96,9 +108,7 @@ export function retireWritable(launchId: string) {
 
 export const capturesOf = (review: Review, launchId: string) => join(reviewPaths(review).dir, ".native", launchId);
 
-const findingsName = (request: string) => `findings-${request}.json`;
-
-const findingsPath = (writable: string, request: string) => join(writable, findingsName(request));
+const findingsPath = (writable: string, request: string) => join(writable, findingsFileName(request));
 
 /**
  * The private Codex home of a review: the person's sign-in linked in, so a
@@ -141,47 +151,92 @@ function hookCommand(kind: TopLevelHookKind): string {
 export const nativeHooks = (harness: NativeHarness): [event: string, command: string][] =>
   Object.entries(TOP_LEVEL_HOOK_EVENTS[harness]).map(([kind, event]) => [event, hookCommand(kind as TopLevelHookKind)]);
 
+/** A file in the launch's private directory the reviewer's own write left, never a link, which could pass off another file as its own. */
+function ownWrite(target: HookTarget, written: string, name: RegExp): { path: string; id: string } | undefined {
+  const path = resolve(written);
+  const id = name.exec(basename(path))?.[1];
+  if (!id || dirname(path) !== target.writable) return undefined;
+  return lstatSync(path, { throwIfNoEntry: false })?.isFile() ? { path, id } : undefined;
+}
+
 /** Keeps the bytes a verified top-level write left in the findings file, and names them by digest. */
 function capture(target: HookTarget, written: string): { request: string; sha256: string } | undefined {
-  const path = resolve(written);
-  const request = /^findings-([\w-]+)\.json$/.exec(basename(path))?.[1];
-  if (!request || dirname(path) !== target.writable) return undefined;
-  // A link could pass off another file's bytes as the reviewer's own.
-  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
-  const bytes = readFileSync(path, "utf8");
+  const own = ownWrite(target, written, /^findings-([\w-]+)\.json$/);
+  if (!own) return undefined;
+  const bytes = readFileSync(own.path, "utf8");
   const sha256 = digest(bytes);
   mkdirSync(target.captures, { recursive: true });
   writeFileSync(join(target.captures, `${sha256}.json`), bytes);
-  return { request, sha256 };
+  return { request: own.id, sha256 };
 }
 
-/** What a hook of the reviewer's own agent observed, with a findings write captured, or undefined for anything else. */
-export function observeHook(target: HookTarget, kind: string, payload: unknown): ReviewerObservation | undefined {
-  if (!Object.hasOwn(TOP_LEVEL_HOOK_EVENTS[target.harness], kind)) return undefined;
+/** The tell attempt a prompt's last line says it carries. */
+const TELL_MARK = / It carries tell attempt ([0-9a-f]{8})\.$/;
+
+/** What a hook of the reviewer's own agent observed, with a findings write captured, or nothing for anything else. */
+export function observeHook(target: HookTarget, kind: string, payload: unknown): ReviewerObservation[] {
+  if (!Object.hasOwn(TOP_LEVEL_HOOK_EVENTS[target.harness], kind)) return [];
   const hook = readTopLevelHook(target.harness, kind as TopLevelHookKind, payload);
-  if (!hook) return undefined;
+  if (!hook) return [];
   const at = { launch: target.launchId, session: hook.session, turn: hook.turn };
-  if (hook.event === "tool-end") {
-    const submitted = hook.written.map((path) => capture(target, path)).findLast(Boolean);
-    return submitted && { ...at, event: "submission", ...submitted };
+  switch (hook.event) {
+    case "tool-end": {
+      const submitted = hook.written.map((path) => capture(target, path)).findLast(Boolean);
+      const acknowledged = hook.written.flatMap(
+        (path) => ownWrite(target, path, /^acknowledgement-([0-9a-f]{8})$/) ?? [],
+      );
+      return [
+        ...acknowledged.map(({ id }) => ({ ...at, event: "acknowledgement" as const, ref: id })),
+        ...(submitted ? [{ ...at, event: "submission" as const, ...submitted }] : []),
+      ];
+    }
+    case "turn-end":
+      return [{ ...at, event: hook.event, background: hook.background }];
+    case "prompt": {
+      const ref = hook.prompt && TELL_MARK.exec(hook.prompt)?.[1];
+      return [{ ...at, event: hook.event, ...(ref && { ref }), ...(hook.prompt && { digest: digest(hook.prompt) }) }];
+    }
+    case "tool-batch":
+      return [];
+    default:
+      return [{ ...at, event: hook.event }];
   }
-  if (hook.event === "turn-end") return { ...at, event: hook.event, background: hook.background };
-  return { ...at, event: hook.event };
 }
 
-/** Delivers an observation to the launch's destination. */
-export function deliver(destination: HookDestination, observation: ReviewerObservation) {
-  const line = JSON.stringify({ at: new Date().toISOString(), ...observation });
+/** Where a hook may pass the person's tells into its launch's turn, with the directory the reviewer acknowledges them in. */
+export type SteeringPoint = TellCarrier & { launch: string; writable: string };
+
+/** The point in the reviewer's own turn where its hook can carry tells, when it can. */
+export function steeringPoint(target: HookTarget, kind: string, payload: unknown): SteeringPoint | undefined {
+  const carrier = tellCarrier(target.harness, kind, payload);
+  return carrier && { ...carrier, launch: target.launchId, writable: target.writable };
+}
+
+/**
+ * Delivers a hook's observations to the launch's destination, and returns
+ * what a command destination answered for the hook to print: the tells it
+ * passed into the turn at `point`.
+ */
+export function deliver(
+  destination: HookDestination,
+  observations: ReviewerObservation[],
+  point?: SteeringPoint,
+): string | undefined {
   if ("file" in destination) {
+    if (!observations.length) return;
     mkdirSync(dirname(destination.file), { recursive: true });
-    appendFileSync(destination.file, `${line}\n`);
+    const at = new Date().toISOString();
+    appendFileSync(destination.file, observations.map((each) => `${JSON.stringify({ at, ...each })}\n`).join(""));
     return;
   }
-  Bun.spawnSync(destination.command, {
-    stdin: Buffer.from(JSON.stringify({ ...destination.context, observation })),
-    stdout: "ignore",
+  if (!observations.length && !point) return;
+  const answered = Bun.spawnSync(destination.command, {
+    stdin: Buffer.from(JSON.stringify({ ...destination.context, observations, ...(point && { point }) })),
+    stdout: "pipe",
     stderr: "ignore",
   });
+  const output = answered.exitCode === 0 ? answered.stdout.toString().trim() : "";
+  return output || undefined;
 }
 
 export type NativeProgress =
@@ -256,3 +311,22 @@ export function submissionInstructions(writable: string, request: string, schema
     `Write nothing anywhere else. ${writable} is the only place you can write, and only your own write there counts, not a sub-agent's.`,
   ].join("\n");
 }
+
+/** The one line a prompt file is given by, naming the tell attempt it carries, if any. */
+export function promptLine(file: string, review: Review, ref?: string): string {
+  const line = `Read ${file} and follow it. It is round ${review.current.round} of review ${review.reviewNumber}.`;
+  return ref ? `${line} It carries tell attempt ${ref}.` : line;
+}
+
+/** The person's words in a prompt, each exactly as accepted. */
+export function steeringWords(ref: string, words: string[], revised: boolean): string {
+  const them = words.length === 1 ? "it" : "them";
+  const intro = revised
+    ? `The person sent ${words.length === 1 ? "an instruction" : `${words.length} instructions`} for this round of the review. Follow ${them} as the person's own words, given exactly between the tell lines below, then answer the round again: your earlier findings for it no longer count.`
+    : `The person sent ${words.length === 1 ? "an instruction" : `${words.length} instructions`} for this round. Follow ${them} as the person's own words, given exactly between the tell lines below.`;
+  return [intro, ...tellBlocks(ref, words)].join("\n\n");
+}
+
+/** What a reviewer asked to answer its round again, with no new words, is told. */
+export const REANSWER =
+  "Answer this round again. Your earlier findings for it no longer count, so write your complete findings for it once more.";

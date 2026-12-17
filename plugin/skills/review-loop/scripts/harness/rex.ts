@@ -93,6 +93,9 @@ export function closePane(pane: string): string | undefined {
   if (result.exitCode !== 0 && result.exitCode !== TARGET_NOT_FOUND) return rexProblem(result);
 }
 
+/** The app each native harness reports its program status to Rex under. */
+export const PROGRAM_APP = { claude: "claude-code", codex: "codex" } as const;
+
 /** What a harness tells Rex about the pane's program: one record per app. */
 export function programStatus(pane: string, app: string, server?: string) {
   const result = rexCommand(["block", "call", "-b", pane, "program_status"], server);

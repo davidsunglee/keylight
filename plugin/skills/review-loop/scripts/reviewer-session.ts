@@ -22,8 +22,10 @@ import {
   HEADLESS,
   type HeadlessRun,
   openPane,
+  PROGRAM_APP,
   paneRunning,
   processAlive,
+  programStatus,
   REX_SESSION_VARS,
   startProcess,
   typeLine,
@@ -39,9 +41,12 @@ import {
   nativeProgress,
   openCodexHome,
   openWritable,
+  promptLine,
+  REANSWER,
   type ReviewObservations,
   retireNativeReview,
   retireWritable,
+  steeringWords,
   submissionInstructions,
   writablePath,
 } from "./native-review";
@@ -85,6 +90,19 @@ const CALLER_VARS = new RegExp(
 );
 
 export type SessionOutcome = { conversation: string; findings: string } | { problem: string; conversation?: string };
+
+/** Whether Rex has shown the program idle since `at`, as a turn that ended without a hook leaves it. */
+function quietSince(status: ReturnType<typeof programStatus>, at: string | undefined) {
+  const quiet = status?.state === "idle" || status?.state === "done";
+  return quiet && !!at && Date.parse(status?.updated_at ?? "") > Date.parse(at);
+}
+
+/** The person's tells claimed for a native reviewer's next prompt, and the line that gives it. */
+export interface Steered {
+  ref: string;
+  line: string;
+  words: string[];
+}
 
 export interface LaunchPlan {
   launchId: string;
@@ -367,6 +385,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
   const mode = reviewerMode(host.pane);
   const observations = host.observations ?? localObservations;
   const paneChecks = new Map<string, { at: number; running: boolean | { problem: string } }>();
+  const statusChecks = new Map<string, { at: number; status: ReturnType<typeof programStatus> }>();
 
   /** Restricted mode loads no user skills, so a Claude reviewer reads the code-review skill from its folder. */
   const claudeReviewSkill = join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills", "code-review");
@@ -422,6 +441,15 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     return running;
   }
 
+  /** What the reviewer's harness last told Rex about its program, asked at most every PANE_CHECK_MS. */
+  function reportedStatus(pane: string, app: string) {
+    const known = statusChecks.get(pane);
+    if (known && Date.now() - known.at < PANE_CHECK_MS) return known.status;
+    const status = programStatus(pane, app);
+    statusChecks.set(pane, { at: Date.now(), status });
+    return status;
+  }
+
   /** Where the harness keeps the review's conversations: a native Codex reviewer's are in its review's own home. */
   const conversationEnv = (review: Review) =>
     mode === "native" && review.reviewer.harness === "codex" ? { ...env, CODEX_HOME: codexHome(review, env) } : env;
@@ -456,21 +484,66 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     return { argv: ["env", ...[...new Set(unset)].flatMap((name) => ["-u", name]), ...assignments, ...argv.argv] };
   }
 
-  /** Writes the round's instructions where the reviewer can read them, and the one line that points it there. */
-  function roundLine(review: Review, writable: string): string {
-    const round = reviewPaths(review).round(review.current.round);
-    mkdirSync(round.dir, { recursive: true });
-    const file = join(round.dir, `prompt-${review.current.requestId}.md`);
-    const method = reviewMethod(review.reviewer.harness);
+  /** The prompt file of the round's current request, which the reviewer reads. */
+  const promptFile = (review: Review) =>
+    join(reviewPaths(review).round(review.current.round).dir, `prompt-${review.current.requestId}.md`);
+
+  /** Writes the current request's instructions where the reviewer can read them, and returns the line that points it there. */
+  function writePrompt(review: Review, parts: string[], writable: string, steered?: Steered): string {
+    const file = promptFile(review);
+    mkdirSync(dirname(file), { recursive: true });
     const instructions = submissionInstructions(writable, review.current.requestId, FINDINGS_SCHEMA);
-    writeFileSync(file, `${roundPrompt(review, method)}\n\n${instructions}\n`);
-    return `Read ${file} and follow it. It is round ${review.current.round} of review ${review.reviewNumber}.`;
+    writeFileSync(file, `${[...parts, instructions].join("\n\n")}\n`);
+    return steered?.line ?? promptLine(file, review);
+  }
+
+  /** The round's own instructions, with the person's words after them. */
+  function roundParts(review: Review, steered?: Steered) {
+    const opening = roundPrompt(review, reviewMethod(review.reviewer.harness));
+    return steered ? [opening, steeringWords(steered.ref, steered.words, false)] : [opening];
+  }
+
+  /**
+   * Whether the reviewer's own agent is idle in its pane: its last turn ended
+   * with nothing running, or was interrupted. Claude Code reports no
+   * interrupt, so a turn Rex shows idle since its last report is recorded as
+   * one.
+   */
+  function idle(review: Review, launch: ReviewerLaunch): boolean {
+    const last = lastTurnEvent(review, launch);
+    if (!last || last.event === "tell-continue") return false;
+    const status = launch.pane ? reportedStatus(launch.pane, PROGRAM_APP[review.reviewer.harness]) : undefined;
+    if (status?.state === "blocked") return false;
+    if (last.event === "interrupt" || (last.event === "turn-end" && last.background === 0)) return true;
+    if (!quietSince(status, last.at)) return false;
+    const { session, turn } = last;
+    observations.record(review, { launch: launch.launchId, session, turn, event: "interrupt" });
+    return true;
+  }
+
+  /** The launch's last observation that says where its conversation's turn stands. */
+  function lastTurnEvent(review: Review, launch: ReviewerLaunch) {
+    const session = launch.conversation ?? review.conversation;
+    return observations
+      .read(review)
+      .findLast(
+        (each) =>
+          each.launch === launch.launchId &&
+          each.session === session &&
+          each.event !== "submission" &&
+          each.event !== "acknowledgement",
+      );
   }
 
   /** Tells a reviewer kept open in its pane about the next round, as its harness takes a new message. */
-  function tellRound(review: Review, pane: string, line: string): string | undefined {
+  function tellRound(
+    review: Review,
+    pane: string,
+    line: string,
+    conversation = review.conversation,
+  ): string | undefined {
     if (review.reviewer.harness === "claude") return typeLine(pane, line);
-    const queued = Bun.spawnSync(["codex", "queue", "--thread", review.conversation ?? "", "--message", line], {
+    const queued = Bun.spawnSync(["codex", "queue", "--thread", conversation ?? "", "--message", line], {
       env: codexEnv(review),
       stdin: "ignore",
       stdout: "ignore",
@@ -482,6 +555,23 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
 
   return {
     mode,
+    idle,
+
+    /** The line a prompt for the round's current request is given by, naming the tell attempt it carries. */
+    promptLine: (review: Review, ref?: string) => promptLine(promptFile(review), review, ref),
+
+    /**
+     * Tells a reviewer kept open in its pane, idle, that its round's request
+     * was revised: the person's words when they wait for it, or only to answer
+     * the round again.
+     */
+    tell(review: Review, launch: ReviewerLaunch, steered?: Steered): string | undefined {
+      const writable = writablePath(launch.launchId).find(existsSync);
+      if (!writable || !launch.pane) return "its private directory or pane is gone";
+      const parts = steered ? [steeringWords(steered.ref, steered.words, true)] : [REANSWER];
+      const conversation = launch.conversation ?? review.conversation;
+      return tellRound(review, launch.pane, writePrompt(review, parts, writable, steered), conversation);
+    },
 
     /** Why the round cannot run now: a base, diff or checkout Git cannot vouch for, restrictions it cannot verify, or a missing review method. */
     preflight: (review: Review) => gitProblem(review.base) ?? reviewerProblem(review.reviewer.harness),
@@ -533,12 +623,13 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
      */
     async start(
       review: Review,
-      launch: { launchId: string; conversation?: Conversation; reuse?: string },
+      launch: { launchId: string; conversation?: Conversation; reuse?: string; steered?: Steered },
     ): Promise<{ pane: string; conversation?: string } | { problem: string }> {
-      const { launchId, reuse } = launch;
+      const { launchId, reuse, steered } = launch;
+      const parts = roundParts(review, steered);
       if (reuse) {
         const writable = writablePath(launchId).find(existsSync)!;
-        const problem = tellRound(review, reuse, roundLine(review, writable));
+        const problem = tellRound(review, reuse, writePrompt(review, parts, writable, steered));
         if (problem) return { problem: `The reviewer in pane ${reuse} could not be told about the round: ${problem}` };
         return { pane: reuse, conversation: review.conversation };
       }
@@ -554,7 +645,12 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
         captures: capturesOf(review, launchId),
         destination: observations.destination(review),
       };
-      const command = await nativeCommand(review, target, launch.conversation, roundLine(review, writable));
+      const command = await nativeCommand(
+        review,
+        target,
+        launch.conversation,
+        writePrompt(review, parts, writable, steered),
+      );
       const opened =
         "problem" in command
           ? command

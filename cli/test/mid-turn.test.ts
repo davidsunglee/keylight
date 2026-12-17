@@ -4,9 +4,19 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { recordHook } from "../hooks";
-import { logObservation, type TellTarget } from "../step-progress";
-import { acceptTell, claimSubmission, PANE, task } from "./step-progress-support";
+import { recordHook, recordReviewObservation } from "../hooks";
+import { type LiveTellTarget, logObservation } from "../step-progress";
+import {
+  acceptTell,
+  CAPACITY,
+  CONVERSATION,
+  claimSubmission,
+  LAUNCH,
+  PANE,
+  REVIEWED_STEP,
+  reviewedStep,
+  task,
+} from "./step-progress-support";
 import { eventReader, keylight, scopedEnv } from "./support";
 
 /**
@@ -21,7 +31,7 @@ function busyStep(harness: "claude" | "codex", step = "tdd") {
   const session = harness === "codex" ? "thread" : "s1";
   record.openStep(step, { harness, id: session }, { pane: PANE });
   const occurrence = record.step(step)!.occurrence!;
-  const target: TellTarget = { step: step, occurrence, session, pane: PANE, since, launch: "a" };
+  const target: LiveTellTarget = { step: step, occurrence, session, pane: PANE, since, launch: "a" };
   logObservation(demo.folder, step, { event: "launch", prompted: true, pane: PANE, occurrence, launch: "a", session });
   const env = {
     KEYLIGHT_HARNESS: harness,
@@ -495,5 +505,39 @@ describe("an uncertain Codex turn with two acknowledged batches", () => {
     stored.supervisor.tellDecisions = { tdd: `${a!.ref}:turn-end-uncertain` };
     writeFileSync(file, JSON.stringify(stored));
     expect(busy.reports()).toEqual([]);
+  });
+});
+
+describe("a mid-turn tell to a busy native reviewer", () => {
+  /** `keylight step event review` as the reviewer's hook runs it, for the review's harness. */
+  const reviewEvent = (folder: string, observations: object[], point?: object) => {
+    const payload = { folder, step: REVIEWED_STEP, observations, ...(point && { point }) };
+    const result = recordReviewObservation(JSON.stringify(payload));
+    if (typeof result === "string") throw new Error(result);
+    return result?.output;
+  };
+
+  test("passes after a top-level tool call and at one Stop, printed as the reviewer's harness reads hook output", () => {
+    using fx = reviewedStep();
+    const on = { launch: LAUNCH, session: CONVERSATION, turn: "r1" };
+    reviewEvent(fx.demo.folder, [{ ...on, event: "prompt" }]);
+    fx.tellReviewer("Look at the retries.");
+    const point = { ...on, writable: "/private/review", capacity: CAPACITY };
+    const tool = JSON.parse(reviewEvent(fx.demo.folder, [], { ...point, hook: "tool" })!);
+    expect(tool.hookSpecificOutput).toMatchObject({ hookEventName: "PostToolUse" });
+    expect(tool.hookSpecificOutput.additionalContext).toContain("Look at the retries.");
+    const ref = /tell attempt ([0-9a-f]{8})/.exec(tool.hookSpecificOutput.additionalContext)![1]!;
+    reviewEvent(fx.demo.folder, [{ ...on, event: "acknowledgement", ref }]);
+
+    fx.tellReviewer("And the timeouts.");
+    const ended = [{ ...on, event: "turn-end", background: 0 }];
+    const stop = JSON.parse(reviewEvent(fx.demo.folder, ended, { ...point, hook: "stop" })!);
+    expect(stop).toMatchObject({ decision: "block", reason: expect.stringContaining("And the timeouts.") });
+    expect(fx.tells().map(({ state }) => state)).toEqual(["ack received", "ack requested"]);
+    expect(reviewEvent(fx.demo.folder, ended, { ...point, hook: "stop" })).toBeUndefined();
+    expect(fx.tells().map(({ state }) => state)).toEqual(["turn ended", "uncertain"]);
+    expect(fx.tells()[1]).toMatchObject({
+      problem: expect.stringContaining("before the reviewer wrote its acknowledgement"),
+    });
   });
 });

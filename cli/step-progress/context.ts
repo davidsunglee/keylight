@@ -2,12 +2,13 @@
 // task record lent to the module, the step's event log, its configuration and
 // its evidence check.
 
-import type { ReviewsByBoundary } from "../../plugin/skills/review-loop/scripts/contracts";
+import type { Review, ReviewerObservation, ReviewsByBoundary } from "../../plugin/skills/review-loop/scripts/contracts";
 import { TaskError } from "../errors";
 import { missingEvidence, stepCwd } from "../evidence";
 import { lendChange, lendSnapshot, type RecordedRun, type TaskRecord } from "../record";
 import type { ResolvedStep, ResolvedWorkflow, Settings, Step } from "../settings";
-import { type LogRead, logReader } from "./log";
+import { type LogRead, logReader, reviewLogName, reviewObservationReader } from "./log";
+import { reconcileReviewerAttempts } from "./reviewer-tells";
 import {
   openedStep,
   recordedSession,
@@ -29,6 +30,8 @@ export interface StepOwner {
 export class StepContext {
   private readonly read: () => LogRead;
   private reconciled?: { size: number; events: number; attempts: number };
+  private readonly reviewReaders = new Map<string, () => ReviewerObservation[]>();
+  private reviewsReconciled?: string;
 
   constructor(
     private readonly owner: StepOwner,
@@ -52,6 +55,22 @@ export class StepContext {
   /** The step's log, parsed again only once it has grown. */
   log(): LogRead {
     return this.read();
+  }
+
+  /** What a review's native reviewer observed, from its own log, read again only once it has grown. */
+  reviewObservations(review: Review): ReviewerObservation[] {
+    const log = reviewLogName(review);
+    let read = this.reviewReaders.get(log);
+    if (!read) {
+      read = reviewObservationReader(this.folder, review);
+      this.reviewReaders.set(log, read);
+    }
+    return read();
+  }
+
+  /** Forgets the reader of a review that needs no more following. */
+  releaseReviewObservations(review: Review) {
+    this.reviewReaders.delete(reviewLogName(review));
   }
 
   /** This process's snapshot of the record. */
@@ -91,13 +110,18 @@ export class StepContext {
   }
 
   /**
-   * Folds what the log observed into the step's unended submission attempts,
-   * scanning only what it logged since the last time and writing only when
-   * something changed.
+   * Folds what the logs observed into the step's unended submission
+   * attempts: the step's own log for its session's, scanning only what it
+   * logged since the last time, and each review's log for its reviewer's.
+   * Writes only when something changed.
    */
   reconcile() {
+    this.reconcileReviewers();
     const attempts = this.progress().tellAttempts;
-    if (!attempts?.some((attempt) => attempt.step === this.name && !attempt.endedAt)) return;
+    if (
+      !attempts?.some((attempt) => attempt.step === this.name && !attempt.endedAt && attempt.reviewNumber === undefined)
+    )
+      return;
     const log = this.log();
     const last = this.reconciled;
     const sameAttempts = last?.attempts === attempts.length;
@@ -108,6 +132,25 @@ export class StepContext {
     if (!evidence.length) return;
     this.change(({ tellAttempts }) =>
       reconcileAttempts(tellAttempts, this.name, tellAttempts?.length === attempts.length ? evidence : log.events),
+    );
+  }
+
+  /** Reconciles the reviewer attempts once their reviews' logs, the reviews or the attempts changed. */
+  private reconcileReviewers() {
+    const stored = this.progress();
+    const unended = stored.tellAttempts?.filter(
+      (attempt) => attempt.step === this.name && attempt.reviewNumber !== undefined && !attempt.endedAt,
+    );
+    if (!unended?.length) return;
+    const reviews = Object.values(stored.reviews?.[this.name] ?? {});
+    const seen = JSON.stringify([
+      unended,
+      reviews.map((review) => review && [review.current.launch, review.pane, this.reviewObservations(review).length]),
+    ]);
+    if (seen === this.reviewsReconciled) return;
+    this.reviewsReconciled = seen;
+    this.change((current) =>
+      reconcileReviewerAttempts(current, this.name, (review) => this.reviewObservations(review)),
     );
   }
 }

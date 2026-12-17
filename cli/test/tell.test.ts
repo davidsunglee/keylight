@@ -563,6 +563,14 @@ ${words.join("\n\n")}`;
     expect((await keylight("step", "tell", "worktree", "hello")).stderr).toContain("code step");
     writeRecord(repo, { [step]: { harness: "codex", session: "thread" } });
     expect((await tell("finished")).stderr).toContain(`keylight step reopen --task demo ${step}`);
+
+    // A tell for a reviewer names the boundary of a review the open step started, and decides nothing.
+    writeRecord(repo, { research: { status: "open" } });
+    const reviewer = (...args: string[]) => keylight("step", "tell", "--reviewer", "implementation", ...args);
+    expect((await reviewer("research", "--dismiss", "aa")).stderr).toContain("optionally with --reviewer BOUNDARY");
+    expect((await reviewer("--", "research", "Check it.")).stderr).toContain(
+      "research has no review of implementation",
+    );
   });
 
   test("groups waiting tells at the foreground boundary and reports each finished turn", async () => {

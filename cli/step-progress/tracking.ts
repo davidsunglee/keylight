@@ -7,8 +7,8 @@ import type { ReviewsByBoundary } from "../../plugin/skills/review-loop/scripts/
 import type { StepContext } from "./context";
 import { deriveStepState, type StepDerivation } from "./derive";
 import { recordedStep, type StepSession, type StepState, type StoredProgress } from "./stored";
-import { type LiveTell, liveTell } from "./tell-transitions";
-import { reconcileAttempts } from "./tells";
+import { type TellReadiness, tellReadiness } from "./tell-transitions";
+import { reconcileAttempts, type TellAttempt } from "./tells";
 import { captureStepToken, type StepToken } from "./token";
 import { recordDerivedState, recordSession } from "./transitions";
 
@@ -26,7 +26,7 @@ interface OpenReviews {
 /** What the runner does next, with the state it reports, the live launch whose prompt reached its pane and the reviews it drives. */
 export type RunnerAction = { state: StepState; foreground?: Foreground; reviews?: OpenReviews } & (
   | { do: "wait" }
-  | { do: "submit-tell"; token: StepToken; live: LiveTell }
+  | { do: "submit-tell"; token: StepToken; live: TellReadiness }
   | { do: "conclude"; token: StepToken }
   /** Resume the recorded session in the occurrence read, with the waiting tells as its first message, the person's sending back, or nothing. */
   | {
@@ -99,7 +99,8 @@ export function track(ctx: StepContext, { sessionRunning }: { sessionRunning: bo
     ...(reviews && { reviews: { occurrence: current.occurrence!, byBoundary: reviews } }),
   };
   const queued = current?.queuedTell && !current.activeAttempt;
-  if (queued && sessionRunning) return { ...base, do: "submit-tell", token, live: liveTell(ctx, current, derived) };
+  if (queued && sessionRunning)
+    return { ...base, do: "submit-tell", token, live: tellReadiness(ctx, current, derived) };
   if (derived.state.is === "problem") return { ...base, do: "stop", problem: derived.state.problem };
   if (derived.conclude) return { ...base, do: "conclude", token };
   const unattended =
@@ -113,15 +114,19 @@ export function track(ctx: StepContext, { sessionRunning }: { sessionRunning: bo
   return { ...base, do: "wait" };
 }
 
-/** The submission attempts of a runner that has gone: what its log observed, and lost for the rest. */
-function loseUnendedAttempts(ctx: StepContext) {
+/**
+ * The attempts in the session launches of a runner that has gone: what the
+ * step's log observed, and lost for the rest. A reviewer's attempts are left
+ * to its review's log, since its pane outlives the runner.
+ */
+function reconcileLostLaunch(ctx: StepContext) {
   const { name } = ctx;
-  if (!ctx.progress().tellAttempts?.some((attempt) => attempt.step === name && !attempt.endedAt)) return;
+  const inLost = (attempt: TellAttempt) =>
+    attempt.step === name && attempt.reviewNumber === undefined && !attempt.endedAt;
+  if (!ctx.progress().tellAttempts?.some(inLost)) return;
   ctx.change((stored: StoredProgress) => {
     reconcileAttempts(stored.tellAttempts, name, ctx.log().events);
-    for (const attempt of stored.tellAttempts ?? []) {
-      if (attempt.step === name && !attempt.endedAt) attempt.lostLaunch = true;
-    }
+    for (const attempt of stored.tellAttempts ?? []) if (inLost(attempt)) attempt.lostLaunch = true;
   });
 }
 
@@ -134,7 +139,7 @@ function loseUnendedAttempts(ctx: StepContext) {
  */
 export function recover(ctx: StepContext, { fresh, resumeId }: { fresh: boolean; resumeId?: string }): RunnerStart {
   ctx.record.reload();
-  loseUnendedAttempts(ctx);
+  reconcileLostLaunch(ctx);
   const previous = fresh ? undefined : recordedStep(ctx.progress(), ctx.name);
   const continuing = previous?.status === "open";
   if (!continuing) return { continuing, do: "launch" };

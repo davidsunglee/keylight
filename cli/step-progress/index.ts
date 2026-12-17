@@ -11,10 +11,10 @@ export {
 } from "./log";
 export { acknowledgeAttempt, passToTurn, type TurnHook } from "./mid-turn";
 export type { StepCondition } from "./questions";
-export { logReviewObservation } from "./reviews";
+export { logReviewObservations, type ReviewerReport, type ReviewerTellRoute } from "./reviews";
 export { type AnswerOutcome, openedStep, type RecordedSession, type StepState } from "./stored";
 export { type TaskStep, type TaskSteps, taskSteps } from "./task-steps";
-export { type LiveTell, matchSubmission } from "./tell-transitions";
-export type { TellReceipt, TellTarget } from "./tells";
+export { matchSubmission, type TellReadiness } from "./tell-transitions";
+export type { LiveTellTarget, TellReceipt } from "./tells";
 export type { StepToken } from "./token";
 export { PASS_INTERVAL_MS, type RunnerAction } from "./tracking";

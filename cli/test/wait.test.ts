@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSettings } from "../settings";
-import type { StepState, TellTarget } from "../step-progress";
+import type { LiveTellTarget, StepState } from "../step-progress";
 import { taskCondition } from "../wait";
 import { done, type RecordWithSteps, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
 import { stillPending } from "./supervised-support";
@@ -33,17 +33,17 @@ function hold(record: RecordWithSteps, name: string) {
 }
 
 /** Accepts a tell for the live session `target`, as `keylight step tell` does once its harness is ready. */
-function acceptTell(record: RecordWithSteps, target: TellTarget, words: string) {
+function acceptTell(record: RecordWithSteps, target: LiveTellTarget, words: string) {
   const step = record.progress(target.step);
-  const route = step.tellTarget();
+  const route = step.resolveTellRoute();
   if (route.via !== "live") throw new Error(`${target.step} would resume`);
   return step.acceptTell(route.token, words, target);
 }
 
 /** Claims the waiting tells for `target`, as the runner does once the session is idle. */
-function claimSubmission(record: RecordWithSteps, target: TellTarget) {
+function claimSubmission(record: RecordWithSteps, target: LiveTellTarget) {
   const step = record.progress(target.step);
-  return step.claimSubmission(step.tellTarget().token, target);
+  return step.claimSubmission(step.resolveTellRoute().token, target);
 }
 
 function conditionOf(repo: TempRepo, alive: (pane: string) => boolean) {

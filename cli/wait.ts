@@ -223,26 +223,38 @@ function reportPermission(
   }
 }
 
+/** Who a tell attempt went to, as a report names it: the step's session, or its reviewer of a numbered review. */
+function recipientOf({ step, reviewNumber, boundary }: NonNullable<ReturnType<TaskSteps["nextTellReport"]>>) {
+  if (reviewNumber === undefined) return { who: step, whose: `${step}'s`, review: "" };
+  const who = `${step}'s ${boundary ?? "closed"} reviewer`;
+  return { who, whose: `${who}'s`, review: ` Review ${reviewNumber}.` };
+}
+
 function reportTell(steps: TaskSteps, waiter: Waiter, attempt: NonNullable<ReturnType<TaskSteps["nextTellReport"]>>) {
-  const { ref, step, tells, outcome, turnOutcome, problem, hook } = attempt;
+  const { ref, tells, outcome, turnOutcome, problem, hook } = attempt;
   const claim = steps.claimTellReport(waiter, ref, outcome);
   if (!claim) return null;
   const fresh = claim.freshAnswer;
+  const { who, whose, review } = recipientOf(attempt);
+  const reviewer = attempt.reviewNumber !== undefined;
   let delivered = false;
   try {
     const interrupted = !!hook && (turnOutcome === "aborted" || turnOutcome === "interrupted");
+    const afterInterrupt = reviewer
+      ? "The reviewer is asked to answer its round again once it is idle."
+      : "The step needs a fresh delivery, or the person can finish it explicitly.";
     const lines = {
-      "ack-received": `${step} acknowledged mid-turn tell attempt ${ref} in turn ${attempt.turn}. The wait reports how that turn ends.`,
+      "ack-received": `${who} acknowledged mid-turn tell attempt ${ref} in turn ${attempt.turn}. The wait reports how that turn ends.`,
       "turn-ended": interrupted
-        ? `${step}'s turn for tell attempt ${ref} was interrupted. The step needs a fresh delivery, or the person can finish it explicitly.`
-        : `${step}'s turn for tell attempt ${ref} ended.`,
-      "turn-end-uncertain": `${step}'s original tell attempt ${ref} reached turn ${attempt.turn}, whose end is uncertain.`,
-      following: `${step}'s original tell attempt ${ref} reached turn ${attempt.turn}. Following that turn.`,
-      uncertain: `The outcome of ${step}'s tell attempt ${ref} is uncertain${hook && problem ? `: ${problem}` : ""}.`,
-      failed: `Submission of ${step}'s tell attempt ${ref} failed.`,
+        ? `${whose} turn for tell attempt ${ref} was interrupted. ${afterInterrupt}`
+        : `${whose} turn for tell attempt ${ref} ended.`,
+      "turn-end-uncertain": `${whose} original tell attempt ${ref} reached turn ${attempt.turn}, whose end is uncertain.`,
+      following: `${whose} original tell attempt ${ref} reached turn ${attempt.turn}. Following that turn.`,
+      uncertain: `The outcome of ${whose} tell attempt ${ref} is uncertain${(hook || reviewer) && problem ? `: ${problem}` : ""}.`,
+      failed: `Submission of ${whose} tell attempt ${ref} failed.`,
     };
     const choice = claim.choice;
-    const line = [`${lines[outcome]} Tells: ${tells.join(", ")}.`, ...(choice?.words ?? [])].join("\n");
+    const line = [`${lines[outcome]}${review} Tells: ${tells.join(", ")}.`, ...(choice?.words ?? [])].join("\n");
     const choose = choice ? `Ask the person whether to resend or dismiss tell attempt ${choice.ref}.` : undefined;
     delivered = sendReport({
       line: fresh ? `${line} Ask the person for a fresh completion decision.` : line,
