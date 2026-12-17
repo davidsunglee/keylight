@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { ReviewAct, ReviewerLaunch } from "../cli/test/fakes/reviewer";
 import { git, tempDir } from "../cli/test/support";
@@ -73,7 +73,7 @@ function reviewFixture() {
     `#!/bin/sh
 case "$1" in
   */check-system-rules.sh) exec /bin/sh "$1" "$FIXTURE_SYSTEM_CONFIG" ;;
-  */check-managed-settings.sh) exec /bin/sh "$1" "$FIXTURE_CLAUDE_MANAGED" ;;
+  */check-managed-settings.sh) exec /bin/sh "$1" "$FIXTURE_CLAUDE_MANAGED" "$FIXTURE_MANAGED_PREFERENCES" ;;
   *) exec /bin/sh "$@" ;;
 esac
 `,
@@ -91,6 +91,7 @@ esac
     CLAUDE_CONFIG_DIR: at("claude-home"),
     FIXTURE_SYSTEM_CONFIG: at("system", "codex"),
     FIXTURE_CLAUDE_MANAGED: at("system", "claude"),
+    FIXTURE_MANAGED_PREFERENCES: at("system", "preferences"),
     XDG_STATE_HOME: at("state"),
   };
   const reviews = at("task", "reviews");
@@ -322,6 +323,11 @@ describe("a numbered round", () => {
     expect(await runRound(fx, { prompt: path, round: 2, reviewer: CLAUDE })).toMatchObject({
       problem: expect.stringContaining("reported conversation someone-else"),
     });
+    published(await runRound(fx, { prompt: path, round: 2, reviewer: CLAUDE }));
+    const [first, refused, retried] = fx.launches().map((launch) => launch.argv);
+    const session = first![first!.indexOf("--session-id") + 1];
+    expect(refused![refused!.indexOf("--resume") + 1]).toBe(session);
+    expect(retried![retried!.indexOf("--resume") + 1]).toBe(session);
   }, 30000);
 
   test("refuses to launch a reviewer whose restrictions cannot be verified", async () => {
@@ -347,6 +353,18 @@ describe("a numbered round", () => {
     expect(fx.launches()).toEqual([]);
 
     rmSync(join(fx.env.FIXTURE_CLAUDE_MANAGED!, "managed-settings.json"));
+    const preferences = fx.env.FIXTURE_MANAGED_PREFERENCES!;
+    for (const profile of [preferences, join(preferences, userInfo().username)]) {
+      const plist = join(profile, "com.anthropic.claudecode.plist");
+      mkdirSync(profile, { recursive: true });
+      writeFileSync(plist, "");
+      expect(
+        await runRound(fx, { boundary: "phase-2", prompt: claudePrompt, round: 1, reviewer: CLAUDE }),
+      ).toMatchObject({ problem: expect.stringContaining("applies managed settings at") });
+      rmSync(plist);
+    }
+    expect(fx.launches()).toEqual([]);
+
     fx.plan({ claude: [{ verdict: "clean" }] });
     published(await runRound(fx, { boundary: "phase-2", prompt: claudePrompt, round: 1, reviewer: CLAUDE }));
 
@@ -605,6 +623,9 @@ describe("review rules", () => {
       review: { reviewNumber: 2, current: { round: 1 } },
     });
     expect(lifecycle.requestRound(ask())).toEqual({ refused: "review 1 of phase-1 was superseded by review 2." });
+    expect(lifecycle.requestRound(ask({ boundary: "phase-2", prompt: "/t/reviews/01-x.md" }))).toMatchObject({
+      refused: expect.stringContaining("Review 1 already covers phase-1"),
+    });
   });
 
   test("a review keeps the reviewer it was pinned to", () => {

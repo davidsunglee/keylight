@@ -86,7 +86,10 @@ function reserve(reviews: ReviewsByBoundary, request: RoundRequest, previous: Re
       refused: `${named(previous)} is still open at round ${previous.current.round}. Finish it before starting review ${reviewNumber}.`,
     };
   const taken = Object.values(reviews).find(
-    (review) => review?.reviewNumber === reviewNumber && review.boundary !== boundary,
+    (review) =>
+      review &&
+      review.boundary !== boundary &&
+      (review.reviewNumber === reviewNumber || review.superseded?.includes(reviewNumber)),
   );
   if (taken) return { refused: `Review ${reviewNumber} already covers ${taken.boundary}. Use the next prompt number.` };
   if (round !== 1) return { refused: `${named(request)} has not started. Request round 1.` };
@@ -99,6 +102,7 @@ function reserve(reviews: ReviewsByBoundary, request: RoundRequest, previous: Re
     base: request.base.commit,
     reviewer: request.reviewer,
     current: { round: 1, requestId: request.requestId },
+    ...(previous && { superseded: [...(previous.superseded ?? []), previous.reviewNumber] }),
   };
   reviews[boundary] = review;
   return { review };

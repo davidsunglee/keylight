@@ -87,8 +87,9 @@ function roundRequest(values: Values) {
 function changedWhileWaiting(review: Review, next: Review | undefined, waitedOn: string | undefined) {
   if (next?.reviewNumber !== review.reviewNumber || next.current.round !== review.current.round)
     return `Review ${review.reviewNumber} moved past round ${review.current.round} while this command waited.`;
-  const { launch, accepted, problem } = next.current;
-  if (waitedOn && !launch && !accepted && problem) return problem;
+  // A lost conversation is left to the next pass, which reports it as lost.
+  const { launch, accepted, lost, problem } = next.current;
+  if (waitedOn && !launch && !accepted && !lost && problem) return problem;
 }
 
 /** Drives the round until it is published or fails, waiting while another process works on it. */
