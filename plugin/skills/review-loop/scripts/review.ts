@@ -74,6 +74,9 @@ async function forward(argv: string[]): Promise<number> {
     stdout: "inherit",
     stderr: "pipe",
   });
+  // Keylight ends the round's reviewer on its own interruption, so a signal meant for this command goes to it.
+  const relay = (signal: NodeJS.Signals) => child.kill(signal);
+  process.on("SIGINT", relay).on("SIGTERM", relay);
   let said = "";
   const decoder = new TextDecoder();
   for await (const chunk of child.stderr) {
