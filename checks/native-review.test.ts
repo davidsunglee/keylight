@@ -119,6 +119,19 @@ async function nativeRound(
 
 const reviewOf = (prompt: string): Review => standaloneStore(dirname(prompt)).read()["phase-1"]!;
 
+/**
+ * Runs round 1 with Rex going down once the driver has seen the pane run, the
+ * reviewer answering only then, and returns the review's prompt.
+ */
+async function roundRexCannotClose(fx: Fixture) {
+  rexPlan(fx, { query: [{ run: `touch '${fx.at("rex", "down")}' '${join(fx.fake, "cues", "answer")}'` }] });
+  const prompt = fx.prompt("01-review-prompt-phase-1.md");
+  expect(await nativeRound(fx, prompt, 1, CLAUDE)).toMatchObject({
+    problem: expect.stringContaining("Rex could not close the reviewer's pane"),
+  });
+  return prompt;
+}
+
 const settingsOf = (launch: NativeLaunch) =>
   JSON.parse(launch.argv[launch.argv.indexOf("--settings") + 1]!) as {
     permissions: { allow: string[]; additionalDirectories: string[] };
@@ -336,12 +349,7 @@ describe("a native reviewer", () => {
   test("a clean review whose pane Rex cannot close keeps it and its directory until a retry closes them, and is not superseded first", async () => {
     using fx = nativeFixture();
     fx.plan({ claude: [{ verdict: "clean", awaitCue: "answer" }] });
-    // Rex goes down once the driver has seen the pane run, and the reviewer then answers.
-    rexPlan(fx, { query: [{ run: `touch '${fx.at("rex", "down")}' '${join(fx.fake, "cues", "answer")}'` }] });
-    const prompt = fx.prompt("01-review-prompt-phase-1.md");
-    expect(await nativeRound(fx, prompt, 1, CLAUDE)).toMatchObject({
-      problem: expect.stringContaining("Rex could not close the reviewer's pane"),
-    });
+    const prompt = await roundRexCannotClose(fx);
     const { pane } = reviewOf(prompt);
     expect(pane).toBeDefined();
     expect(writablePath(pane!.launchId).some(existsSync)).toBe(true);
@@ -364,6 +372,22 @@ describe("a native reviewer", () => {
     expect(fx.closed()).toEqual([pane!.pane]);
     expect(reviewOf(prompt).pane).toBeUndefined();
     expect(writablePath(pane!.launchId).some(existsSync)).toBe(false);
+  }, 30000);
+
+  test("invalid findings whose pane Rex cannot close leave it for the retry to close, which resumes the conversation in a new pane", async () => {
+    using fx = nativeFixture();
+    fx.plan({ claude: [{ findings: "not json", awaitCue: "answer" }, { verdict: "clean" }] });
+    const prompt = await roundRexCannotClose(fx);
+    const { pane, conversation } = reviewOf(prompt);
+    expect(pane).toBeDefined();
+
+    rmSync(fx.at("rex", "down"));
+    published(await nativeRound(fx, prompt, 1, CLAUDE));
+    expect(fx.closed()[0]).toBe(pane!.pane);
+    expect(fx.splits()).toHaveLength(2);
+    const resumed = fx.launches()[1]!.argv;
+    expect(resumed[resumed.indexOf("--resume") + 1]).toBe(conversation!);
+    expect(fx.rounds()).toHaveLength(2);
   }, 30000);
 
   test("a checkout with Codex command rules, or a review begun outside Rex, is refused with nothing changed", async () => {

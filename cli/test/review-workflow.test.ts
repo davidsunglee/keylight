@@ -534,6 +534,53 @@ describe.serial("a workflow review in Rex", () => {
     }, "the runner to close the clean reviewer's pane");
   }, 30000);
 
+  test("under supervision a clean round whose pane Rex cannot close holds the waiting command and the step's evidence until the runner closes it", async () => {
+    using fx = openImplementation("", undefined, { pane: CALLER, supervised: true });
+    using rex = fakeRex(fx.repo.home);
+    fx.harness.review({ codex: [{ verdict: "clean", awaitCue: "answer" }] });
+    const cues = join(process.env.FAKE_HARNESS_DIR!, "reviewer", "cues");
+    // Rex goes down once the runner has seen the pane run, and the reviewer then answers.
+    rex.plan(
+      [],
+      [{ run: `mkdir -p '${cues}' && touch '${join(process.env.FAKE_REX_DIR!, "down")}' '${join(cues, "answer")}'` }],
+    );
+    appendEvent(fx.folder, STEP, { event: "launch", occurrence: fx.occurrence, launch: "L1", prompted: true });
+    using _launch = scopedEnv({ KEYLIGHT_STEP_LAUNCH: "L1" });
+    const step = taskSteps(TaskRecord.open(fx.folder)!, {
+      task: "demo",
+      settings: loadSettings(fx.repo.configDir),
+    }).step(STEP);
+    const drive = reviewDriver(step, CALLER, process.env);
+    const pass = () => {
+      const { reviews } = step.track({ sessionRunning: true });
+      if (reviews) drive(reviews.occurrence, reviews.byBoundary);
+    };
+    let done = false;
+    const waiting = fx.round(fx.prompt(), 1);
+    void waiting.then(() => {
+      done = true;
+    });
+    await eventually(() => {
+      pass();
+      return storedReviews(fx.repo).implementation?.current.accepted;
+    }, "the clean round to be accepted");
+    for (let i = 0; i < 15; i++) {
+      pass();
+      await Bun.sleep(100);
+    }
+    expect(done).toBe(false);
+    expect(fx.evidence()).toContain("its reviewer's pane");
+
+    rex.down(false);
+    while (!done) {
+      pass();
+      await Bun.sleep(100);
+    }
+    expect(await waiting).toMatchObject({ code: 0 });
+    expect(storedReviews(fx.repo).implementation?.pane).toBeUndefined();
+    expect(fx.evidence()).toBe("clean");
+  }, 30000);
+
   test("under supervision a round the runner cannot start reports why to the waiting command, and one with no pane is refused", async () => {
     using fx = openImplementation("", undefined, { pane: CALLER, supervised: true });
     using rex = fakeRex(fx.repo.home);

@@ -206,7 +206,7 @@ function recordProcess(reviews: ReviewsByBoundary, ref: LaunchRef, started: Star
   if (started.pid !== undefined) owned.launch.process = started.pid;
   if (started.pane) {
     owned.launch.pane = started.pane;
-    owned.review.pane = { launchId: ref.launchId, pane: started.pane };
+    owned.review.pane = { launchId: ref.launchId, pane: started.pane, round: owned.review.current.round };
   }
   if (started.conversation) owned.launch.conversation = started.conversation;
 }

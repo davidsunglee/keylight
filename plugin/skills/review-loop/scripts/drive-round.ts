@@ -188,12 +188,19 @@ export async function driveRound(review: Review, work: RoundWork): Promise<Round
 
 /**
  * Where the round stands for a caller that waits while another process
- * drives it: the accepted result, published if need be, or the lost
- * conversation. Anything else is still to come.
+ * drives it: the accepted result, published if need be, once a clean
+ * reviewer's pane is closed, or the lost conversation. Anything else is
+ * still to come.
  */
 export function awaitRound(review: Review): RoundOutcome {
-  const { current } = review;
-  if (current.accepted) return publishFindings(review, current.accepted);
+  const { current, pane } = review;
+  if (current.accepted) {
+    const publication = publishFindings(review, current.accepted);
+    if (!("published" in publication) || publication.verdict !== "clean" || !pane) return publication;
+    return {
+      waiting: `The implementation runner closes the reviewer's pane ${pane.pane} of review ${review.reviewNumber}, which is clean at round ${current.round}.`,
+    };
+  }
   if (current.lost) return { problem: lostConversation(review), lost: true };
   return { waiting: `The implementation runner drives round ${current.round} of review ${review.reviewNumber}.` };
 }

@@ -510,10 +510,16 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       return provider.namesConversation ? { conversation: { start: crypto.randomUUID() } } : {};
     },
 
-    /** The review's pane, when its reviewer is still open there to take the next round. */
+    /**
+     * The review's pane, when its reviewer is still open there to take the
+     * next round. A pane that already took the current round failed it, and
+     * its launch's log still holds that attempt's submission for the same
+     * request, so the retry needs a new launch.
+     */
     reusablePane(review: Review): { launchId: string; pane: string } | { problem: string } | undefined {
       const kept = review.pane;
-      if (!kept || !review.conversation || !writablePath(kept.launchId).some(existsSync)) return undefined;
+      if (!kept || kept.round === review.current.round) return undefined;
+      if (!review.conversation || !writablePath(kept.launchId).some(existsSync)) return undefined;
       const running = paneState(kept.pane);
       if (typeof running === "object")
         return { problem: `Rex cannot say whether the reviewer's pane ${kept.pane} runs: ${running.problem}` };
