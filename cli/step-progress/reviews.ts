@@ -10,6 +10,8 @@ import type {
   ReviewerObservation,
   ReviewStore,
   ReviewsByBoundary,
+  StagedFindings,
+  SteeringObstacle,
 } from "../../plugin/skills/review-loop/scripts/contracts";
 import { reviewLifecycle } from "../../plugin/skills/review-loop/scripts/lifecycle";
 import { TaskError } from "../errors";
@@ -20,7 +22,8 @@ import { appendReviewObservation, type LogRead, reviewObservationReader } from "
 import { acknowledgeReviewerAttempt, openReviewerTurn, passToReviewer, type ReviewerTurnHook } from "./mid-turn";
 import { reconcileReviewerAttempts, reviewerSteering } from "./reviewer-tells";
 import { now, type StoredProgress } from "./stored";
-import { awaitingResend, type TellRecipient, unclaimedTells, unsettledAttempts } from "./tell-state";
+import { awaitingResend, recipientAttempts, type TellRecipient, unclaimedTells, unsettledAttempts } from "./tell-state";
+import { acknowledgedLater, awaitsDecision, type TellAttempt } from "./tells";
 
 /** The session asking for a review under supervision: its launch and harness session, which must be the step's live ones. */
 export interface ReviewCaller {
@@ -66,8 +69,11 @@ export function stepReviews(ctx: StepContext, occurrence: string, caller?: Revie
         const reviews = stored.reviews?.[name] ?? {};
         const before = JSON.stringify([reviews, stored.tellAttempts]);
         reconcileReviewerAttempts(stored, name, (review) => ctx.reviewObservations(review));
+        const session = { step: name, occurrence };
         decided = {
-          result: apply(reviews, (review) => steeringUnreached(stored, { step: name, occurrence }, review)) as T,
+          result: apply(reviews, (review, staged) =>
+            steeringObstacle(stored, session, review, staged, ctx.reviewObservations(review)),
+          ) as T,
         };
         if (JSON.stringify([reviews, stored.tellAttempts]) === before) return false;
         stored.reviews = { ...stored.reviews, [name]: reviews };
@@ -125,18 +131,69 @@ export const sameReviewEvidence = (a: ReviewsByBoundary | undefined, b: ReviewsB
   evidenceOf(a) === evidenceOf(b);
 
 /**
- * Whether the person's steering for the review has yet to reach its
- * reviewer: a tell no attempt claimed, a resend not yet made, or an attempt
- * with no turn that started on it and no acknowledgement. Findings accepted
- * now could not have followed it.
+ * What the person's steering for the review means for accepting `staged`.
+ * It has yet to reach the reviewer, so the findings could not have followed
+ * it, while a tell no attempt claimed or a resend not yet made waits, while
+ * an attempt has no turn that started on it and no acknowledgement, or when
+ * the findings came before an acknowledgement written in a later turn than
+ * its tell was passed into. An attempt whose uncertain receipt awaits the
+ * person's decision instead holds findings the reviewer wrote after that
+ * attempt's turn, so the reviewer answers again at most once for it.
  */
-function steeringUnreached(stored: StoredProgress, session: TellRecipient, review: Review) {
+function steeringObstacle(
+  stored: StoredProgress,
+  session: TellRecipient,
+  review: Review,
+  staged: StagedFindings,
+  observations: ReviewerObservation[],
+): SteeringObstacle | undefined {
   const recipient = { ...session, reviewNumber: review.reviewNumber };
-  if (unclaimedTells(stored, recipient).length) return true;
-  return unsettledAttempts(stored, recipient).some(
-    (attempt) => awaitingResend(attempt) || (!attempt.turn && !attempt.acknowledgedAt),
-  );
+  const unreached = { unreached: true as const };
+  if (unclaimedTells(stored, recipient).length) return unreached;
+  const submitted = submissionOf(observations, review, staged);
+  const before = (attempt: TellAttempt) => !submitted || submitted.index < acknowledgementIndex(observations, attempt);
+  if (recipientAttempts(stored, recipient).some((attempt) => acknowledgedLater(attempt) && before(attempt)))
+    return unreached;
+  let awaiting: string | undefined;
+  for (const attempt of unsettledAttempts(stored, recipient)) {
+    if (awaitingResend(attempt)) return unreached;
+    if (attempt.turn || attempt.acknowledgedAt) continue;
+    if (!awaitsDecision(attempt) || !submitted || !answeredSince(submitted, attempt)) return unreached;
+    awaiting ??= attempt.ref;
+  }
+  return awaiting ? { awaiting } : undefined;
 }
+
+/** The launch's last write of the staged findings, by its place in the review's log. */
+function submissionOf(observations: ReviewerObservation[], review: Review, staged: StagedFindings) {
+  const launch = review.current.launch?.launchId;
+  const index = observations.findLastIndex(
+    (each) =>
+      each.launch === launch &&
+      each.event === "submission" &&
+      each.request === staged.requestId &&
+      each.sha256 === staged.sha256,
+  );
+  const written = observations[index];
+  return written ? { index, turn: written.turn, at: written.at ?? "" } : undefined;
+}
+
+/** Where the review's log holds the acknowledgement that settled `attempt`; past its end if nowhere. */
+function acknowledgementIndex(observations: ReviewerObservation[], attempt: TellAttempt) {
+  const index = observations.findIndex(
+    (each) =>
+      each.event === "acknowledgement" &&
+      each.ref === attempt.ref &&
+      each.launch === attempt.launch &&
+      each.session === attempt.session &&
+      each.turn === attempt.turn,
+  );
+  return index === -1 ? observations.length : index;
+}
+
+/** Whether findings were written after the attempt was claimed, outside the turn it was passed into. */
+const answeredSince = (submitted: { turn: string; at: string }, attempt: TellAttempt) =>
+  !!attempt.at && submitted.at > attempt.at && submitted.turn !== attempt.target;
 
 /** What a tell for a numbered review's reviewer was read to reach: the review as read and, while a round runs in a pane, its launch. */
 export interface ReviewerTellRoute {

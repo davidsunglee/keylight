@@ -5,7 +5,7 @@
 // pass and followed in later ones, so a pass never waits on the reviewer.
 import type { Review, ReviewerLaunch } from "./contracts";
 import { type Publication, publishFindings, stageFindings } from "./findings";
-import { type LaunchRef, lostConversation, type ReviewLifecycle } from "./lifecycle";
+import { awaitingDecision, type LaunchRef, lostConversation, type ReviewLifecycle } from "./lifecycle";
 import type { Conversation, ReviewerSession, Steered } from "./reviewer-session";
 
 /** A prompt to a native reviewer's conversation, which can carry the tells waiting for it. */
@@ -95,8 +95,9 @@ function finish(
     conversation: run.conversation,
     ...staged,
   });
-  // A revised request is the same round's work, which the reviewer is told next.
-  if ("refused" in accepted) return accepted.revised ? { waiting: accepted.refused } : { problem: accepted.refused };
+  // A revised request is the same round's work, which the reviewer is told next; a held answer waits for the person.
+  if ("refused" in accepted)
+    return accepted.revised || accepted.held ? { waiting: accepted.refused } : { problem: accepted.refused };
   return closeIfClean(accepted.review, work, publishFindings(accepted.review, staged.staged));
 }
 
@@ -308,8 +309,8 @@ export async function driveRound(review: Review, work: RoundWork): Promise<Round
 /**
  * Where the round stands for a caller that waits while another process
  * drives it: the accepted result, published if need be, once a clean
- * reviewer's pane is closed, or the lost conversation. Anything else is
- * still to come.
+ * reviewer's pane is closed, the lost conversation, or the person's decision
+ * the reviewer's answer waits for. Anything else is still to come.
  */
 export function awaitRound(review: Review): RoundOutcome {
   const { current, pane } = review;
@@ -321,5 +322,6 @@ export function awaitRound(review: Review): RoundOutcome {
     };
   }
   if (current.lost) return { problem: lostConversation(review), lost: true };
+  if (current.awaitingDecision) return { waiting: awaitingDecision(review, current.awaitingDecision) };
   return { waiting: `The implementation runner drives round ${current.round} of review ${review.reviewNumber}.` };
 }

@@ -109,14 +109,16 @@ async function followRound(
   drives: boolean,
 ): Promise<number> {
   const advance = drives ? (current: Review) => driveRound(current, work) : awaitRound;
-  for (let pass = 0; ; pass++) {
+  let said: string | undefined;
+  for (;;) {
     const outcome = await advance(review);
     if ("published" in outcome) {
       console.log(outcome.published);
       return 0;
     }
     if ("problem" in outcome) return fail(outcome.problem, "lost" in outcome ? LOST : 1);
-    if (pass === 0) console.error(`${outcome.waiting} Waiting for it to finish.`);
+    if (outcome.waiting !== said) console.error(`${outcome.waiting} Waiting for it to finish.`);
+    said = outcome.waiting;
     await Bun.sleep(WAIT_MS);
     if (work.signal?.aborted) return fail("The review was interrupted while waiting.");
     const next = read();
