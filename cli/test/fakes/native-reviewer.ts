@@ -2,10 +2,8 @@
 // hook target: an interactive session in a pane that stays open between
 // rounds. Each round starts from a line naming the round's instructions, or
 // a reminder naming the findings file itself (its opening argument, then a
-// line typed into the pane for Claude Code or a message queued under
-// CODEX_HOME for Codex), takes the next act of its
-// program's plan, and reports through the hook commands in its own argv, in
-// each harness's form.
+// line typed into its pane), takes the next act of its program's plan, and
+// reports through the hook commands in its own argv, in each harness's form.
 //
 //   $FAKE_REVIEWER_DIR/launches.jsonl    one ReviewerLaunch per native launch, appended
 //   $FAKE_REVIEWER_DIR/rounds.jsonl      one line per round a native reviewer took: its launch's argv index and line
@@ -106,16 +104,5 @@ export async function runNative(program: string, argv: string[], dir: string) {
   };
 
   await round(program === "claude" ? argv[0]! : argv.at(-1)!);
-  if (program === "claude") {
-    for await (const line of createInterface({ input: process.stdin })) if (line.trim()) await round(line.trim());
-    return;
-  }
-  const queue = join(process.env.CODEX_HOME as string, `queue-${session}`);
-  let taken = 0;
-  for (;;) {
-    const lines = existsSync(queue) ? readFileSync(queue, "utf8").split("\n").filter(Boolean) : [];
-    for (const line of lines.slice(taken)) await round(line);
-    taken = lines.length;
-    await Bun.sleep(50);
-  }
+  for await (const line of createInterface({ input: process.stdin })) if (line.trim()) await round(line.trim());
 }

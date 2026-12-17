@@ -113,12 +113,6 @@ function fileConversation(id: string, act: ReviewAct) {
   appendFileSync(file, `${JSON.stringify({ prompt: argv.at(program === "codex" ? -1 : 1) })}\n`);
 }
 
-if (program === "codex" && argv[0] === "queue") {
-  const thread = valueAfter("--thread");
-  appendFileSync(join(process.env.CODEX_HOME as string, `queue-${thread}`), `${valueAfter("--message")}\n`);
-  process.exit(0);
-}
-
 if (process.env.KEYLIGHT_REVIEWER_HOOK) {
   const { runNative } = await import("./native-reviewer");
   await runNative(program, argv, dir);

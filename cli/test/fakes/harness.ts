@@ -107,15 +107,12 @@ if (argv.includes("--help")) printHelp();
 
 /**
  * A launch of the review-loop runtime's reviewer: its Codex policy checks, a
- * turn held to the findings schema, a native reviewer given a hook target, or
- * a message queued to a native Codex reviewer in its own home.
+ * turn held to the findings schema, or a native reviewer given a hook target.
  */
 const reviewer =
   process.env.KEYLIGHT_REVIEWER_HOOK !== undefined ||
   (program === "codex"
-    ? argv[0] === "app-server" ||
-      argv.includes("--output-schema") ||
-      (argv[0] === "queue" && /\/keylight-review\/codex-homes\//.test(process.env.CODEX_HOME ?? ""))
+    ? argv[0] === "app-server" || argv.includes("--output-schema")
     : program === "claude" && argv.includes("--json-schema"));
 if (reviewer) {
   process.env.FAKE_REVIEWER_DIR ??= join(dir, "reviewer");
