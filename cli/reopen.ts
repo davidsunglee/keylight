@@ -11,7 +11,7 @@ import { paneEnv } from "./panes";
 import { TaskRecord } from "./record";
 import { currentPane, paneLivenessOnce, splitPane } from "./rex";
 import { nextLine } from "./say";
-import { type Launch, resolveStep, type Settings, type Step } from "./settings";
+import { type LaunchSettings, resolveStep, type Settings, type Step } from "./settings";
 import { taskSteps } from "./step-progress";
 import { locateTask } from "./task";
 
@@ -54,7 +54,12 @@ function checkWorktree(record: TaskRecord, name: string, step: Step) {
   throw new TaskError(missing.next ? `${why}\n${nextLine(missing.next)}` : why);
 }
 
-function launchOf(record: TaskRecord, settings: Settings, name: string, harness: Launch["harness"]): Launch {
+function launchOf(
+  record: TaskRecord,
+  settings: Settings,
+  name: string,
+  harness: LaunchSettings["harness"],
+): LaunchSettings {
   const { launch } = resolveStep(settings, name, record.profile);
   if (launch?.harness === harness) return launch;
   if (harness === "claude") return { harness };

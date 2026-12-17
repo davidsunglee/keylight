@@ -304,6 +304,25 @@ profiles:
     expect(sources.profiles.codex.steps.pr).toEqual({ args: "project", permissions: "project" });
   });
 
+  test("profile and workflow show the merged reviewer, and --sources names where each field came from", async () => {
+    using repo = tempRepo();
+    writeWorkflows(repo, "profiles:\n  claude:\n    reviewer: { effort: medium }\n");
+    projectSettings(
+      repo,
+      "profiles:\n  claude:\n    steps:\n      implement-outline: { reviewer: { model: gpt-6.1-terra } }\n",
+    );
+    const profile = await facts("profile", "show", "--sources");
+    expect(profile.reviewer).toEqual({ harness: "codex", model: "gpt-6.1-sol", effort: "medium" });
+    expect(profile.sources.reviewer).toEqual({ harness: "built-in", model: "built-in", effort: "user" });
+    expect(profile.sources.steps["implement-outline"]).toEqual({ reviewer: { model: "project" } });
+    const implement = (await facts("workflow", "show", "design", "--sources")).steps[5];
+    expect(implement.reviewer).toEqual({ harness: "codex", model: "gpt-6.1-terra", effort: "medium" });
+    expect(implement.sources.reviewer).toEqual({ harness: "built-in", model: "project", effort: "user" });
+    const config = await facts("config", "show", "--sources");
+    expect(config.profiles.codex.reviewer).toEqual({ harness: "claude", model: "opus", effort: "high" });
+    expect(config.sources.profiles.claude.reviewer).toEqual({ harness: "built-in", model: "built-in", effort: "user" });
+  });
+
   test("workflow show reports launch problems and omits Claude-only subagents from Codex launches", async () => {
     using repo = tempRepo();
     writeWorkflows(

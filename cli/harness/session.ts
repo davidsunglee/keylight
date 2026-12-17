@@ -1,5 +1,5 @@
 import { type StartedProcess, startProcess } from "../../plugin/skills/review-loop/scripts/harness";
-import type { Launch, Step } from "../settings";
+import type { LaunchSettings, Step } from "../settings";
 import type { HookObservation, TellReceipt, TellTarget, TurnHook } from "../step-progress";
 
 /** A new session's opening message: the skill to run, then the rest of the message in parts. */
@@ -20,7 +20,7 @@ export type SessionRequest = {
   folder: string;
   /** The step's own: "headless" means nobody answers its prompts. */
   mode: Step["mode"];
-  launch: Launch;
+  launch: LaunchSettings;
   /** An ordinary session that reports through keylight's hooks, whatever the mode. */
   supervised?: boolean;
 } & ({ start: Opening; resume?: never } | { resume: Resumption; start?: never });

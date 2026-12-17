@@ -1,0 +1,403 @@
+// Workflow reviews: a manual implementation session asks the installed
+// review-loop skill for rounds, Keylight keeps each review in the step's
+// progress, and the step concludes only once every review it started is
+// clean. Reviewer launches answer from the fake reviewer's plan.
+
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { lendSnapshot } from "../record";
+import type { StoredProgress } from "../step-progress/stored";
+import type { Launch, Move } from "./fakes/harness";
+import type { ReviewerLaunch } from "./fakes/reviewer";
+import { askForRound, commit, REVIEW_SKILL, reviewScenario, writePrompt } from "./review-scenario";
+import { readRecord, valueAfter, writeRecord } from "./run-support";
+import { atTerminal, git, keylight, scopedEnv, spawnKeylight } from "./support";
+
+const STEP = "implement-outline";
+const PROMPT = "01-review-prompt-implementation.md";
+const DONE = { exit: 0 } satisfies Move;
+
+/** The step's reviews as its progress stores them. */
+function storedReviews(repo: Parameters<typeof readRecord>[0]) {
+  return lendSnapshot<StoredProgress>(readRecord(repo)).reviews?.[STEP] ?? {};
+}
+
+describe.serial("a manual implementation with a workflow review", () => {
+  test("reviews, remediates and re-reviews through the installed skill, then concludes on the clean round", async () => {
+    using fx = reviewScenario();
+    fx.harness.review({ codex: [{ verdict: "findings" }, { verdict: "clean" }] });
+    fx.harness.plan({
+      [STEP]: [
+        {
+          session: [
+            { run: commit("feature.txt", "first", "add the feature") },
+            { run: writePrompt(PROMPT) },
+            { run: askForRound(PROMPT, "implementation", 1) },
+            { run: commit("feature.txt", "fixed", "fix the finding") },
+            { run: askForRound(PROMPT, "implementation", 2) },
+            DONE,
+          ],
+        },
+      ],
+    });
+    using _terminal = atTerminal([""]);
+
+    const result = await keylight("task", "run");
+    expect(result.stderr).toBe("");
+    expect(result.code).toBe(0);
+    const rounds = fx.harness.runs().filter((run) => run.command.includes("review.ts"));
+    expect(rounds.map((run) => [run.code, run.stdout.trim().split("/").slice(-2).join("/")])).toEqual([
+      [0, "round-01/findings.json"],
+      [0, "round-02/findings.json"],
+    ]);
+    const [reviewer] = fx.harness.reviewerLaunches() as [ReviewerLaunch];
+    expect(reviewer.program).toBe("codex");
+    expect(reviewer.argv.join(" ")).toContain("gpt-6.1-sol");
+    for (const key of Object.keys(reviewer.env)) expect(key).not.toMatch(/^(KEYLIGHT_|REX_)/);
+    expect(storedReviews(fx.repo).implementation?.current.round).toBe(2);
+    expect(readRecord(fx.repo).step(STEP)?.status).toBe("done");
+  });
+
+  test("a session that leaves findings unremediated does not conclude its step", async () => {
+    using fx = reviewScenario();
+    fx.harness.review({ codex: [{ verdict: "findings" }] });
+    fx.harness.plan({
+      [STEP]: [
+        {
+          session: [
+            { run: commit("feature.txt", "first", "add the feature") },
+            { run: writePrompt(PROMPT) },
+            { run: askForRound(PROMPT, "implementation", 1) },
+            DONE,
+          ],
+        },
+      ],
+    });
+    using _terminal = atTerminal([""]);
+
+    const result = await keylight("task", "run");
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("review 1 of implementation has findings to remediate from round 1");
+    expect(readRecord(fx.repo).step(STEP)?.status).not.toBe("done");
+  });
+
+  test("the session's launch alone carries the review context, and a check never inherits it", async () => {
+    using fx = reviewScenario(`steps:\n  ${STEP}:\n    check: test -z "$KEYLIGHT_REVIEW_CONTEXT"\n`);
+    fx.harness.plan({ [STEP]: [{ session: [DONE] }] });
+    using _terminal = atTerminal([""]);
+
+    expect(await keylight("task", "run")).toMatchObject({ code: 0 });
+    const launch = fx.harness.launches().find((each) => each.env.KEYLIGHT_STEP === STEP) as Launch;
+    expect(JSON.parse(launch.env.KEYLIGHT_REVIEW_CONTEXT!)).toEqual({
+      occurrence: readRecord(fx.repo).step(STEP)?.occurrence ?? expect.any(String),
+    });
+  });
+
+  test.each([
+    ["kl:implement-outline", true],
+    ["kl:implement-decisions", true],
+    ["kl:review-loop", false],
+  ])("a step running %s gets a review context: %p", async (skill, reviews) => {
+    using fx = reviewScenario(`steps:\n  ${STEP}:\n    skill: ${skill}\n`);
+    fx.harness.plan({ [STEP]: [{ session: [DONE] }] });
+    using _terminal = atTerminal([""]);
+
+    await keylight("task", "run");
+    const launch = fx.harness.launches().find((each) => each.env.KEYLIGHT_STEP === STEP) as Launch;
+    expect(Object.hasOwn(launch.env, "KEYLIGHT_REVIEW_CONTEXT")).toBe(reviews);
+  });
+
+  test("an installed skill newer than Keylight is told to update both, and never falls back to its own store", async () => {
+    using fx = reviewScenario();
+    const stub = join(fx.repo.outside, "old-keylight");
+    mkdirSync(stub, { recursive: true });
+    writeFileSync(
+      join(stub, "keylight"),
+      `#!/bin/sh\necho 'keylight: unknown command "keylight step review".' >&2\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    fx.harness.plan({
+      [STEP]: [{ session: [{ run: `PATH=${stub}:$PATH ${askForRound(PROMPT, "implementation", 1)}` }, DONE] }],
+    });
+    using _terminal = atTerminal([""]);
+
+    await keylight("task", "run");
+    const [run] = fx.harness.runs();
+    expect(run?.code).toBe(1);
+    expect(run?.stderr).toContain("Update Keylight and refresh the installed plugin");
+    expect(fx.harness.reviewerLaunches()).toEqual([]);
+  });
+});
+
+/**
+ * Task `demo` with its implementation step open in session "s1" and its
+ * worktree at the checkout, the environment of that step's live session, and
+ * a commit to review.
+ */
+function openImplementation(config = "", profile?: string) {
+  const fx = reviewScenario(config);
+  const base = git(fx.repo.checkout, "rev-parse", "HEAD");
+  writeRecord(
+    fx.repo,
+    { worktree: {}, [STEP]: { status: "open", session: "s1" } },
+    {
+      taskWorktree: { path: fx.repo.checkout, baseCommit: base },
+      ...(profile && { profile }),
+    },
+  );
+  const occurrence = readRecord(fx.repo).step(STEP)!.occurrence!;
+  const folder = fx.repo.folder("demo");
+  const session = {
+    KEYLIGHT_TASK: "demo",
+    KEYLIGHT_TASK_FOLDER: folder,
+    KEYLIGHT_STEP: STEP,
+    KEYLIGHT_REVIEW_CONTEXT: JSON.stringify({ occurrence }),
+    REX_SERVER: undefined,
+    REX_BLOCK: undefined,
+    REX_SESSION: undefined,
+  };
+  const env = scopedEnv(session);
+  Bun.spawnSync(["sh", "-c", commit("feature.txt", "first", "add the feature")], { cwd: fx.repo.checkout });
+  const prompt = (name = PROMPT) => {
+    mkdirSync(join(folder, "reviews"), { recursive: true });
+    const path = join(folder, "reviews", name);
+    writeFileSync(path, `---\nbase: ${base}\n---\n\n# Review\n`);
+    return path;
+  };
+  const round = (path: string, n: number, ...choices: string[]) =>
+    keylight("step", "review", "--boundary", "implementation", "--prompt", path, "--round", String(n), ...choices);
+  const evidence = () => {
+    const record = readRecord(fx.repo);
+    const checked = record.progress(STEP).checkEvidence(record.step(STEP)?.occurrence);
+    return "problem" in checked ? checked.problem : "clean";
+  };
+  return {
+    ...fx,
+    occurrence,
+    prompt,
+    round,
+    evidence,
+    [Symbol.dispose]: () => {
+      env[Symbol.dispose]();
+      fx[Symbol.dispose]();
+    },
+  };
+}
+
+describe.serial("keylight step review", () => {
+  test("keeps the review in the step's progress, which then needs its clean result", async () => {
+    using fx = openImplementation();
+    fx.harness.review({ codex: [{ verdict: "findings" }, { verdict: "clean" }] });
+    const prompt = fx.prompt();
+
+    const first = await fx.round(prompt, 1);
+    expect(first).toMatchObject({ code: 0 });
+    expect(first.stdout.trim()).toEndWith("round-01/findings.json");
+    expect(fx.evidence()).toContain("review 1 of implementation has findings to remediate from round 1");
+
+    expect(await fx.round(prompt, 2)).toMatchObject({ code: 0 });
+    expect(fx.evidence()).toBe("clean");
+    expect(storedReviews(fx.repo).implementation).toMatchObject({
+      reviewNumber: 1,
+      reviewer: { harness: "codex", model: "gpt-6.1-sol", effort: "high" },
+      current: { round: 2, accepted: { verdict: "clean" } },
+    });
+  });
+
+  test("a review reserved before its reviewer answers already holds the step back", async () => {
+    using fx = openImplementation();
+    fx.harness.review({ codex: [{ exit: 1, stderr: "boom" }] });
+
+    expect(await fx.round(fx.prompt(), 1)).toMatchObject({ code: 1 });
+    expect(fx.evidence()).toContain("review 1 of implementation has no accepted result for round 1");
+  });
+
+  test("a published file changed after acceptance stops counting as evidence", async () => {
+    using fx = openImplementation();
+    fx.harness.review({ codex: [{ verdict: "clean" }] });
+
+    const published = (await fx.round(fx.prompt(), 1)).stdout.trim();
+    writeFileSync(published, '{"verdict":"clean","findings":[]}\n');
+    expect(fx.evidence()).toContain("the published findings of review 1 of implementation differ");
+  });
+
+  test("a profile's reviewer on another harness keeps none of the inherited model, and explicit choices replace it", async () => {
+    using fx = openImplementation("profiles:\n  claude:\n    reviewer: { harness: claude, model: sonnet }\n");
+    fx.harness.review({ codex: [{ verdict: "clean" }], claude: [{ verdict: "clean" }] });
+
+    expect(await fx.round(fx.prompt(), 1)).toMatchObject({ code: 0 });
+    const [claude] = fx.harness.reviewerLaunches() as [ReviewerLaunch];
+    expect(claude.program).toBe("claude");
+    expect(valueAfter(claude as Launch, "--model")).toBe("sonnet");
+    expect(valueAfter(claude as Launch, "--effort")).toBe("high");
+
+    expect(
+      await fx.round(fx.prompt("02-review-prompt-implementation.md"), 1, "--harness", "codex", "--effort", "low"),
+    ).toMatchObject({ code: 0 });
+    expect(storedReviews(fx.repo).implementation?.reviewer).toEqual({ harness: "codex", effort: "low" });
+  });
+
+  test("a step's own reviewer outranks the profile's", async () => {
+    using fx = openImplementation(
+      `profiles:\n  claude:\n    steps:\n      ${STEP}:\n        reviewer: { model: gpt-6.1-terra }\n`,
+    );
+    fx.harness.review({ codex: [{ verdict: "clean" }] });
+
+    expect(await fx.round(fx.prompt(), 1)).toMatchObject({ code: 0 });
+    expect(storedReviews(fx.repo).implementation?.reviewer).toEqual({
+      harness: "codex",
+      model: "gpt-6.1-terra",
+      effort: "high",
+    });
+  });
+
+  test("a profile that names no reviewer harness takes the standalone reviewer", async () => {
+    using fx = openImplementation("profiles:\n  mine: { harness: claude }\n", "mine");
+    fx.harness.review({ codex: [{ verdict: "clean" }] });
+
+    expect(await fx.round(fx.prompt(), 1)).toMatchObject({ code: 0 });
+    expect(storedReviews(fx.repo).implementation?.reviewer).toEqual({
+      harness: "codex",
+      model: "gpt-6.1-sol",
+      effort: "high",
+    });
+  });
+
+  test("a second request for a running round waits for it, and reports a launch that ends without a result", async () => {
+    using fx = openImplementation();
+    const cues = join(process.env.FAKE_HARNESS_DIR!, "reviewer", "cues");
+    fx.harness.review({
+      codex: [
+        { verdict: "clean", awaitCue: "first" },
+        { exit: 1, awaitCue: "second" },
+      ],
+    });
+    const prompt = fx.prompt();
+    const waitForReviewers = async (count: number) => {
+      while (fx.harness.reviewerLaunches().filter((launch) => launch.argv.includes("--output-schema")).length < count)
+        await Bun.sleep(20);
+    };
+
+    const running = spawnKeylight([
+      "step",
+      "review",
+      "--boundary",
+      "implementation",
+      "--prompt",
+      prompt,
+      "--round",
+      "1",
+    ]);
+    await waitForReviewers(1);
+    const joined = fx.round(prompt, 1);
+    await Bun.sleep(1500);
+    mkdirSync(cues, { recursive: true });
+    writeFileSync(join(cues, "first"), "");
+    const [mine, theirs] = await Promise.all([joined, running]);
+    expect(theirs.code).toBe(0);
+    expect(mine).toMatchObject({ code: 0, stdout: theirs.stdout });
+    expect(mine.stderr).toContain("Waiting for it to finish.");
+
+    const prompt2 = fx.prompt("02-review-prompt-implementation.md");
+    const failing = spawnKeylight([
+      "step",
+      "review",
+      "--boundary",
+      "implementation",
+      "--prompt",
+      prompt2,
+      "--round",
+      "1",
+    ]);
+    await waitForReviewers(2);
+    const waiting = fx.round(prompt2, 1);
+    await Bun.sleep(1500);
+    writeFileSync(join(cues, "second"), "");
+    expect((await failing).code).toBe(1);
+    expect(await waiting).toMatchObject({ code: 1 });
+  }, 30000);
+
+  test("a resumed review keeps the reviewer it pinned, whatever the settings say now", async () => {
+    using fx = openImplementation();
+    fx.harness.review({ codex: [{ verdict: "findings" }, { verdict: "clean" }] });
+    const prompt = fx.prompt();
+    expect(await fx.round(prompt, 1)).toMatchObject({ code: 0 });
+
+    writeFileSync(join(fx.repo.configDir, "config.yaml"), "profiles:\n  claude:\n    reviewer: { harness: claude }\n");
+    expect(await fx.round(prompt, 2)).toMatchObject({ code: 0 });
+    expect(fx.harness.reviewerLaunches().map((launch) => launch.program)).not.toContain("claude");
+    expect(storedReviews(fx.repo).implementation?.reviewer).toMatchObject({ harness: "codex", model: "gpt-6.1-sol" });
+  });
+
+  test("a newer prompt's review replaces a clean one, and the step then needs its result", async () => {
+    using fx = openImplementation();
+    fx.harness.review({ codex: [{ verdict: "clean" }, { verdict: "findings" }] });
+    expect(await fx.round(fx.prompt(), 1)).toMatchObject({ code: 0 });
+
+    expect(await fx.round(fx.prompt("02-review-prompt-implementation.md"), 1)).toMatchObject({ code: 0 });
+    expect(fx.evidence()).toContain("review 2 of implementation has findings to remediate from round 1");
+  });
+
+  test("a prompt no round was asked for holds nothing back", () => {
+    using fx = openImplementation();
+    fx.prompt();
+    expect(fx.evidence()).toBe("clean");
+  });
+
+  test("refuses a session that is not the step's open one", async () => {
+    using fx = openImplementation();
+    using _stale = scopedEnv({ KEYLIGHT_REVIEW_CONTEXT: JSON.stringify({ occurrence: "stale" }) });
+
+    expect(await fx.round(fx.prompt(), 1)).toMatchObject({
+      code: 1,
+      stderr: `keylight: The ${STEP} session that asked for this review is no longer the step's open one.\n`,
+    });
+    expect(fx.harness.reviewerLaunches()).toEqual([]);
+    expect(storedReviews(fx.repo)).toEqual({});
+  });
+
+  test("refuses a step whose skill implements nothing", async () => {
+    using fx = openImplementation(`steps:\n  ${STEP}:\n    skill: kl:review-loop\n`);
+
+    expect((await fx.round(fx.prompt(), 1)).stderr).toBe(
+      `keylight: ${STEP} runs kl:review-loop, which implements nothing a workflow review checks.\n`,
+    );
+  });
+
+  test("refuses a caller outside a live implementation session, or one another Keylight launched", async () => {
+    using fx = openImplementation();
+    {
+      using _outside = scopedEnv({ KEYLIGHT_REVIEW_CONTEXT: undefined });
+      expect((await fx.round(fx.prompt(), 1)).stderr).toContain(
+        "keylight step review is run by the review-loop skill, in the live session of an implementation step.",
+      );
+    }
+    using _other = scopedEnv({ KEYLIGHT_REVIEW_CONTEXT: '{"v":2}' });
+    expect((await fx.round(fx.prompt(), 1)).stderr).toContain("comes from another version of Keylight");
+  });
+
+  test("a request that cannot name a round is a usage error", async () => {
+    using fx = openImplementation();
+
+    expect(await fx.round(join(fx.repo.outside, "review.md"), 1)).toMatchObject({ code: 2 });
+    expect((await keylight("step", "review", "--boundary", "implementation")).code).toBe(2);
+    expect((await fx.round(fx.prompt(), 1, "--harness", "gemini")).code).toBe(2);
+  });
+
+  test("the skill's own entry still suggests where the next prompt goes", () => {
+    using fx = openImplementation();
+    const run = Bun.spawnSync(
+      [
+        "bun",
+        join(REVIEW_SKILL, "scripts", "review.ts"),
+        "--next-prompt",
+        "implementation",
+        "--folder",
+        fx.repo.outside,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect(run.stdout.toString().trim()).toBe(join(fx.repo.outside, "reviews", PROMPT));
+  });
+});

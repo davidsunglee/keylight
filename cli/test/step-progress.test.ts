@@ -34,7 +34,8 @@ function interrupt(
   act:
     | { tell: { target: TellTarget; words: string } }
     | { observation: Observation }
-    | { reopen: { harness: "claude"; id: string } },
+    | { reopen: { harness: "claude"; id: string } }
+    | { review: { occurrence: string } },
 ) {
   const module = (path: string) => JSON.stringify(join(import.meta.dir, path));
   const script = `
@@ -44,9 +45,13 @@ function interrupt(
     const { logObservation, taskSteps } = await import(${module("../step-progress/index.ts")});
     const [folder, configDir, name, act] = process.argv.slice(1);
     while (!existsSync(folder + "/checking")) Bun.sleepSync(5);
-    const { tell, observation, reopen } = JSON.parse(act);
+    const { tell, observation, reopen, review } = JSON.parse(act);
     const step = taskSteps(TaskRecord.open(folder), { task: "demo", settings: loadSettings(configDir) }).step(name);
     if (tell) step.acceptTell(step.tellTarget().token, tell.words, tell.target);
+    else if (review) step.reviews(review.occurrence).lifecycle.requestRound({
+      reviewNumber: 1, boundary: "implementation", prompt: folder + "/reviews/01-review-prompt-implementation.md",
+      round: 1, requestId: "r1", reviewer: { harness: "codex" }, explicit: {}, base: { commit: "base" },
+    });
     else if (reopen) step.open(reopen);
     else logObservation(folder, name, observation);
     writeFileSync(folder + (reopen ? "/failed" : "/checked"), "");
@@ -137,6 +142,64 @@ describe("a step's completion", () => {
     expect(record.progress("research").conclude(action.token)).toBeUndefined();
     expect(await prompted.exited).toBe(0);
     expect(demo.open().step("research")?.status).toBe("open");
+  });
+});
+
+describe("a review started during a completion's evidence check", () => {
+  const STEP = "implement-outline";
+  const UNACCEPTED = "review 1 of implementation has no accepted result for round 1";
+
+  test("refuses a manual finish, which the next check holds to the review", async () => {
+    using demo = task({ markedImplementation: true });
+    const record = demo.open();
+    const occurrence = record.openStep(STEP, { harness: "claude", id: "s" })!;
+    const reserved = interrupt(demo, STEP, { review: { occurrence } });
+    const checked = record.progress(STEP).checkEvidence(occurrence);
+    expect(await reserved.exited).toBe(0);
+    if ("problem" in checked) throw new Error(checked.problem);
+
+    expect(record.progress(STEP).finish(checked.token)).toBe(false);
+    expect(record.progress(STEP).checkEvidence(occurrence)).toEqual({ problem: UNACCEPTED });
+  });
+
+  test("refuses an answer", async () => {
+    using demo = task({ markedImplementation: true });
+    const record = demo.open();
+    const target = supervisedStep(record, STEP);
+    const reserved = interrupt(demo, STEP, { review: { occurrence: target.occurrence } });
+    expect(() => record.progress(STEP).answer("done")).toThrow(
+      `${STEP} changed while checking its evidence. Answer again for its current state.`,
+    );
+    expect(await reserved.exited).toBe(0);
+  });
+
+  test("leaves the runner's conclusion to its next pass", async () => {
+    using demo = task({ markedImplementation: true });
+    const record = demo.open();
+    const target = supervisedStep(record, STEP);
+    const { occurrence } = target;
+    logObservation(demo.folder, STEP, { event: "launch", prompted: true, pane: PANE, occurrence, launch: "a" });
+    observe(demo.folder, target, "prompt", "t1");
+    logObservation(demo.folder, STEP, { event: "delivery", session: "thread", occurrence, launch: "a" });
+    observe(demo.folder, target, "turn-end", "t1");
+    const action = record.progress(STEP).track({ sessionRunning: true });
+    if (action.do !== "conclude") throw new Error(`the runner would ${action.do}`);
+
+    const reserved = interrupt(demo, STEP, { review: { occurrence } });
+    expect(record.progress(STEP).conclude(action.token)).toBeUndefined();
+    expect(await reserved.exited).toBe(0);
+    expect(demo.open().step(STEP)?.status).toBe("open");
+  });
+
+  test("checks a delivery again, against the review", async () => {
+    using demo = task({ markedImplementation: true });
+    const record = demo.open();
+    const target = supervisedStep(record, STEP);
+    const reserved = interrupt(demo, STEP, { review: { occurrence: target.occurrence } });
+    expect(record.progress(STEP).deliver({ session: "thread", occurrence: target.occurrence, launch: "a" })).toEqual({
+      problem: UNACCEPTED,
+    });
+    expect(await reserved.exited).toBe(0);
   });
 });
 

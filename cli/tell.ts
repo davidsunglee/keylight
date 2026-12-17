@@ -7,7 +7,7 @@ import { documentedSteps, TaskRecord } from "./record";
 import { isPaneAlive } from "./rex";
 import type { SessionRun } from "./run";
 import { nextLine, shellQuote, stepOpenCommand, stepReopenCommand } from "./say";
-import { type Launch, resolveWorkflow, type Settings, type Step } from "./settings";
+import { type LaunchSettings, resolveWorkflow, type Settings, type Step } from "./settings";
 import { type LiveTell, type RunnerAction, type TaskStep, taskSteps } from "./step-progress";
 import { locateTask } from "./task";
 
@@ -89,7 +89,7 @@ async function acceptStepTell(
   return 0;
 }
 
-function checkResume(record: TaskRecord, task: string, name: string, step: Step, launch: Launch, id: string) {
+function checkResume(record: TaskRecord, task: string, name: string, step: Step, launch: LaunchSettings, id: string) {
   const missing = step.in === "worktree" && worktreeProblem(record);
   if (missing) throw new TaskError(missing.problem);
   const prepared = HARNESSES[launch.harness].prepare({

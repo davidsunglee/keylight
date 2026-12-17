@@ -8,7 +8,7 @@ import { deriveStepState, type StepDerivation } from "./derive";
 import { recordedStep, type StepSession, type StepState, type StoredProgress } from "./stored";
 import { type LiveTell, liveTell } from "./tell-transitions";
 import { reconcileAttempts } from "./tells";
-import { type StepToken, see } from "./token";
+import { captureStepToken, type StepToken } from "./token";
 import { recordDerivedState, recordSession } from "./transitions";
 
 /** How often the runner and `keylight task wait` look again. */
@@ -82,7 +82,7 @@ export function track(ctx: StepContext, { sessionRunning }: { sessionRunning: bo
   const log = ctx.log();
   const current = recordedStep(ctx.progress(), ctx.name);
   const derived = deriveStepState(log.events, ctx.opened(current), current);
-  const token = see(ctx.name, current, ctx.record.runner, log);
+  const token = captureStepToken(ctx.name, current, ctx.record.runner, log);
   if (derived.session && !current?.session?.id) recordSession(ctx, derived.session, current?.occurrence);
   if (!sameState(current?.state, derived.state)) recordDerivedState(ctx, derived.state, token);
   const base = { state: derived.state, ...(derived.foreground && { foreground: derived.foreground }) };

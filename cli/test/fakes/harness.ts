@@ -1,7 +1,9 @@
 // Stands in for `claude` and `codex` when the tests put cli/test/fakes first
 // on PATH. Each launch is recorded, then acts as the test's plan says for the
 // step it was launched for (KEYLIGHT_STEP), for "queue" when it is `codex queue`,
-// or for "naming" when no step is set.
+// or for "naming" when no step is set. A headless reviewer, launched for a
+// review the step's session asked for, answers instead as fakes/reviewer.ts
+// does, from $FAKE_HARNESS_DIR/reviewer unless FAKE_REVIEWER_DIR names another.
 //
 //   $FAKE_HARNESS_DIR/launches.jsonl         one Launch per line, appended
 //   $FAKE_HARNESS_DIR/plan.json              { [step]: Act[] }, one Act taken per launch
@@ -102,6 +104,16 @@ function fileCodexSessions(ids: string[]) {
 }
 
 if (argv.includes("--help")) printHelp();
+
+/** A launch of the review-loop runtime's reviewer: its Codex policy checks, or a turn held to the findings schema. */
+const reviewer =
+  program === "codex"
+    ? argv[0] === "app-server" || argv.includes("--output-schema")
+    : program === "claude" && argv.includes("--json-schema");
+if (reviewer) {
+  process.env.FAKE_REVIEWER_DIR ??= join(dir, "reviewer");
+  await import("./reviewer");
+}
 
 // `codex queue` acts as the plan says for "queue".
 const step = program === "codex" && argv[0] === "queue" ? "queue" : (process.env.KEYLIGHT_STEP ?? "naming");

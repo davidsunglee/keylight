@@ -42,6 +42,7 @@ const NO_REQUIREMENTS = '{"appServerVersion":"0.178.0","configRequirements":{"re
 
 const [program = "", ...argv] = process.argv.slice(2);
 const dir = process.env.FAKE_REVIEWER_DIR as string;
+mkdirSync(dir, { recursive: true });
 const planFile = join(dir, "plan.json");
 const plan = existsSync(planFile)
   ? (JSON.parse(readFileSync(planFile, "utf8")) as { startup?: string } & Record<string, ReviewAct[]>)

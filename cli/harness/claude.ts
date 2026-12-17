@@ -8,7 +8,7 @@ import {
   replayClaudeReports,
   sampleClaude,
 } from "../claude-tell";
-import type { Launch } from "../settings";
+import type { LaunchSettings } from "../settings";
 import type { HookObservation } from "../step-progress";
 import {
   HOOK_EVENTS,
@@ -66,7 +66,7 @@ export function namingCommand(prompt: string): string[] {
  * apply even when the session names another one on a dispatch, so the profile
  * decides, not the session.
  */
-function subagentEnv(launch: Launch): Record<string, string> {
+function subagentEnv(launch: LaunchSettings): Record<string, string> {
   if (!launch.subagents) return {};
   const env: Record<string, string> = {};
   if (launch.subagents.model) {

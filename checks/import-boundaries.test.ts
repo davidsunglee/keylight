@@ -42,6 +42,7 @@ const cases: Case[] = [
   },
   { file: `${SCRIPTS}/reviewer-session.ts`, code: 'import { reviewLifecycle } from "./lifecycle";', allowed: false },
   { file: `${SCRIPTS}/review.ts`, code: 'import { standaloneStore } from "./standalone-store";', allowed: true },
+  { file: `${SCRIPTS}/round-command.ts`, code: 'import { driveRound } from "./drive-round";', allowed: true },
   { file: `${SCRIPTS}/review.ts`, code: 'import { startProcess } from "./harness/process";', allowed: false },
   { file: `${SCRIPTS}/review.ts`, code: 'const settings = await import("../../../../cli/settings");', allowed: false },
   { file: `${SCRIPTS}/review.ts`, code: 'import { subagents } from "../../keylight/briefs";', allowed: false },
@@ -71,6 +72,81 @@ const cases: Case[] = [
   {
     file: "cli/step-progress/stored.ts",
     code: 'import type { Review } from "../../plugin/skills/review-loop/scripts/contracts";',
+    allowed: true,
+  },
+  {
+    file: "cli/step-progress/reviews.ts",
+    code: 'import { reviewLifecycle } from "../../plugin/skills/review-loop/scripts/lifecycle";',
+    allowed: true,
+  },
+  {
+    file: "cli/step-progress/reviews.ts",
+    code: 'import { driveRound } from "../../plugin/skills/review-loop/scripts/drive-round";',
+    allowed: false,
+  },
+  {
+    file: "cli/step-progress/reviews.ts",
+    code: 'export { reviewerSession } from "../../plugin/skills/review-loop/scripts/reviewer-session";',
+    allowed: false,
+  },
+  {
+    file: "cli/step-progress/reviews.ts",
+    code: 'import { hasCleanFindings } from "../../plugin/skills/review-loop/scripts/verify-findings";',
+    allowed: false,
+  },
+  { file: "cli/step-progress/reviews.ts", code: 'const run = await import("../review");', allowed: false },
+  { file: "cli/step-progress/reviews.ts", code: 'import { splitPane } from "../rex";', allowed: false },
+  { file: "cli/step-progress/reviews.ts", code: 'import type { RunMode } from "../run";', allowed: false },
+  {
+    file: "cli/evidence.ts",
+    code: 'import { hasCleanFindings } from "../plugin/skills/review-loop/scripts/verify-findings";',
+    allowed: true,
+  },
+  {
+    file: "cli/evidence.ts",
+    code: 'import { REX_SESSION_VARS } from "../plugin/skills/review-loop/scripts/harness/rex-env";',
+    allowed: true,
+  },
+  {
+    file: "cli/evidence.ts",
+    code: 'import { publishFindings } from "../plugin/skills/review-loop/scripts/findings";',
+    allowed: false,
+  },
+  {
+    file: "cli/rex.ts",
+    code: 'import { REX_SESSION_VARS } from "../plugin/skills/review-loop/scripts/harness/rex-env";',
+    allowed: true,
+  },
+  {
+    file: "cli/rex.ts",
+    code: 'import { startProcess } from "../plugin/skills/review-loop/scripts/harness";',
+    allowed: false,
+  },
+  {
+    file: "cli/review.ts",
+    code: 'import { runRound } from "../plugin/skills/review-loop/scripts/round-command";',
+    allowed: true,
+  },
+  {
+    file: "cli/review.ts",
+    code: 'import { driveRound } from "../plugin/skills/review-loop/scripts/drive-round";',
+    allowed: false,
+  },
+  { file: "cli/review.ts", code: 'import { stepReviews } from "./step-progress/reviews";', allowed: false },
+  {
+    file: "cli/run.ts",
+    code: 'import { runRound } from "../plugin/skills/review-loop/scripts/round-command";',
+    allowed: false,
+  },
+  {
+    file: "cli/commands/step.ts",
+    code: 'import type { RoundArgs } from "../../plugin/skills/review-loop/scripts/round-command";',
+    allowed: false,
+  },
+  { file: "cli/future/nested.ts", code: 'import { taskSteps } from "../step-progress";', allowed: true },
+  {
+    file: "cli/future/nested.ts",
+    code: 'import type { StoredProgress } from "../step-progress/stored";',
     allowed: false,
   },
   {

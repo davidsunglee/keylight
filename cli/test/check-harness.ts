@@ -11,7 +11,7 @@ import { reviewerCommand } from "../../plugin/skills/review-loop/scripts/reviewe
 import { HARNESSES, linearCommand, namingCommand, type SessionRequest } from "../harness";
 import { queueCommand } from "../harness/codex";
 import { reopenedSession } from "../reopen";
-import type { Launch, Step } from "../settings";
+import type { LaunchSettings, Step } from "../settings";
 
 const MESSAGE = "MESSAGE";
 const SESSION = "00000000-0000-4000-8000-000000000000";
@@ -27,14 +27,14 @@ const LAUNCH = { model: "MODEL", effort: "EFFORT" };
 const EXPLICIT = { ...LAUNCH, permissions: "PERMISSIONS" };
 
 function sessionArgv(
-  harness: Launch["harness"],
+  harness: LaunchSettings["harness"],
   mode: Step["mode"],
   resume?: SessionRequest["resume"],
   supervised = false,
   {
     step = "STEP",
     launch = harness === "claude" ? EXPLICIT : LAUNCH,
-  }: { step?: string; launch?: Partial<Launch> } = {},
+  }: { step?: string; launch?: Partial<LaunchSettings> } = {},
 ): string[] {
   const target = {
     step,
@@ -53,7 +53,7 @@ function sessionArgv(
  * own fixed `codex exec` flags; the flags the runtime passes after them are the
  * ones checked here.
  */
-function reviewerArgv(harness: Launch["harness"], resumed: boolean): string[] {
+function reviewerArgv(harness: LaunchSettings["harness"], resumed: boolean): string[] {
   const conversation = resumed ? { resume: SESSION } : harness === "claude" ? { start: SESSION } : undefined;
   const argv = reviewerCommand(
     "/CHECKOUT",

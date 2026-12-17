@@ -8,12 +8,14 @@ import type { RecordedRun } from "../record";
 import type { StepContext } from "./context";
 import { deriveStepState } from "./derive";
 import { appendObservation } from "./log";
+import { sameReviewEvidence } from "./reviews";
 import {
   type AnswerOutcome,
   concluded,
   now,
   type StepSession,
   type StepState,
+  type StepWithTellProgress,
   type StoredProgress,
   type StoredStep,
   sameAnswer,
@@ -21,7 +23,7 @@ import {
   targetedStep,
 } from "./stored";
 import { deliveryObstacle, reconcileAttempts } from "./tells";
-import { type StepToken, sameRunner, see, seenIn, stateStillDerived, stillConcludes } from "./token";
+import { canStillConclude, captureStepToken, isStateCurrent, type StepToken, sameRunner, snapshotOf } from "./token";
 
 export interface OpenOptions {
   /** Continue the open step: keep its occurrence, answer and hold, even in a different session. */
@@ -103,7 +105,7 @@ export function recordState(ctx: StepContext, state: StepState): boolean {
 /** Caches a derived state unless the occurrence, hold or withdrawn delivery it came from has changed. */
 export function recordDerivedState(ctx: StepContext, state: StepState, token: StepToken) {
   ctx.change((stored, run) => {
-    if (!stateStillDerived(token, stored.steps[ctx.name])) return false;
+    if (!isStateCurrent(token, stored.steps[ctx.name])) return false;
     writeState(stored, ctx.name, state, run.runner?.since);
   });
 }
@@ -125,8 +127,8 @@ export function checkEvidence(
 ): { problem: string } | { token: StepToken } {
   const current = stillOpen(ctx, occurrence);
   if (!current) return { problem: "it changed while its session ran" };
-  const token = see(ctx.name, current, ctx.record.runner, ctx.log());
-  const problem = ctx.missingEvidence(ctx.opened(current));
+  const token = captureStepToken(ctx.name, current, ctx.record.runner, ctx.log());
+  const problem = ctx.missingEvidence(ctx.opened(current), current.reviews);
   if (!problem) return { token };
   return stillOpen(ctx, occurrence) ? { problem } : { problem: "it changed while its evidence was checked" };
 }
@@ -135,7 +137,7 @@ function concludeIfCurrent(ctx: StepContext, token: StepToken, problem: string |
   let outcome: "done" | "done-stop" | { problem: string } | undefined;
   ctx.change((stored) => {
     const current = stepIn(stored, ctx.name);
-    if (!stillConcludes(token, current, ctx.log())) return false;
+    if (!canStillConclude(token, current, ctx.log())) return false;
     if (problem) {
       outcome = { problem };
       return false;
@@ -157,14 +159,14 @@ export function finish(ctx: StepContext, token: StepToken): boolean {
  * problem is reported only while the conclusion still stands.
  */
 export function conclude(ctx: StepContext, token: StepToken) {
-  const problem = ctx.missingEvidence(ctx.opened(ctx.current()));
+  const problem = ctx.missingEvidence(ctx.opened(ctx.current()), snapshotOf(token).reviews);
   return concludeIfCurrent(ctx, token, problem);
 }
 
 /** The first locked section of an affirmative answer, which claims the evidence check for this process. */
 function claimAnswer(ctx: StepContext, outcome: AnswerOutcome, occurrence: string | undefined) {
   const { name } = ctx;
-  let seen: { step: StoredStep; size: number; lastTell?: string } | undefined;
+  let seen: { step: StepWithTellProgress; size: number; lastTell?: string } | undefined;
   let deferred = false;
   ctx.change((stored) => {
     const log = ctx.log();
@@ -200,7 +202,7 @@ export function answer(ctx: StepContext, outcome: AnswerOutcome): { deferred: bo
   if (!seen) return { deferred };
   let fresh = false;
   try {
-    const problem = ctx.missingEvidence(ctx.configured().step);
+    const problem = ctx.missingEvidence(ctx.configured().step, seen.step.reviews);
     ctx.change((stored) => {
       const current = targetedStep(stored, name, occurrence);
       if (current.checkingAnswer !== process.pid || !sameAnswer(current.answer, seen.step.answer))
@@ -211,7 +213,11 @@ export function answer(ctx: StepContext, outcome: AnswerOutcome): { deferred: bo
         step.answer = undefined;
         fresh = true;
       } else {
-        if (current.heldAt !== seen.step.heldAt || ctx.log().size !== seen.size)
+        if (
+          current.heldAt !== seen.step.heldAt ||
+          ctx.log().size !== seen.size ||
+          !sameReviewEvidence(current.reviews, seen.step.reviews)
+        )
           throw new TaskError(`${name} changed while checking its evidence. Answer again for its current state.`);
         if (problem) throw new TaskError(`${name} is not finished: ${problem}.`);
         step.answer = { outcome, at: now() };
@@ -234,7 +240,7 @@ export function answer(ctx: StepContext, outcome: AnswerOutcome): { deferred: bo
 export function holdTarget(ctx: StepContext): { token: StepToken; pane?: string } {
   ctx.record.reload();
   const runner = ctx.record.runner;
-  const token = see(ctx.name, ctx.current(), runner, ctx.log());
+  const token = captureStepToken(ctx.name, ctx.current(), runner, ctx.log());
   return { token, ...(runner?.pane && runner.step === ctx.name && { pane: runner.pane }) };
 }
 
@@ -263,7 +269,7 @@ function changeHold(ctx: StepContext, occurrence: string | undefined, held: (run
  */
 export function hold(ctx: StepContext, token: StepToken, alive: boolean): boolean {
   const { name } = ctx;
-  return changeHold(ctx, seenIn(token).occurrence, (run) => {
+  return changeHold(ctx, snapshotOf(token).occurrence, (run) => {
     if (!alive || !sameRunner(token, run.runner) || run.runner?.step !== name || run.openSupervisedStep() !== name)
       throw new TaskError(`${name} has no live supervised runner.`);
     return true;
@@ -284,17 +290,24 @@ export function deliver(
   ctx: StepContext,
   { session, occurrence, launch }: { session?: string; occurrence?: string; launch?: string },
 ) {
-  const current = ctx.current();
-  const step = ctx.opened(current?.occurrence === occurrence ? current : undefined);
-  const problem = ctx.missingEvidence(step);
-  if (problem) return { problem };
-  // Checked and logged under one lock, so a tell accepted meanwhile either refuses this delivery or withdraws it.
-  const refused = ctx.change((stored) => {
-    const obstacle = deliveryObstacle(stored, occurrence);
-    if (obstacle) return obstacle;
-    appendObservation(ctx.folder, ctx.name, { event: "delivery", session, occurrence, launch });
-    return false;
-  });
-  if (refused) return { refused };
-  return { step, pending: Boolean(ctx.current()?.pendingTells || current?.freshAnswer) };
+  for (;;) {
+    const current = ctx.current();
+    const step = ctx.opened(current?.occurrence === occurrence ? current : undefined);
+    const problem = ctx.missingEvidence(step, current?.reviews);
+    if (problem) return { problem };
+    let reviewed = true;
+    // Checked and logged under one lock, so a tell accepted meanwhile either refuses this delivery or withdraws it,
+    // and a review started meanwhile has its evidence checked first.
+    const refused = ctx.change((stored) => {
+      reviewed = sameReviewEvidence(stepIn(stored, ctx.name)?.reviews, current?.reviews);
+      if (!reviewed) return false;
+      const obstacle = deliveryObstacle(stored, occurrence);
+      if (obstacle) return obstacle;
+      appendObservation(ctx.folder, ctx.name, { event: "delivery", session, occurrence, launch });
+      return false;
+    });
+    if (!reviewed) continue;
+    if (refused) return { refused };
+    return { step, pending: Boolean(ctx.current()?.pendingTells || current?.freshAnswer) };
+  }
 }

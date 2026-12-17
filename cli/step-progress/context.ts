@@ -2,6 +2,7 @@
 // task record lent to the module, the step's event log, its configuration and
 // its evidence check.
 
+import type { ReviewsByBoundary } from "../../plugin/skills/review-loop/scripts/contracts";
 import { TaskError } from "../errors";
 import { missingEvidence, stepCwd } from "../evidence";
 import { lendChange, lendSnapshot, type RecordedRun, type TaskRecord } from "../record";
@@ -79,11 +80,14 @@ export class StepContext {
     return openedStep(this.configured().step, recordedSession(step));
   }
 
-  /** What the step should have left behind and has not, or null when it is all there. */
-  missingEvidence(step: Step): string | null {
+  /**
+   * What the step should have left behind and has not, or null when it is all
+   * there, with `reviews` the reviews it started as one read saw them.
+   */
+  missingEvidence(step: Step, reviews: ReviewsByBoundary | undefined): string | null {
     const { folder, settings, record } = this;
     const { task } = this.owner;
-    return missingEvidence(this.name, step, { task, folder, settings, record }, stepCwd(step, record));
+    return missingEvidence(this.name, step, { task, folder, settings, record }, stepCwd(step, record), reviews);
   }
 
   /**

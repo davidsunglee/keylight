@@ -23,6 +23,7 @@ import { logObservation } from "../step-progress";
 import { eventReader } from "../step-progress/log";
 import { ensureTask } from "../task";
 import type { Act, Launch, Run } from "./fakes/harness";
+import type { ReviewAct, ReviewerLaunch } from "./fakes/reviewer";
 import type { QueryAct, Split, SplitAct } from "./fakes/rex";
 import { home as homeDir, removeAfterRun, terminal } from "./preload";
 
@@ -215,6 +216,10 @@ export interface FakeHarness extends Disposable {
   cue(name: string): void;
   /** Every command a session ran, oldest first. */
   runs(): Run[];
+  /** What each headless reviewer answers, one ReviewAct per launch of its program. */
+  review(acts: { claude?: ReviewAct[]; codex?: ReviewAct[] }): void;
+  /** Every headless reviewer launch so far, oldest first; the step's own launches are in `launches`. */
+  reviewerLaunches(): ReviewerLaunch[];
 }
 
 function readLines<T>(file: string): T[] {
@@ -252,6 +257,11 @@ export function fakeHarness(): FakeHarness {
       writeFileSync(join(dir, "cues", name), "");
     },
     runs: () => readLines<Run>(join(dir, "runs.jsonl")),
+    review: (acts) => {
+      mkdirSync(join(dir, "reviewer"), { recursive: true });
+      writeFileSync(join(dir, "reviewer", "plan.json"), JSON.stringify(acts));
+    },
+    reviewerLaunches: () => readLines<ReviewerLaunch>(join(dir, "reviewer", "launches.jsonl")),
     [Symbol.dispose]: () => {
       env[Symbol.dispose]();
       rmSync(dir, { recursive: true, force: true });

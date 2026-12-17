@@ -128,12 +128,21 @@ steps:
 #                the Keylight permissions field
 #   subagents    { model, effort } for the sub-agents the session dispatches
 #                (claude only; overrides any model the session would pick)
+#
+# A profile's reviewer reviews the work of its implementation steps, the steps
+# running kl:implement-outline or kl:implement-decisions; a step can name its
+# own. Each field comes from the step's reviewer, then the profile's, then the
+# profile's harness-defaults for the reviewer's harness, and is otherwise left
+# to that harness. A reviewer that changes harness keeps none of the model and
+# effort it would inherit, and the implementing harness never changes it.
+#   reviewer     { harness, model, effort }
 profiles:
   claude:
     harness: claude
     harness-defaults:
       claude: { model: opus, effort: high }
       codex: { model: gpt-6.2-sol, effort: high }
+    reviewer: { harness: codex, model: gpt-6.1-sol }
     steps:
       grill: { model: fable }
       prd: { model: fable }
@@ -145,6 +154,7 @@ profiles:
     harness: codex
     harness-defaults:
       codex: { model: gpt-6.2-sol, effort: high }
+    reviewer: { harness: claude, model: opus, effort: high }
     steps:
       grill: { model: gpt-6.3-astra }
       prd: { model: gpt-6.3-astra }

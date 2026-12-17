@@ -6,9 +6,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { phaseProgress } from "../core/documents";
+import type { ReviewsByBoundary } from "../plugin/skills/review-loop/scripts/contracts";
+import { REX_SESSION_VARS } from "../plugin/skills/review-loop/scripts/harness/rex-env";
+import { hasCleanFindings } from "../plugin/skills/review-loop/scripts/verify-findings";
 import { documentsIn } from "./documents";
 import type { TaskRecord } from "./record";
-import { REX_SESSION_VARS } from "./rex";
 import type { Settings, Step } from "./settings";
 
 export interface EvidenceContext {
@@ -33,19 +35,69 @@ export function stepVars(
   return vars;
 }
 
-/** The runner's environment for a step's session or check, without what would point either at the runner's pane. */
+/** Names the open implementation occurrence whose live session may start workflow reviews. */
+const REVIEW_CONTEXT = "KEYLIGHT_REVIEW_CONTEXT";
+
+/** What a live implementation session's launch carries for the reviews it starts. */
+export interface ReviewContext {
+  occurrence: string;
+}
+
+/** The variable a live implementation session is launched with, once its occurrence is open. */
+export function reviewContextVars(context: ReviewContext): Record<string, string> {
+  return { [REVIEW_CONTEXT]: JSON.stringify(context) };
+}
+
+/** The review context this process was launched with: absent, or unreadable when another Keylight wrote it. */
+export function readReviewContext(env: Record<string, string | undefined>): ReviewContext | "absent" | "unreadable" {
+  const value = env[REVIEW_CONTEXT];
+  if (!value) return "absent";
+  try {
+    const context: unknown = JSON.parse(value);
+    const occurrence = (context as Partial<ReviewContext> | null)?.occurrence;
+    return typeof occurrence === "string" && occurrence ? { occurrence } : "unreadable";
+  } catch {
+    return "unreadable";
+  }
+}
+
+/** Set by the runner for one session only, so neither a later session nor a check inherits them. */
+const RUNNER_ONLY = [...REX_SESSION_VARS, "KEYLIGHT_STEP_OCCURRENCE", "KEYLIGHT_STEP_LAUNCH", REVIEW_CONTEXT];
+
+/** The runner's environment for a step's session or check, without what would point either at the runner's pane or at another session. */
 export function stepEnv(
   ctx: Pick<EvidenceContext, "task" | "folder" | "record">,
   name?: string,
 ): Record<string, string> {
-  const inherited = Object.entries(process.env).filter(
-    ([key]) => !REX_SESSION_VARS.includes(key) && key !== "KEYLIGHT_STEP_OCCURRENCE" && key !== "KEYLIGHT_STEP_LAUNCH",
-  );
+  const inherited = Object.entries(process.env).filter(([key]) => !RUNNER_ONLY.includes(key));
   return { ...(Object.fromEntries(inherited) as Record<string, string>), ...stepVars(ctx, name) };
 }
 
-/** What step `name` should have left behind. Returns the problem, or null when it is all there. */
-export function missingEvidence(name: string, step: Step, ctx: EvidenceContext, cwd: string): string | null {
+/** Why the reviews the step started do not stand as evidence: each needs a clean result, published exactly as accepted. */
+function reviewsProblem(reviews: ReviewsByBoundary): string | null {
+  for (const [boundary, review] of Object.entries(reviews)) {
+    if (!review || hasCleanFindings(review)) continue;
+    const { round, accepted } = review.current;
+    const named = `review ${review.reviewNumber} of ${boundary}`;
+    if (!accepted) return `${named} has no accepted result for round ${round}`;
+    if (accepted.verdict !== "clean") return `${named} has findings to remediate from round ${round}`;
+    return `the published findings of ${named} differ from those accepted at round ${round}`;
+  }
+  return null;
+}
+
+/**
+ * What step `name` should have left behind, with `reviews` the reviews it
+ * started as one read of its progress saw them. Returns the problem, or null
+ * when it is all there.
+ */
+export function missingEvidence(
+  name: string,
+  step: Step,
+  ctx: EvidenceContext,
+  cwd: string,
+  reviews: ReviewsByBoundary = {},
+): string | null {
   const find = documentsIn(ctx.folder, ctx.settings);
   if (step.produces && !find(step.produces)) {
     return `no ${step.produces} document was written to the task folder`;
@@ -67,7 +119,7 @@ export function missingEvidence(name: string, step: Step, ctx: EvidenceContext, 
     if (result.exitCode !== 0)
       return `its check did not pass${result.stderr.length ? `: ${result.stderr.toString().trim().split("\n").at(-1)}` : ""}`;
   }
-  return null;
+  return reviewsProblem(reviews);
 }
 
 /** Where a step's session and its check run: the task worktree for a step that runs there, else the checkout. */
