@@ -318,13 +318,12 @@ describe("a native reviewer", () => {
     // Each check is a new session, since a session asks Rex about a pane at most every two seconds.
     const idle = () => reviewerSession(fx.checkout, fx.env, { pane: CALLER, observations }).idle(review, launch);
     const on = { launch: "L", session: "S", turn: "T" };
-    /** The turn's prompt, then a Stop `stopAgo` seconds ago that passed a tell and continued it. */
+    /** The turn's prompt, then a Stop `stopAgo` seconds ago that passed a tell and continued it, and when that Stop was. */
     const stopped = (stopAgo: number) => {
+      const at = ago(stopAgo);
       logged.length = 0;
-      logged.push(
-        { ...on, event: "prompt", at: ago(stopAgo + 10) },
-        { ...on, event: "tell-continue", ref: "a1b2c3d4", at: ago(stopAgo) },
-      );
+      logged.push({ ...on, event: "prompt", at: ago(stopAgo + 10) }, { ...on, event: "tell-continue", ref: "a1b2c3d4", at });
+      return at;
     };
     return { ago, rexShows, logged, idle, on, stopped };
   }
@@ -332,10 +331,10 @@ describe("a native reviewer", () => {
   test("a Claude Code turn a Stop continued is idle only once Rex shows it quiet after the turn's own later work", () => {
     using fx = nativeFixture();
     const { ago, rexShows, logged, idle, on, stopped } = continuedClaudeTurn(fx);
-    stopped(20);
+    const stop = stopped(20);
 
     // Rex shows the program idle at the Stop itself.
-    rexShows("idle", ago(20));
+    rexShows("idle", stop);
     expect(idle()).toBe(false);
     logged.push({ ...on, event: "acknowledgement", ref: "a1b2c3d4", at: ago(10) });
     expect(idle()).toBe(false);
