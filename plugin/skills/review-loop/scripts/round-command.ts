@@ -48,7 +48,7 @@ function fail(problem: string, code = 1): number {
   return code;
 }
 
-function roundRequest(args: RoundArgs, configured: ReviewerSettings) {
+function roundRequest(args: RoundArgs) {
   const { boundary, prompt, round } = args;
   if (!boundary || !prompt || !round) return "--boundary, --prompt and --round are required.";
   if (!isBoundary(boundary)) return `The boundary must be lowercase kebab case, such as phase-3, not ${boundary}.`;
@@ -61,10 +61,13 @@ function roundRequest(args: RoundArgs, configured: ReviewerSettings) {
     ...(args.model !== undefined && { model: args.model }),
     ...(args.effort !== undefined && { effort: args.effort }),
   };
-  const reviewer = applyReviewerChoices(configured, explicit);
-  const problem = reviewerChoiceProblem(reviewer);
-  if (problem) return problem;
-  return { boundary, prompt: resolve(prompt), round: Number(round), reviewNumber, explicit, reviewer };
+  return { boundary, prompt: resolve(prompt), round: Number(round), reviewNumber, explicit };
+}
+
+/** The explicit choices over the reviewer the review already pinned, or over the configured one for a review not yet started. */
+function chosenReviewer(explicit: Partial<ReviewerSettings>, configured: ReviewerSettings, pinned?: ReviewerSettings) {
+  const reviewer = applyReviewerChoices(pinned ?? configured, explicit);
+  return reviewerChoiceProblem(reviewer) ?? reviewer;
 }
 
 /** Why waiting on a round should stop: the review moved on, or the launch waited on ended without a result. */
@@ -99,13 +102,18 @@ async function followRound(review: Review, work: RoundWork, read: () => Review |
 
 /** Runs the round `args` ask for, prints where its accepted findings are, and returns the exit status. */
 export async function runRound(args: RoundArgs, host: RoundHost): Promise<number> {
-  const request = roundRequest(args, host.reviewer ?? STANDALONE_REVIEWER);
+  const request = roundRequest(args);
   if (typeof request === "string") return fail(request, USAGE_ERROR);
+  const { lifecycle, read } = host.store(request.prompt);
+  const started = read(request.boundary);
+  const pinned = started?.reviewNumber === request.reviewNumber ? started.reviewer : undefined;
+  const reviewer = chosenReviewer(request.explicit, host.reviewer ?? STANDALONE_REVIEWER, pinned);
+  if (typeof reviewer === "string") return fail(reviewer, USAGE_ERROR);
   const mode = reviewerMode(host.env);
   if (typeof mode !== "string") return fail(mode.problem);
-  const { lifecycle, read } = host.store(request.prompt);
   const decision = lifecycle.requestRound({
     ...request,
+    reviewer,
     requestId: crypto.randomUUID(),
     base: resolveBase(host.checkout, request.prompt, host.env),
     replacementContext: args["replacement-context"],

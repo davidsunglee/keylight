@@ -322,12 +322,16 @@ describe.serial("keylight step review", () => {
     using fx = openImplementation();
     fx.harness.review({ codex: [{ verdict: "findings" }, { verdict: "clean" }] });
     const prompt = fx.prompt();
-    expect(await fx.round(prompt, 1)).toMatchObject({ code: 0 });
+    expect(await fx.round(prompt, 1, "--effort", "minimal")).toMatchObject({ code: 0 });
 
     writeFileSync(join(fx.repo.configDir, "config.yaml"), "profiles:\n  claude:\n    reviewer: { harness: claude }\n");
-    expect(await fx.round(prompt, 2)).toMatchObject({ code: 0 });
+    expect(await fx.round(prompt, 2, "--effort", "minimal")).toMatchObject({ code: 0 });
     expect(fx.harness.reviewerLaunches().map((launch) => launch.program)).not.toContain("claude");
-    expect(storedReviews(fx.repo).implementation?.reviewer).toMatchObject({ harness: "codex", model: "gpt-6.1-sol" });
+    expect(storedReviews(fx.repo).implementation?.reviewer).toEqual({
+      harness: "codex",
+      model: "gpt-6.1-sol",
+      effort: "minimal",
+    });
   });
 
   test("a newer prompt's review replaces a clean one, and the step then needs its result", async () => {

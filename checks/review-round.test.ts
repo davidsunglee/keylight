@@ -872,4 +872,21 @@ describe("the round command from a copied skill", () => {
     });
     expect(await run(fx, ["--help"])).toMatchObject({ code: 0, stdout: expect.stringContaining("--next-prompt") });
   });
+
+  test("inside a workflow step, a signal to the command reaches Keylight's round, and the command waits for it", async () => {
+    using fx = reviewFixture();
+    const ended = fx.at("keylight-ended");
+    writeFileSync(
+      fx.at("bin", "keylight"),
+      `#!/bin/sh\ntrap 'echo "$1 $2" > "${ended}"; exit 7' TERM\necho started >&2\nwhile :; do sleep 0.1; done\n`,
+      { mode: 0o755 },
+    );
+    const args = ["--boundary", "phase-1", "--prompt", fx.prompt("01-review-prompt-phase-1.md"), "--round", "1"];
+    const child = command(fx, args, { KEYLIGHT_REVIEW_CONTEXT: "{}" });
+    const stderr = child.stderr.getReader();
+    await stderr.read();
+    child.kill("SIGTERM");
+    expect(await child.exited).toBe(7);
+    expect(readFileSync(ended, "utf8")).toBe("step review\n");
+  }, 30000);
 });
