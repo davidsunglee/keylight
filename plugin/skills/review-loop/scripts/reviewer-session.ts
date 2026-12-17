@@ -556,24 +556,6 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     return later ?? (review.reviewer.harness === "claude" ? last : undefined);
   }
 
-  /** Tells a reviewer kept open in its pane about the next round, as its harness takes a new message. */
-  function tellRound(
-    review: Review,
-    pane: string,
-    line: string,
-    conversation = review.conversation,
-  ): string | undefined {
-    if (review.reviewer.harness === "claude") return typeLine(pane, line);
-    const queued = Bun.spawnSync(["codex", "queue", "--thread", conversation ?? "", "--message", line], {
-      env: codexEnv(review),
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "pipe",
-    });
-    if (queued.exitCode !== 0)
-      return queued.stderr.toString().trim() || `codex queue exited with status ${queued.exitCode}`;
-  }
-
   return {
     mode,
     idle,
@@ -590,16 +572,14 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       const writable = writablePath(launch.launchId).find(existsSync);
       if (!writable || !launch.pane) return "its private directory or pane is gone";
       const parts = steered ? [steeringWords(steered.ref, steered.words, true)] : [REANSWER];
-      const conversation = launch.conversation ?? review.conversation;
-      return tellRound(review, launch.pane, writePrompt(review, parts, writable, steered), conversation);
+      return typeLine(launch.pane, writePrompt(review, parts, writable, steered));
     },
 
     /** Reminds a reviewer kept open in its pane, idle, to write its findings for the round's current request with its file-writing tool. */
     remind(review: Review, launch: ReviewerLaunch): string | undefined {
       const writable = writablePath(launch.launchId).find(existsSync);
       if (!writable || !launch.pane) return "its private directory or pane is gone";
-      const line = submissionReminder(writable, review.current.requestId);
-      return tellRound(review, launch.pane, line, launch.conversation ?? review.conversation);
+      return typeLine(launch.pane, submissionReminder(writable, review.current.requestId));
     },
 
     /** Why the round cannot run now: a base, diff or checkout Git cannot vouch for, restrictions it cannot verify, or a missing review method. */
@@ -658,7 +638,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       const parts = roundParts(review, steered);
       if (reuse) {
         const writable = writablePath(launchId).find(existsSync)!;
-        const problem = tellRound(review, reuse, writePrompt(review, parts, writable, steered));
+        const problem = typeLine(reuse, writePrompt(review, parts, writable, steered));
         if (problem) return { problem: `The reviewer in pane ${reuse} could not be told about the round: ${problem}` };
         return { pane: reuse, conversation: review.conversation };
       }
