@@ -16,10 +16,14 @@ const SKILL = join(import.meta.dir, "..");
 /** Built-in tools only: Bash for the read-only Git and file commands Claude Code approves itself. */
 const CLAUDE_TOOLS = "Read,Glob,Grep,Agent,Bash";
 
-/** Where each platform keeps Claude Code's managed settings, which still apply in restricted mode. */
-const CLAUDE_MANAGED: Partial<Record<NodeJS.Platform, string>> = {
-  darwin: "/Library/Application Support/ClaudeCode",
-  linux: "/etc/claude-code",
+/**
+ * Where each platform keeps Claude Code's machine-level managed settings, which
+ * still apply in restricted mode: the system folder, then macOS's managed
+ * preferences.
+ */
+const CLAUDE_MANAGED: Partial<Record<NodeJS.Platform, string[]>> = {
+  darwin: ["/Library/Application Support/ClaudeCode", "/Library/Managed Preferences"],
+  linux: ["/etc/claude-code"],
 };
 
 /**
@@ -157,14 +161,19 @@ function interruptedConversation(review: Review, launch: ReviewerLaunch): string
   return HEADLESS[review.reviewer.harness].read(log ?? "", "").conversation;
 }
 
+/** The conversation a launch reported, when it is the one the launch was given, or any for a new one its harness names. */
+function launchedConversation(plan: LaunchPlan, run: HeadlessRun): string | undefined {
+  const expected = plan.conversation && conversationId(plan.conversation);
+  return !expected || run.conversation === expected ? run.conversation : undefined;
+}
+
 /** Why a finished launch produced no result for the round. */
 function runProblem(plan: LaunchPlan, code: number, run: HeadlessRun, log: string): string | undefined {
   if (plan.signal?.aborted) return "The review was interrupted.";
   if (code !== 0) return `The reviewer exited with status ${code}.${tail(readFileSync(log, "utf8"))}`;
   if (run.problem || !run.result) return run.problem ?? "The reviewer returned no findings.";
-  const expected = plan.conversation && conversationId(plan.conversation);
-  if (!run.conversation || (expected && run.conversation !== expected))
-    return `The reviewer reported conversation ${run.conversation ?? "none"}, not ${expected}.`;
+  if (!launchedConversation(plan, run))
+    return `The reviewer reported conversation ${run.conversation ?? "none"}, not ${plan.conversation ? conversationId(plan.conversation) : "a new one"}.`;
 }
 
 /** The last lines a failed process wrote that are not events, such as a launcher's refusal. */
@@ -216,7 +225,7 @@ export function reviewerSession(checkout: string, env: Env) {
     const managed = CLAUDE_MANAGED[process.platform];
     if (!managed)
       return "Cannot verify Claude Code's managed settings on this platform. Use a macOS or Linux reviewer host.";
-    const check = Bun.spawnSync(["sh", join(import.meta.dir, "check-managed-settings.sh"), managed], {
+    const check = Bun.spawnSync(["sh", join(import.meta.dir, "check-managed-settings.sh"), ...managed], {
       env,
       stdin: "ignore",
       stdout: "ignore",
@@ -239,8 +248,9 @@ export function reviewerSession(checkout: string, env: Env) {
   function outcome(review: Review, plan: LaunchPlan, code: number, run: HeadlessRun, log: string): SessionOutcome {
     const problem = runProblem(plan, code, run, log);
     if (!problem) return { conversation: run.conversation!, findings: run.result! };
-    const kept = run.conversation && HEADLESS[review.reviewer.harness].conversationExists(run.conversation, env);
-    return { problem: `${problem}\nLog: ${log}`, ...(kept && { conversation: run.conversation }) };
+    const owned = launchedConversation(plan, run);
+    const kept = owned && HEADLESS[review.reviewer.harness].conversationExists(owned, env);
+    return { problem: `${problem}\nLog: ${log}`, ...(kept && { conversation: owned }) };
   }
 
   return {

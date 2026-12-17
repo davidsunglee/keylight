@@ -57,6 +57,8 @@ export interface Review {
   reviewer: ReviewerSettings;
   conversation?: string;
   current: ReviewRound;
+  /** The numbers of the earlier reviews of this boundary, which no other boundary may take. */
+  superseded?: number[];
 }
 
 /** The current review of each boundary. */
