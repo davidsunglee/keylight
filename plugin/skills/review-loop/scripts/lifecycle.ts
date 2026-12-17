@@ -1,0 +1,226 @@
+// The rules for starting, launching, accepting, superseding and recovering a
+// review. Each decision is synchronous and reads only the reviews its store
+// hands it, so a host commits it inside its own lock and runs Git, harness and
+// file work outside.
+import type { Decision, Review, ReviewerSettings, ReviewStore, ReviewsByBoundary, StagedFindings } from "./contracts";
+
+export interface RoundRequest {
+  reviewNumber: number;
+  boundary: string;
+  prompt: string;
+  round: number;
+  /** Used only when this request reserves new work. */
+  requestId: string;
+  /** The settings a new review pins. */
+  reviewer: ReviewerSettings;
+  /** The caller's own choices, held against the settings a review already pinned. */
+  explicit: Partial<ReviewerSettings>;
+  /** The base a new review pins, or why it could not be resolved. */
+  base: { commit: string } | { problem: string };
+  replacementContext?: string;
+}
+
+export interface LaunchClaim {
+  boundary: string;
+  reviewNumber: number;
+  round: number;
+  requestId: string;
+  launchId: string;
+  owner: number;
+  /** A launch the caller found gone, which this one takes over from. */
+  replacing?: string;
+}
+
+interface LaunchRef {
+  boundary: string;
+  reviewNumber: number;
+  launchId: string;
+}
+
+export interface LaunchEnd extends LaunchRef {
+  problem: string;
+  conversation?: string;
+  /** The harness confirmed the conversation is gone. */
+  lost?: boolean;
+}
+
+export interface Acceptance {
+  boundary: string;
+  launchId: string;
+  conversation?: string;
+  staged: StagedFindings;
+}
+
+/** Explicit choices over a default. Choosing another harness drops the default's model and effort. */
+export function applyReviewerChoices(base: ReviewerSettings, explicit: Partial<ReviewerSettings>): ReviewerSettings {
+  const settings: ReviewerSettings =
+    explicit.harness && explicit.harness !== base.harness ? { harness: explicit.harness } : { ...base };
+  if (explicit.model !== undefined) settings.model = explicit.model;
+  if (explicit.effort !== undefined) settings.effort = explicit.effort;
+  return settings;
+}
+
+const named = (review: Pick<Review, "reviewNumber" | "boundary">) =>
+  `review ${review.reviewNumber} of ${review.boundary}`;
+
+/** What the invoking session does when its reviewer's conversation is gone. */
+export const lostConversation = (review: Review) =>
+  `The reviewer's conversation for ${named(review)} is gone. Retry round ${review.current.round} with --replacement-context and a brief for a new reviewer.`;
+
+const lostRefusal = (review: Review): Decision => ({ refused: lostConversation(review), lost: true });
+
+const isClean = (review: Review) => review.current.accepted?.verdict === "clean";
+
+function pinnedMismatch(pinned: ReviewerSettings, explicit: Partial<ReviewerSettings>) {
+  const fields = (["harness", "model", "effort"] as const).filter(
+    (field) => explicit[field] !== undefined && explicit[field] !== pinned[field],
+  );
+  if (fields.length)
+    return `It was pinned to ${JSON.stringify(pinned)} at round 1; a different ${fields.join(" and ")} needs a new review prompt.`;
+}
+
+function reserve(reviews: ReviewsByBoundary, request: RoundRequest, previous: Review | undefined): Decision {
+  const { reviewNumber, boundary, round } = request;
+  if (previous && !isClean(previous))
+    return {
+      refused: `${named(previous)} is still open at round ${previous.current.round}. Finish it before starting review ${reviewNumber}.`,
+    };
+  const taken = Object.values(reviews).find(
+    (review) => review?.reviewNumber === reviewNumber && review.boundary !== boundary,
+  );
+  if (taken) return { refused: `Review ${reviewNumber} already covers ${taken.boundary}. Use the next prompt number.` };
+  if (round !== 1) return { refused: `${named(request)} has not started. Request round 1.` };
+  if (request.replacementContext) return { refused: `${named(request)} has no lost conversation to replace.` };
+  if ("problem" in request.base) return { refused: request.base.problem };
+  const review: Review = {
+    reviewNumber,
+    boundary,
+    prompt: request.prompt,
+    base: request.base.commit,
+    reviewer: request.reviewer,
+    current: { round: 1, requestId: request.requestId },
+  };
+  reviews[boundary] = review;
+  return { review };
+}
+
+function continueReview(review: Review, request: RoundRequest): Decision {
+  const { current } = review;
+  if (request.round === current.round && current.lost) {
+    if (!request.replacementContext) return lostRefusal(review);
+    delete review.conversation;
+    review.current = { round: current.round, requestId: request.requestId, replacement: request.replacementContext };
+    return { review };
+  }
+  if (request.replacementContext)
+    return { refused: `The reviewer's conversation for ${named(review)} is not lost. Retry without a replacement.` };
+  if (request.round === current.round) return { review };
+  if (request.round !== current.round + 1)
+    return {
+      refused: `${named(review)} is at round ${current.round}. Retry round ${current.round} or request round ${current.round + 1}.`,
+    };
+  if (!current.accepted) return { refused: `Round ${current.round} of ${named(review)} is still open.` };
+  if (current.accepted.verdict === "clean")
+    return {
+      refused: `${named(review)} was clean at round ${current.round}. Review again under a newer review prompt.`,
+    };
+  review.current = { round: request.round, requestId: request.requestId };
+  return { review };
+}
+
+function requestRound(reviews: ReviewsByBoundary, request: RoundRequest): Decision {
+  const review = reviews[request.boundary];
+  if (!review || request.reviewNumber > review.reviewNumber) return reserve(reviews, request, review);
+  if (request.reviewNumber < review.reviewNumber)
+    return { refused: `${named(request)} was superseded by review ${review.reviewNumber}.` };
+  if (request.prompt !== review.prompt)
+    return { refused: `${named(review)} belongs to ${review.prompt}, not ${request.prompt}.` };
+  const mismatch = pinnedMismatch(review.reviewer, request.explicit);
+  if (mismatch) return { refused: `${named(review)} cannot change its reviewer. ${mismatch}` };
+  return continueReview(review, request);
+}
+
+function claimLaunch(reviews: ReviewsByBoundary, claim: LaunchClaim): Decision {
+  const review = reviews[claim.boundary];
+  const current = review?.current;
+  if (
+    !review ||
+    !current ||
+    review.reviewNumber !== claim.reviewNumber ||
+    current.round !== claim.round ||
+    current.requestId !== claim.requestId
+  )
+    return { refused: `The request for round ${claim.round} changed before its reviewer launched.` };
+  if (current.lost) return lostRefusal(review);
+  if (current.accepted) return { refused: `Round ${current.round} of ${named(review)} is already accepted.` };
+  if (current.launch && current.launch.launchId !== claim.replacing)
+    return { refused: `Another reviewer is already working on round ${current.round} of ${named(review)}.` };
+  current.launch = { launchId: claim.launchId, owner: claim.owner };
+  delete current.problem;
+  return { review };
+}
+
+function launchOf(reviews: ReviewsByBoundary, { boundary, reviewNumber, launchId }: LaunchRef) {
+  const review = reviews[boundary];
+  if (review?.reviewNumber === reviewNumber && review.current.launch?.launchId === launchId)
+    return { review, launch: review.current.launch };
+}
+
+function recordProcess(reviews: ReviewsByBoundary, ref: LaunchRef, started: { pid: number; conversation?: string }) {
+  const owned = launchOf(reviews, ref);
+  if (!owned) return;
+  owned.launch.process = started.pid;
+  if (started.conversation) owned.launch.conversation = started.conversation;
+}
+
+function releaseLaunch(reviews: ReviewsByBoundary, end: LaunchEnd) {
+  const review = launchOf(reviews, end)?.review;
+  if (!review) return;
+  delete review.current.launch;
+  review.current.problem = end.problem;
+  if (end.lost) {
+    review.current.lost = true;
+    delete review.conversation;
+  } else if (end.conversation) review.conversation = end.conversation;
+}
+
+function acceptRound(reviews: ReviewsByBoundary, { boundary, launchId, conversation, staged }: Acceptance): Decision {
+  const review = reviews[boundary];
+  const current = review?.current;
+  if (
+    !review ||
+    !current ||
+    review.reviewNumber !== staged.reviewNumber ||
+    current.round !== staged.round ||
+    current.requestId !== staged.requestId
+  )
+    return {
+      refused: `These findings answer a request that is no longer current for review ${staged.reviewNumber}, round ${staged.round}.`,
+    };
+  if (current.accepted)
+    return current.accepted.sha256 === staged.sha256
+      ? { review }
+      : { refused: `Round ${current.round} of ${named(review)} already accepted other findings.` };
+  if (current.launch?.launchId !== launchId)
+    return { refused: `These findings came from a launch that no longer owns round ${current.round}.` };
+  current.accepted = staged;
+  delete current.launch;
+  delete current.problem;
+  delete current.replacement;
+  if (conversation) review.conversation = conversation;
+  return { review };
+}
+
+/** The named decisions a driver may take, each committed through the host's store. */
+export function reviewLifecycle(store: ReviewStore) {
+  return {
+    requestRound: (request: RoundRequest) => store.change((reviews) => requestRound(reviews, request)),
+    claimLaunch: (claim: LaunchClaim) => store.change((reviews) => claimLaunch(reviews, claim)),
+    recordProcess: (ref: LaunchRef, started: { pid: number; conversation?: string }) =>
+      store.change((reviews) => recordProcess(reviews, ref, started)),
+    releaseLaunch: (end: LaunchEnd) => store.change((reviews) => releaseLaunch(reviews, end)),
+    acceptRound: (acceptance: Acceptance) => store.change((reviews) => acceptRound(reviews, acceptance)),
+  };
+}
+
+export type ReviewLifecycle = ReturnType<typeof reviewLifecycle>;

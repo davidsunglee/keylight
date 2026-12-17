@@ -4,6 +4,7 @@ import { claude } from "./claude";
 import { codex, codexStartupProblem } from "./codex";
 import { HARNESS_VAR, type Harness, type PreparedSession } from "./session";
 
+export type { StartedProcess } from "../../plugin/skills/review-loop/scripts/harness";
 export { namingCommand } from "./claude";
 export { hookKinds, isHookKind } from "./hooks";
 export {
@@ -12,7 +13,6 @@ export {
   type PreparedSession,
   type Problem,
   type SessionRequest,
-  type StartedSession,
   sessionLabel,
   startSession,
 } from "./session";

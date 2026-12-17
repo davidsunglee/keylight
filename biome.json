@@ -71,6 +71,26 @@
       }
     },
     {
+      "includes": ["cli/**/*.ts", "!cli/test/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../plugin/**", "../../plugin/**"],
+                    "message": "Only the CLI harness adapters reach the review-loop runtime, through its shared harness entrance."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["cli/*.ts"],
       "linter": {
         "rules": {
@@ -95,6 +115,10 @@
                     "group": ["./record", "../record"],
                     "importNamePattern": "lendChange|lendSnapshot",
                     "message": "The task record lends its write path to the step progress module only."
+                  },
+                  {
+                    "group": ["../plugin/**", "../../plugin/**"],
+                    "message": "Only the CLI harness adapters reach the review-loop runtime, through its shared harness entrance."
                   }
                 ]
               }
@@ -128,6 +152,10 @@
                     "group": ["./record", "../record"],
                     "importNamePattern": "lendChange|lendSnapshot",
                     "message": "The task record lends its write path to the step progress module only."
+                  },
+                  {
+                    "group": ["../plugin/**", "../../plugin/**"],
+                    "message": "Only the CLI harness adapters reach the review-loop runtime, through its shared harness entrance."
                   }
                 ]
               }
@@ -169,6 +197,10 @@
                     "group": ["./record", "../record"],
                     "importNamePattern": "lendChange|lendSnapshot",
                     "message": "The task record lends its write path to the step progress module only."
+                  },
+                  {
+                    "group": ["../plugin/**", "../../plugin/**"],
+                    "message": "Only the CLI harness adapters reach the review-loop runtime, through its shared harness entrance."
                   }
                 ]
               }
@@ -223,6 +255,10 @@
                   {
                     "group": ["./step-progress/**", "../step-progress/**"],
                     "message": "Reach the step progress module through its entrance only."
+                  },
+                  {
+                    "group": ["../plugin/**", "../../plugin/**"],
+                    "message": "Only the CLI harness adapters reach the review-loop runtime, through its shared harness entrance."
                   }
                 ]
               }
@@ -243,6 +279,10 @@
                   {
                     "group": ["../harness", "../rex", "../hooks", "../../viewer/**", "../harness/**"],
                     "message": "The step progress module never calls a harness or Rex."
+                  },
+                  {
+                    "group": ["../plugin/**", "../../plugin/**"],
+                    "message": "Only the CLI harness adapters reach the review-loop runtime, through its shared harness entrance."
                   }
                 ]
               }
@@ -268,6 +308,242 @@
                     "group": ["../record"],
                     "importNamePattern": "lendChange|lendSnapshot",
                     "message": "Only step progress borrows the record."
+                  },
+                  {
+                    "group": ["../../plugin/**", "!../../plugin/skills/review-loop/scripts/harness"],
+                    "message": "The CLI harness adapters reach the review-loop runtime through its shared harness entrance only."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/*.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./**", "!node:*", "!bun", "!bun:*"],
+                    "message": "The review-loop runtime ships inside the installed skill, so it imports only the skill's own files and runtime built-ins."
+                  },
+                  {
+                    "group": ["./harness/**"],
+                    "message": "Reach the shared harness through its entrance."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/contracts.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**"],
+                    "message": "Contracts are plain values that every store can keep."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/lifecycle.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./contracts"],
+                    "message": "The lifecycle decides from its own transitions and plain contracts, with no file, Git, process or harness access."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/drive-round.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./contracts", "!./lifecycle", "!./reviewer-session", "!./findings"],
+                    "message": "The driver carries out lifecycle decisions through the reviewer session and findings, against whatever store its host binds."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/reviewer-session.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./contracts", "!./findings-format", "!./harness", "!./review-paths", "!node:*"],
+                    "message": "The reviewer session runs harnesses through the shared harness entrance and never decides the lifecycle or touches a store."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/findings.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./contracts",
+                      "!./findings-format",
+                      "!./review-paths",
+                      "!./verify-findings",
+                      "!node:fs",
+                      "!node:path"
+                    ],
+                    "message": "Findings are staged and published with contracts, paths, the format checks and file operations only."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/findings-format.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./contracts", "!node:crypto", "!node:fs", "!node:path"],
+                    "message": "The findings format depends on the schema file, contracts and digests only."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/verify-findings.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./contracts", "!./findings-format", "!./review-paths", "!node:fs"],
+                    "message": "The read-only findings check shares the format checks and never loads publication or session code."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/review-paths.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./contracts", "!node:crypto", "!node:fs", "!node:os", "!node:path"],
+                    "message": "Review paths depend on contracts and path operations only."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/standalone-store.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./contracts", "!bun:sqlite", "!node:fs", "!node:path"],
+                    "message": "The standalone store keeps plain contracts under its own lock."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/harness/**/*.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./*", "!node:*", "!bun", "!bun:*"],
+                    "message": "Shared harness mechanics depend on their own files and plain inputs, never on reviewer policy or either host."
                   }
                 ]
               }

@@ -203,6 +203,15 @@ _Avoid_: description
 **Review prompt**:
 A document saying what one review of the implementation is aimed at; a task's review prompts are kept in its `reviews/` folder, beside the rounds of each review.
 
+**Review**:
+The reviewing of one change against one review prompt, numbered by the prompt's file name prefix. Its first round pins its base commit and reviewer; it keeps one reviewer conversation across its rounds.
+
+**Boundary**:
+The point in the work a review covers, such as `phase-2` or `implementation`, named in lowercase kebab case. A newer review of the same boundary supersedes a finished one.
+
+**Round**:
+One numbered pass of a review: the reviewer's findings, accepted once and published as the round's `findings.json`, then the remediation they lead to.
+
 **Phase**:
 A numbered section of a structure outline or decisions document, marked ✅ when done.
 

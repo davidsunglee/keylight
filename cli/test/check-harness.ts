@@ -1,10 +1,13 @@
 #!/usr/bin/env bun
+
 // bun run check:harness: every flag the CLI passes to Claude Code and Codex
 // is still one the installed CLI lists in its help, and so is each permission
 // mode keylight picks itself. The commands come from cli/harness/, the code
 // the runner launches with, for each mode keylight uses, with every option
-// keylight itself can emit set. No session starts.
+// keylight itself can emit set, and from the review-loop runtime's reviewer
+// command. No session starts.
 
+import { reviewerCommand } from "../../plugin/skills/review-loop/scripts/reviewer-session";
 import { HARNESSES, linearCommand, namingCommand, type SessionRequest } from "../harness";
 import { queueCommand } from "../harness/codex";
 import { reopenedSession } from "../reopen";
@@ -45,6 +48,21 @@ function sessionArgv(
   return HARNESSES[harness].prepare(request).argv;
 }
 
+/**
+ * A round's reviewer command. Codex's runs through reviewer.sh, which adds its
+ * own fixed `codex exec` flags; the flags the runtime passes after them are the
+ * ones checked here.
+ */
+function reviewerArgv(harness: Launch["harness"], resumed: boolean): string[] {
+  const conversation = resumed ? { resume: SESSION } : harness === "claude" ? { start: SESSION } : undefined;
+  const argv = reviewerCommand(
+    "/CHECKOUT",
+    { reviewer: { harness, ...LAUNCH }, prompt: "/TASK/reviews/01-review-prompt-BOUNDARY.md" },
+    { prompt: MESSAGE, conversation, output: "/OUTPUT" },
+  );
+  return harness === "codex" ? ["codex", "exec", ...argv.slice(3)] : argv;
+}
+
 const COMMANDS: Command[] = [
   { mode: "claude naming", argv: namingCommand(MESSAGE) },
   {
@@ -82,6 +100,11 @@ const COMMANDS: Command[] = [
         argv: sessionArgv(harness, mode, { id: SESSION, message: MESSAGE }, true),
       },
     ]),
+    ...[false, true].map((resumed) => ({
+      mode: `${harness} reviewer${resumed ? ", resumed" : ""}`,
+      argv: reviewerArgv(harness, resumed),
+      ...(harness === "claude" && { picked: { flag: "--permission-mode", value: "dontAsk" } }),
+    })),
     {
       mode: `${harness} supervised pr step, default permissions`,
       argv: sessionArgv(harness, "headless", undefined, true, { step: "pr", launch: {} }),
