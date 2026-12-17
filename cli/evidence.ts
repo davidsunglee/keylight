@@ -81,12 +81,20 @@ export function stepEnv(
   return { ...(Object.fromEntries(inherited) as Record<string, string>), ...stepVars(ctx, name) };
 }
 
-/** Why the reviews the step started do not stand as evidence: each needs a clean result, published exactly as accepted. */
+/**
+ * Why the reviews the step started do not stand as evidence: each needs a
+ * clean result, published exactly as accepted, and its reviewer's pane
+ * closed, since only a pass over an open step retries that close.
+ */
 function reviewsProblem(reviews: ReviewsByBoundary): string | null {
   for (const [boundary, review] of Object.entries(reviews)) {
-    if (!review || hasCleanFindings(review)) continue;
+    if (!review) continue;
     const { round, accepted } = review.current;
     const named = `review ${review.reviewNumber} of ${boundary}`;
+    if (hasCleanFindings(review)) {
+      if (!review.pane) continue;
+      return `${named} is clean, but its reviewer's pane ${review.pane.pane} is still open; retrying round ${round} closes it`;
+    }
     if (!accepted) return `${named} has no accepted result for round ${round}`;
     if (accepted.verdict !== "clean") return `${named} has findings to remediate from round ${round}`;
     return `the published findings of ${named} differ from those accepted at round ${round}`;

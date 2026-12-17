@@ -63,8 +63,8 @@ export interface Review {
   conversation?: string;
   /** How its reviewer runs, fixed at its first launch: a conversation resumes only where it started. */
   mode?: ReviewerMode;
-  /** A native reviewer kept open between rounds, and the launch that opened it. */
-  pane?: { launchId: string; pane: string };
+  /** A native reviewer kept open between rounds, the launch that opened it, and the last round it took. */
+  pane?: { launchId: string; pane: string; round: number };
   current: ReviewRound;
   /** The numbers of the earlier reviews of this boundary, which no other boundary may take. */
   superseded?: number[];
