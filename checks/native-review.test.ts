@@ -11,7 +11,7 @@ import type { QueryAct, Split, SplitAct } from "../cli/test/fakes/rex";
 import { published, readLines, reviewRepo } from "../cli/test/review-fixture";
 import { scopedEnv, tempDir } from "../cli/test/support";
 import { headlessPolicy, nativeCodexArgs } from "../plugin/skills/review-loop/scripts/codex-review-policy";
-import type { Review, ReviewerSettings } from "../plugin/skills/review-loop/scripts/contracts";
+import type { Review, ReviewerObservation, ReviewerSettings } from "../plugin/skills/review-loop/scripts/contracts";
 import { driveRound, type RoundOutcome, type Steering } from "../plugin/skills/review-loop/scripts/drive-round";
 import { digest, readFindings } from "../plugin/skills/review-loop/scripts/findings-format";
 import { reviewLifecycle } from "../plugin/skills/review-loop/scripts/lifecycle";
@@ -20,6 +20,7 @@ import {
   type HookTarget,
   nativeProgress,
   observeHook,
+  type ReviewObservations,
   writablePath,
 } from "../plugin/skills/review-loop/scripts/native-review";
 import { reviewPaths } from "../plugin/skills/review-loop/scripts/review-paths";
@@ -288,6 +289,49 @@ describe("a native reviewer", () => {
     // A request revised after steering misses nothing until its own prompt arrives.
     expect(missed([prompted("T1", "R1"), ended("T1")], "R2")).toBe(0);
     expect(missed([prompted("T1", "R1"), { ...on("T1"), event: "interrupt" }])).toBe(0);
+  });
+
+  test("a Claude Code turn a Stop continued is idle only once Rex shows it quiet after the turn's own later work", () => {
+    using fx = nativeFixture();
+    const pane = "block:fake-9";
+    mkdirSync(fx.at("rex", "panes"), { recursive: true });
+    const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+    const rexShowsIdle = (at: string) =>
+      writeFileSync(
+        fx.at("rex", "panes", "9.status"),
+        JSON.stringify({ records: [{ app: "claude-code", state: "idle", updated_at: at }] }),
+      );
+    const logged: ReviewerObservation[] = [];
+    const observations: ReviewObservations = {
+      destination: () => ({ file: fx.at("events.jsonl") }),
+      read: () => logged,
+      record: (_review, observation) => logged.push(observation),
+    };
+    const review = {
+      reviewNumber: 1,
+      boundary: "phase-1",
+      reviewer: CLAUDE,
+      conversation: "S",
+      current: { round: 1, requestId: "R" },
+    } as Review;
+    const launch = { launchId: "L", owner: process.pid, pane, conversation: "S" };
+    // Each check is a new session, since a session asks Rex about a pane at most every two seconds.
+    const idle = () => reviewerSession(fx.checkout, fx.env, { pane: CALLER, observations }).idle(review, launch);
+    const on = { launch: "L", session: "S", turn: "T" };
+    logged.push(
+      { ...on, event: "prompt", at: ago(30) },
+      { ...on, event: "tell-continue", ref: "a1b2c3d4", at: ago(20) },
+    );
+
+    // Rex shows the program idle at the Stop, before the turn goes on.
+    rexShowsIdle(ago(19));
+    expect(idle()).toBe(false);
+    logged.push({ ...on, event: "acknowledgement", ref: "a1b2c3d4", at: ago(10) });
+    expect(idle()).toBe(false);
+    // The person interrupts the turn after its acknowledgement, and no hook reports it.
+    rexShowsIdle(ago(5));
+    expect(idle()).toBe(true);
+    expect(logged.at(-1)).toMatchObject({ ...on, event: "interrupt" });
   });
 
   test("a hook keeps only its own agent's write of a findings file in the launch's directory, as the bytes landed", () => {

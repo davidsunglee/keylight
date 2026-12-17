@@ -121,7 +121,7 @@ The person talks to you in their own words; each thing they can say about the ta
 
 - **`done` is refused while the step's evidence is missing.** Tell them what is missing.
 - **Acknowledge a hold after the command confirms it.** Name the held step so the person knows they can follow up in its pane. If the command refuses, report the refusal.
-- **A tell for a reviewer goes to the review of the boundary the person names,** as `keylight task status` lists the step's reviews. During a round the reviewer answers that round again with the words; after a findings verdict they wait for its next round. A clean review takes no more tells: report the refusal.
+- **A tell for a reviewer goes to the review of the boundary the person names,** as `keylight task status` lists the step's reviews. During a round the reviewer answers that round again with the words; after a findings verdict they wait for its next round. A clean review, a review whose reviewer runs outside Rex, and a step no supervised runner drives take no tells: report the refusal.
 - **Send the person's wording exactly once.** If you draft the instruction, show the proposed words and wait for their approval before sending. Pass STEP and TEXT as two shell-quoted literal arguments after `--`. Report the runner's acceptance or its reason for refusal. For a dialog, direct the person to the indicated pane.
 - **A note given with an answer is recorded first,** since `done` opens the next step at once and the note must already be waiting. Tell them which step will receive it.
 - **Every request to reopen is `keylight step reopen`,** a repeated one included. Tell the person what it answered, a refusal included.
