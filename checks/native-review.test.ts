@@ -159,7 +159,12 @@ describe("a native reviewer", () => {
     const review = reviewOf(prompt);
     const [writable] = writablePath(review.pane!.launchId).filter(existsSync);
     expect(settingsOf(launch).permissions.allow).toEqual([`Edit(/${writable}/**)`]);
-    expect(Object.keys(settingsOf(launch).hooks).sort()).toEqual(["PostToolUse", "Stop", "UserPromptSubmit"]);
+    expect(Object.keys(settingsOf(launch).hooks).sort()).toEqual([
+      "PostToolBatch",
+      "PostToolUse",
+      "Stop",
+      "UserPromptSubmit",
+    ]);
     expect(argv[argv.indexOf("--session-id") + 1]).toBe(review.conversation!);
     expect(Object.keys(launch.env)).not.toContainAnyValues(["CLAUDE_CODE_SESSION_ID", "KEYLIGHT_STEP", "REX_BLOCK"]);
 
@@ -282,37 +287,43 @@ describe("a native reviewer", () => {
         tool_input: input,
         ...extra,
       });
-    expect(claude({ file_path: findings })).toEqual({
-      launch: "L",
-      session: "S",
-      turn: "T",
-      event: "submission",
-      request: "R1",
-      sha256: digest("{}"),
-    });
+    expect(claude({ file_path: findings })).toEqual([
+      { launch: "L", session: "S", turn: "T", event: "submission", request: "R1", sha256: digest("{}") },
+    ]);
     expect(readFileSync(join(root.path, "captures", `${digest("{}")}.json`), "utf8")).toBe("{}");
-    expect(claude({ file_path: findings }, { agent_id: "child" })).toBeUndefined();
-    expect(claude({ file_path: join(root.path, "findings-R1.json") })).toBeUndefined();
-    expect(claude({ file_path: join(writable, "notes.json") })).toBeUndefined();
+    expect(claude({ file_path: findings }, { agent_id: "child" })).toEqual([]);
+    expect(claude({ file_path: join(root.path, "findings-R1.json") })).toEqual([]);
+    expect(claude({ file_path: join(writable, "notes.json") })).toEqual([]);
     const linked = join(writable, "findings-R2.json");
     symlinkSync(findings, linked);
-    expect(claude({ file_path: linked })).toBeUndefined();
-    expect(observeHook(target("claude"), "interrupt", { session_id: "S", prompt_id: "T" })).toBeUndefined();
+    expect(claude({ file_path: linked })).toEqual([]);
+    expect(observeHook(target("claude"), "interrupt", { session_id: "S", prompt_id: "T" })).toEqual([]);
+    const acknowledgement = join(writable, "acknowledgement-0123abcd");
+    writeFileSync(acknowledgement, "0123abcd");
+    expect(claude({ file_path: acknowledgement })).toEqual([
+      { launch: "L", session: "S", turn: "T", event: "acknowledgement", ref: "0123abcd" },
+    ]);
+    const prompted = (prompt: string) =>
+      observeHook(target("claude"), "prompt", { session_id: "S", prompt_id: "T", prompt });
+    expect(prompted("Read p.md and follow it. It is round 2 of review 1. It carries tell attempt 0123abcd.")).toEqual([
+      expect.objectContaining({ event: "prompt", ref: "0123abcd" }),
+    ]);
+    expect(prompted("It carries tell attempt 0123abcd. Read p.md.")[0]).not.toHaveProperty("ref");
 
     const patch = `*** Begin Patch\n*** Add File: ${findings}\n+{}\n*** End Patch`;
     const codex = (payload: Record<string, unknown>) =>
       observeHook(target("codex"), "tool-end", { session_id: "S", turn_id: "T", ...payload });
-    expect(codex({ tool_name: "apply_patch", tool_input: { command: patch } })).toMatchObject({ request: "R1" });
-    expect(codex({ tool_name: "shell", tool_input: { command: patch } })).toBeUndefined();
-    expect(observeHook(target("codex"), "interrupt", { session_id: "S", turn_id: "T" })).toMatchObject({
-      event: "interrupt",
-    });
+    expect(codex({ tool_name: "apply_patch", tool_input: { command: patch } })).toMatchObject([{ request: "R1" }]);
+    expect(codex({ tool_name: "shell", tool_input: { command: patch } })).toEqual([]);
+    expect(observeHook(target("codex"), "interrupt", { session_id: "S", turn_id: "T" })).toMatchObject([
+      { event: "interrupt" },
+    ]);
     expect(
       observeHook(target("codex"), "turn-end", { session_id: "S", turn_id: "T", background_tasks: [{}] }),
-    ).toMatchObject({ event: "turn-end", background: 1 });
-    expect(observeHook(target("codex"), "prompt", { session_id: "S" })).toBeUndefined();
+    ).toMatchObject([{ event: "turn-end", background: 1 }]);
+    expect(observeHook(target("codex"), "prompt", { session_id: "S" })).toEqual([]);
 
-    deliver(target("codex").destination, { launch: "L", session: "S", turn: "T", event: "interrupt" });
+    deliver(target("codex").destination, [{ launch: "L", session: "S", turn: "T", event: "interrupt" }]);
     expect(readFileSync(join(root.path, "events.jsonl"), "utf8")).toContain('"event":"interrupt"');
   });
 

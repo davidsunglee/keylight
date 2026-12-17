@@ -62,7 +62,7 @@ A headless step as a supervised run runs it: an ordinary session that advances w
 A session step a person works in, which ends on their answer unless it sets `confirm: false`: a manual run asks for it when they quit the session, and a supervised run once its session delivers the step or they quit it.
 
 **Evidence**:
-What a step must leave behind to count as finished: its document, all its phases marked done, or its check passing.
+What a step must leave behind to count as finished: its document, all its phases marked done, or its check passing. An implementation step's evidence includes its reviews' accepted findings, so a tell that revises a review's round makes earlier evidence stale.
 _Avoid_: unmet, requirements
 
 **Profile**:
@@ -144,7 +144,7 @@ A harness's own connection to Linear, through which keylight reads a ticket in a
 _Avoid_: Linear MCP, Linear plugin
 
 **Session**:
-One harness conversation carrying out one step.
+One harness conversation carrying out one step. A native reviewer's conversation is the reviewer's own, not a session of the step.
 
 **Resume**:
 To start a session's harness again on the same conversation.
@@ -157,16 +157,16 @@ The first message a new session receives: the skill to run, the step's prompt, a
 A line a person leaves for the next session of a later step, delivered in a new session's opening message or as a resumed session's first message. A step's notes accumulate and arrive together, in the order given.
 
 **Tell**:
-An instruction the person sends through the supervisor to an open step. The task record keeps its exact words, acceptance time and step occurrence.
+An instruction the person sends through the supervisor to an open step, for its session or, with `--reviewer`, for the native reviewer of one of its numbered reviews. The task record keeps its exact words, acceptance time, step occurrence and review number. A reviewer's tell during a round revises the round's request, so only findings written after it finish the round; after a findings verdict it waits for the next round's prompt; a clean verdict refuses it. Any outstanding tell keeps the step from completing.
 
 **Submission attempt**:
-One attempt by the runner to give a tell or group of tells to a step's session. Its reference links the submitted words to the observed foreground turn.
+One attempt by the runner to give a tell or group of tells to their recipient, the step's session or a native reviewer. Its task-wide reference links the submitted words to the recipient's observed turn; each recipient's attempts settle in acceptance order, independently of the other's.
 
 **Mid-turn tell**:
 A submission attempt that reaches a busy session during its current turn, as context from the session's own hook after a top-level tool call or at its Stop, instead of as a new prompt once it is idle.
 
 **Acknowledgement**:
-A session's proof that a mid-turn tell reached it, made by running `keylight step ack REF` in the turn the tell was passed into. Its states are _ack requested_ and _ack received_.
+A recipient's proof that a mid-turn tell reached it, in the turn the tell was passed into: a step's session runs `keylight step ack REF`, and a native reviewer writes the file `acknowledgement-REF` in its launch's private directory. Its states are _ack requested_ and _ack received_.
 
 **Reopen**:
 To resume a step's recorded session in a further pane, outside the run, with `keylight step reopen`; the task's progress does not change.
@@ -176,7 +176,7 @@ _Avoid_: revisit (which is a run going back into a step with `--from`)
 A session's statement, made with `keylight step deliver`, that its step's work is finished; refused while the step's evidence is missing.
 
 **Event log**:
-A step's append-only record, in its task folder, of what its supervised session's hooks, its delivery and its runner observed.
+A step's append-only record, in its task folder, of what its supervised session's hooks, its delivery and its runner observed. Each workflow review keeps its own beside it, of what its native reviewer's hooks observed, which settles the reviewer's submission attempts.
 
 **Gate**:
 A named point inside a step where the skill fetches a message to act on.

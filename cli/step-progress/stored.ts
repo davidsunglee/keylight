@@ -2,7 +2,8 @@ import type { ReviewsByBoundary } from "../../plugin/skills/review-loop/scripts/
 import { TaskError } from "../errors";
 import { processIsAlive } from "../record";
 import type { LaunchSettings, Step } from "../settings";
-import { type TellHistory, tellProgress } from "./tells";
+import { type RecipientTellState, recipientTellState, type StepTellSummary, stepTellSummary } from "./tell-state";
+import type { TellHistory } from "./tells";
 
 export const now = () => new Date().toISOString();
 
@@ -86,7 +87,8 @@ export interface StoredProgress extends TellHistory {
   readonly supervisor?: { readonly tellDecisions?: Readonly<Record<string, string | readonly string[]>> };
 }
 
-type TellProgress = ReturnType<typeof tellProgress>;
+/** The tells for the step's session, and the summary of every tell for the occurrence, whoever it is for. */
+type TellProgress = RecipientTellState & StepTellSummary;
 export type StepWithTellProgress = StoredStep & TellProgress & { reviews?: ReviewsByBoundary };
 
 export type StepProgress = Pick<
@@ -118,6 +120,20 @@ export function openedStep(step: Step, session: Pick<RecordedSession, "sessionMo
   return opened ? { ...step, mode: opened.mode, confirm: opened.confirm } : step;
 }
 
+/** The boundary the step's numbered review covers, or covered before another review superseded it. */
+export function reviewBoundary(stored: StoredProgress, step: string, reviewNumber: number) {
+  return Object.values(stored.reviews?.[step] ?? {}).find(
+    (review) => review?.reviewNumber === reviewNumber || review?.superseded?.includes(reviewNumber),
+  )?.boundary;
+}
+
+/** Whether the numbered review is one a prompt can still reach: the current review of its boundary, and not clean. */
+export function reviewStillOpen(reviews: ReviewsByBoundary | undefined, reviewNumber: number) {
+  return Object.values(reviews ?? {}).some(
+    (review) => review?.reviewNumber === reviewNumber && review.current.accepted?.verdict !== "clean",
+  );
+}
+
 /** Step `name` with its tells' progress and the reviews it started. An answer check whose process has gone no longer counts. */
 export function stepIn(stored: StoredProgress, name: string): StepWithTellProgress | undefined {
   let step: StepWithTellProgress | undefined = stored.steps[name];
@@ -125,7 +141,12 @@ export function stepIn(stored: StoredProgress, name: string): StepWithTellProgre
   const reviews = stored.reviews?.[name];
   if (step && reviews) step = { ...step, reviews };
   if (step?.status !== "open" || !stored.tells?.length || !step.occurrence) return step;
-  return { ...step, ...tellProgress(stored, step.occurrence) };
+  const { occurrence } = step;
+  return {
+    ...step,
+    ...recipientTellState(stored, { step: name, occurrence }),
+    ...stepTellSummary(stored, name, occurrence, (reviewNumber) => reviewStillOpen(reviews, reviewNumber)),
+  };
 }
 
 export function targetedStep(stored: StoredProgress, name: string, occurrence: string | undefined) {

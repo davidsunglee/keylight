@@ -52,7 +52,7 @@ export function open(
       continuing &&
       previous?.session &&
       (previous.session.harness !== session.harness || previous.session.id !== session.id) &&
-      stepIn(stored, name)?.pendingTells
+      stepIn(stored, name)?.outstanding
     )
       throw new TaskError(
         `Resume ${name} with its recorded ${previous.session.harness} conversation to deliver its outstanding tells.`,
@@ -301,7 +301,7 @@ export function deliver(
     const refused = ctx.change((stored) => {
       reviewed = sameReviewEvidence(stepIn(stored, ctx.name)?.reviews, current?.reviews);
       if (!reviewed) return false;
-      const obstacle = deliveryObstacle(stored, occurrence);
+      const obstacle = deliveryObstacle(stored, ctx.name, occurrence);
       if (obstacle) return obstacle;
       appendObservation(ctx.folder, ctx.name, { event: "delivery", session, occurrence, launch });
       return false;

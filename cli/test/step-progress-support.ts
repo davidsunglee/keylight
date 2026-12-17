@@ -4,9 +4,16 @@
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ReviewerObservation } from "../../plugin/skills/review-loop/scripts/contracts";
+import { publishFindings, stageFindings } from "../../plugin/skills/review-loop/scripts/findings";
+import { digest } from "../../plugin/skills/review-loop/scripts/findings-format";
 import { TaskRecord } from "../record";
 import { loadSettings } from "../settings";
-import type { TellTarget } from "../step-progress";
+import { type LiveTellTarget, logObservation, logReviewObservations, type ReviewerReport } from "../step-progress";
+
+type ReviewerTurnHook = NonNullable<ReviewerReport["point"]>;
+
+import { answer } from "./fakes/review-answers";
 import { type RecordWithSteps, withSteps } from "./run-support";
 import { tempDir } from "./support";
 
@@ -71,7 +78,7 @@ export function task({ markedImplementation = false } = {}) {
 export const PANE = "block:runner";
 
 /** `name` opened by a supervised runner in PANE, in a codex session "thread", with the target of its launch "a". */
-export function supervisedStep(record: RecordWithSteps, name: string): TellTarget {
+export function supervisedStep(record: RecordWithSteps, name: string): LiveTellTarget {
   const { since } = record.takeRunner(PANE, () => null);
   record.openStep(name, { harness: "codex", id: "thread" }, { pane: PANE });
   return { step: name, occurrence: record.step(name)!.occurrence!, session: "thread", pane: PANE, since, launch: "a" };
@@ -85,14 +92,133 @@ export function finish(record: RecordWithSteps, name: string) {
   expect(step.finish(checked.token)).toBe(true);
 }
 
-export function acceptTell(record: RecordWithSteps, target: TellTarget, words: string) {
+export function acceptTell(record: RecordWithSteps, target: LiveTellTarget, words: string) {
   const step = record.progress(target.step);
-  const route = step.tellTarget();
+  const route = step.resolveTellRoute();
   if (route.via !== "live") throw new Error(`${target.step} would resume`);
   return step.acceptTell(route.token, words, target);
 }
 
-export function claimSubmission(record: RecordWithSteps, target: TellTarget) {
+export function claimSubmission(record: RecordWithSteps, target: LiveTellTarget) {
   const step = record.progress(target.step);
-  return step.claimSubmission(step.tellTarget().token, target);
+  return step.claimSubmission(step.resolveTellRoute().token, target);
+}
+
+export const REVIEWED_STEP = "implement-outline";
+const STEP = REVIEWED_STEP;
+export const BOUNDARY = "implementation";
+export const LAUNCH = "L1";
+export const CONVERSATION = "rc";
+const REVIEWER_PANE = "block:reviewer";
+export const CAPACITY = { unit: "utf8", limit: 5000 } as const;
+
+/**
+ * The implementation step open under a supervised runner, its session busy
+ * in turn "t1", with review 1 of `implementation` at round 1 and its native
+ * reviewer started in a pane. The evidence check passes but for the review.
+ */
+export function reviewedStep() {
+  const demo = task({ markedImplementation: true });
+  writeFileSync(join(demo.folder, "checked"), "");
+  const record = demo.open();
+  const target = supervisedStep(record, STEP);
+  const { occurrence, session, launch } = target;
+  logObservation(demo.folder, STEP, { event: "launch", prompted: true, pane: PANE, occurrence, launch, session });
+  logObservation(demo.folder, STEP, { event: "prompt", by: "harness", session, turn: "t1", occurrence, launch });
+  const step = record.progress(STEP);
+  const reviews = step.reviews(occurrence);
+  mkdirSync(join(demo.folder, "reviews"));
+  const prompt = join(demo.folder, "reviews", "01-review-prompt-implementation.md");
+  writeFileSync(prompt, "# Review\n");
+  const ref = { boundary: BOUNDARY, reviewNumber: 1, launchId: LAUNCH };
+  const review = () => reviews.read(BOUNDARY)!;
+  const request = (round: number) =>
+    reviews.lifecycle.requestRound({
+      reviewNumber: 1,
+      boundary: BOUNDARY,
+      prompt,
+      round,
+      requestId: crypto.randomUUID(),
+      reviewer: { harness: "codex" },
+      explicit: {},
+      base: { commit: "base" },
+    });
+  const startReviewer = () => {
+    const current = review().current;
+    const claimed = reviews.lifecycle.claimLaunch({ ...ref, ...current, owner: process.pid, mode: "native" });
+    expect(claimed).toMatchObject({ review: expect.anything() });
+    reviews.lifecycle.recordProcess(ref, {
+      pane: REVIEWER_PANE,
+      conversation: CONVERSATION,
+      request: current.requestId,
+    });
+  };
+  request(1);
+  startReviewer();
+
+  /** What the reviewer's own hooks report, with `point` where its busy turn can take tells. */
+  const reviewerHook = (observations: Partial<ReviewerObservation>[], point?: Partial<ReviewerTurnHook>) =>
+    logReviewObservations(record, STEP, {
+      observations: observations.map((each) => ({
+        launch: LAUNCH,
+        session: CONVERSATION,
+        ...each,
+      })) as ReviewerObservation[],
+      ...(point && {
+        point: {
+          hook: "tool",
+          session: CONVERSATION,
+          launch: LAUNCH,
+          writable: "/private/review",
+          capacity: CAPACITY,
+          ...point,
+        } as ReviewerTurnHook,
+      }),
+    });
+  const reviewerTurn = (turn: string, text = "Read the round.") =>
+    reviewerHook([{ event: "prompt", turn, digest: digest(text) }]);
+  const reviewerEnds = (turn: string) => reviewerHook([{ event: "turn-end", turn, background: 0 }]);
+  const tellReviewer = (words: string) => step.acceptReviewerTell(step.resolveReviewerRoute(BOUNDARY), words);
+
+  /** Stages the reviewer's answer for the round's current request and asks the lifecycle to accept it. */
+  const accept = (verdict: "clean" | "findings", requestId = review().current.requestId) => {
+    const current = { ...review(), current: { ...review().current, requestId } };
+    const staged = stageFindings(current, answer({ verdict }));
+    if ("problem" in staged) throw new Error(staged.problem);
+    return reviews.lifecycle.acceptRound({
+      boundary: BOUNDARY,
+      launchId: LAUNCH,
+      conversation: CONVERSATION,
+      ...staged,
+    });
+  };
+  /** Publishes the accepted clean round and closes its reviewer's pane, as the driver does. */
+  const closeClean = () => {
+    const accepted = review().current.accepted!;
+    expect(publishFindings(review(), accepted)).toMatchObject({ verdict: "clean" });
+    reviews.lifecycle.retirePane(ref);
+  };
+  /** The step's tells as status states them, once the logs are folded in. */
+  const tells = () => {
+    record.progress(STEP).track({ sessionRunning: true });
+    return step.facts().tells;
+  };
+  return {
+    demo,
+    record,
+    target,
+    step,
+    reviews,
+    review,
+    request,
+    startReviewer,
+    reviewerHook,
+    reviewerTurn,
+    reviewerEnds,
+    tellReviewer,
+    accept,
+    closeClean,
+    tells,
+    [Symbol.dispose]: () => demo[Symbol.dispose](),
+  };
 }

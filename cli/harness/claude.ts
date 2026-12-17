@@ -1,5 +1,10 @@
 import type { FileSink } from "bun";
-import { claudeConversationArgs, claudeModelArgs } from "../../plugin/skills/review-loop/scripts/harness";
+import {
+  claudeConversationArgs,
+  claudeModelArgs,
+  tellCarrier,
+  tellContextOutput,
+} from "../../plugin/skills/review-loop/scripts/harness";
 import {
   CLAUDE_TELL_MOD,
   closeClaudeTellDirectory,
@@ -18,7 +23,6 @@ import {
   hookReader,
   PERMISSION_NOTIFICATION,
   text,
-  turnHookOf,
 } from "./hooks";
 import type { HookKind, SessionIo } from "./session";
 import {
@@ -243,17 +247,6 @@ function namedByPrompt(observed: HookObservation | undefined, promptId: string |
   return named && promptId ? { ...observed, promptId } : observed;
 }
 
-/** Claude Code saves a hook's context over 10,000 characters to a file and shows the model a preview. */
-const CLAUDE_CONTEXT_LIMIT = 10_000;
-
-function claudeTurnHook(kind: HookKind, raw: unknown) {
-  const payload = (raw ?? {}) as HookPayload & { prompt_id?: unknown };
-  const tasks = payload.background_tasks;
-  const background = Array.isArray(tasks) && tasks.length > 0;
-  const hook = kind === "tool-batch" ? "tool" : kind === "turn-end" && !background ? "stop" : undefined;
-  return turnHookOf({ ...payload, turn: payload.prompt_id }, hook, { unit: "utf16", limit: CLAUDE_CONTEXT_LIMIT });
-}
-
 export const claude: Harness = {
   prepare: prepareClaude,
   tellRuntime: {
@@ -284,11 +277,8 @@ export const claude: Harness = {
   },
   readTellReadiness: (_pane, _activity, target) => sampleClaude(target),
   submitTell: offerClaude,
-  turnHook: claudeTurnHook,
-  contextOutput(hook, message) {
-    const hookEventName = hook === "tool" ? "PostToolBatch" : "Stop";
-    return JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: message } });
-  },
+  turnHook: (kind, raw) => tellCarrier("claude", kind, raw),
+  contextOutput: (hook, message) => tellContextOutput("claude", hook, message),
   sessionId: (env) => env.CLAUDE_CODE_SESSION_ID || undefined,
   // A background command's exit starts a turn by itself.
   wake: () => null,

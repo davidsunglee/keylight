@@ -1,6 +1,6 @@
 import { type StartedProcess, startProcess } from "../../plugin/skills/review-loop/scripts/harness";
 import type { LaunchSettings, Step } from "../settings";
-import type { HookObservation, TellReceipt, TellTarget, TurnHook } from "../step-progress";
+import type { HookObservation, LiveTellTarget, TellReceipt, TurnHook } from "../step-progress";
 
 /** A new session's opening message: the skill to run, then the rest of the message in parts. */
 interface Opening {
@@ -86,7 +86,7 @@ export interface Harness {
     close(launch: string, directory: string, folder: string, replay?: (kind: string, payload: string) => void): void;
     replay(launch: string, directory: string, folder: string, report: (kind: string, payload: string) => void): void;
     observesTurn(
-      target: Pick<TellTarget, "launch" | "directory" | "occurrence" | "session" | "pane">,
+      target: Pick<LiveTellTarget, "launch" | "directory" | "occurrence" | "session" | "pane">,
       turn: string,
     ): Promise<boolean>;
   };
@@ -100,9 +100,9 @@ export interface Harness {
   readTellReadiness(
     pane: string,
     foregroundActivityAt?: string,
-    target?: TellTarget,
+    target?: LiveTellTarget,
   ): HarnessTellReadiness | Promise<HarnessTellReadiness>;
-  submitTell(target: TellTarget, attempt: { ref: string; message: string }): TellReceipt | Promise<TellReceipt>;
+  submitTell(target: LiveTellTarget, attempt: { ref: string; message: string }): TellReceipt | Promise<TellReceipt>;
   /** The busy top-level turn a hook fired in, when that hook can carry mid-turn tells into it. */
   turnHook(kind: HookKind, payload: unknown): TurnHook | undefined;
   /** What the hook prints to add the claimed message to its turn's context. */

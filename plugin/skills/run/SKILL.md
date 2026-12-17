@@ -89,7 +89,7 @@ Tell the person in a line or two what the report means for them, then act:
 
 - **A step began, or its session started, or it is working:** say so in one line. An interactive step that opened after an autonomous one did not take focus, so tell them it is waiting for them in its pane.
 - **A delivery awaits confirmation:** when the report names a document, link it with `keylight viewer url`, by its path inside the task link `keylight task show --task <task>` prints. Ask whether the step is complete: go on, stop for now, or not yet. Their answer is `keylight step answer done`, `done-stop` or `open`.
-- **For a tell report,** identify the step and the instruction or group it covers. Match the reported tell IDs to their words in `keylight task status --task <task>` when needed. Relay the outcome. A turn end reports progress. A tell the step got while busy, a mid-turn tell, is reported first when its session acknowledges it, then when its turn ends; an interrupted turn leaves the step needing a fresh delivery or the person's `done`. When the runner asks for a fresh completion decision, name the covered instructions in the question and wait for the person's new answer.
+- **For a tell report,** identify its recipient, the step or the step's reviewer of the named boundary, and the instruction or group it covers. Match the reported tell IDs to their words in `keylight task status --task <task>` when needed. Relay the outcome. A turn end reports progress. A tell the step got while busy, a mid-turn tell, is reported first when its session acknowledges it, then when its turn ends; an interrupted turn leaves the step needing a fresh delivery or the person's `done`. When the runner asks for a fresh completion decision, name the covered instructions in the question and wait for the person's new answer.
 - **When asked whether to resend or dismiss,** show the recorded words and the full decision reference. Say whether submission failed, submission is uncertain (as when a mid-turn tell's turn ended before its session acknowledged it), or the instruction reached the named turn and its end is uncertain. Ask which action the person wants. Use `keylight step tell <step> --resend <ref>` or `--dismiss <ref>` only for the reference their answer approves. If a reply could answer an earlier decision, ask which full reference they mean.
 - **A repeated tell report** with the same attempt, outcome and decision reference (if any) is the same notification. Keep one wait running as above and ask each question once.
 - **A step is held:** name the step and give `keylight step release <step>`. Run it on the person's word. The step can work and deliver while held.
@@ -111,6 +111,7 @@ The person talks to you in their own words; each thing they can say about the ta
 | Hold a named autonomous step | `keylight step hold <step>` |
 | Let a held step carry on | `keylight step release <step>` |
 | Pass a fact or instruction to an open step | `keylight step tell --task TASK -- STEP TEXT` |
+| Pass an instruction to the reviewer of an open step's review | `keylight step tell --task TASK --reviewer BOUNDARY -- STEP TEXT` |
 | A later step should know something | `keylight step note "<text>"`, with `--step <step>` when it is not for the next session step |
 | Open a finished step's session again | `keylight step reopen <step>`, with `--note "<request>"` when it has work to do |
 | Go on to another workflow, keeping the done steps | `keylight step open --workflow <workflow>` |
@@ -120,6 +121,7 @@ The person talks to you in their own words; each thing they can say about the ta
 
 - **`done` is refused while the step's evidence is missing.** Tell them what is missing.
 - **Acknowledge a hold after the command confirms it.** Name the held step so the person knows they can follow up in its pane. If the command refuses, report the refusal.
+- **A tell for a reviewer goes to the review of the boundary the person names,** as `keylight task status` lists the step's reviews. During a round the reviewer answers that round again with the words; after a findings verdict they wait for its next round. A clean review takes no more tells: report the refusal.
 - **Send the person's wording exactly once.** If you draft the instruction, show the proposed words and wait for their approval before sending. Pass STEP and TEXT as two shell-quoted literal arguments after `--`. Report the runner's acceptance or its reason for refusal. For a dialog, direct the person to the indicated pane.
 - **A note given with an answer is recorded first,** since `done` opens the next step at once and the note must already be waiting. Tell them which step will receive it.
 - **Every request to reopen is `keylight step reopen`,** a repeated one included. Tell the person what it answered, a refusal included.

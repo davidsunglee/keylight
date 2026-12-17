@@ -6,7 +6,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Review, ReviewerHarness, ReviewerSettings } from "./contracts";
-import { awaitRound, driveRound, type RoundOutcome, type RoundWork } from "./drive-round";
+import { awaitRound, driveRound, type RoundOutcome, type RoundWork, type Steering } from "./drive-round";
 import { applyReviewerChoices, type ReviewLifecycle } from "./lifecycle";
 import type { ReviewObservations } from "./native-review";
 import { isBoundary, reviewNumberOf } from "./review-paths";
@@ -157,13 +157,14 @@ export async function runRound(args: RoundArgs, host: RoundHost): Promise<number
 
 /**
  * One pass over a review that another process waits on, for the host that
- * drives it: the reviewer session is made once, so its pane checks are
- * shared between passes.
+ * drives it and keeps the person's tells for its reviewer: the reviewer
+ * session is made once, so its pane checks are shared between passes.
  */
 export function roundDriver(
   host: Pick<RoundHost, "checkout" | "env" | "pane" | "observations">,
   lifecycle: ReviewLifecycle,
+  steering?: Steering,
 ): (review: Review) => Promise<RoundOutcome> {
   const session = reviewerSession(host.checkout, host.env, host);
-  return (review) => driveRound(review, { lifecycle, session, owner: process.pid });
+  return (review) => driveRound(review, { lifecycle, session, owner: process.pid, steering });
 }

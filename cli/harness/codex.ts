@@ -1,10 +1,15 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { codexHookArgs, codexModelArgs } from "../../plugin/skills/review-loop/scripts/harness";
+import {
+  codexHookArgs,
+  codexModelArgs,
+  tellCarrier,
+  tellContextOutput,
+} from "../../plugin/skills/review-loop/scripts/harness";
 import { nativeProgramStatus } from "../rex";
 import type { TellReceipt } from "../step-progress";
-import { HOOK_EVENTS, HOOK_KINDS, type HookPayload, hookCommand, hookReader, text, turnHookOf } from "./hooks";
+import { HOOK_EVENTS, HOOK_KINDS, type HookPayload, hookCommand, hookReader, text } from "./hooks";
 import {
   type Harness,
   harnessEnv,
@@ -200,12 +205,6 @@ function queueCodex(thread: string, message: string): TellReceipt {
   }
 }
 
-/**
- * Codex spills a hook's context over about 2,500 tokens to disk, leaving the
- * model a preview. Counting a token for every two bytes keeps a batch under it.
- */
-const CODEX_CONTEXT_BYTES = 5_000;
-
 /** Escape can interrupt a Codex turn without a Stop hook. Its native idle update follows that turn's activity. */
 function idleAfter(status: ReturnType<typeof nativeProgramStatus>, activityAt: string) {
   return status?.state === "idle" && Date.parse(status.updated_at ?? "") > Date.parse(activityAt);
@@ -234,18 +233,8 @@ export const codex: Harness = {
   },
   turnInterrupted: (pane, activityAt) => idleAfter(nativeProgramStatus(pane, "codex"), activityAt),
   submitTell: (target, attempt) => queueCodex(target.session, attempt.message),
-  turnHook(kind, raw) {
-    const payload = (raw ?? {}) as HookPayload;
-    const hook = kind === "tool-end" ? "tool" : kind === "turn-end" ? "stop" : undefined;
-    return turnHookOf({ ...payload, turn: payload.turn_id }, hook, { unit: "utf8", limit: CODEX_CONTEXT_BYTES });
-  },
-  contextOutput(hook, message) {
-    return JSON.stringify(
-      hook === "tool"
-        ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: message } }
-        : { decision: "block", reason: message },
-    );
-  },
+  turnHook: (kind, raw) => tellCarrier("codex", kind, raw),
+  contextOutput: (hook, message) => tellContextOutput("codex", hook, message),
   sessionId: (env) => env.CODEX_THREAD_ID || undefined,
   wake: (thread, message) => queueCodex(thread, message).problem ?? null,
   async run(session, io) {

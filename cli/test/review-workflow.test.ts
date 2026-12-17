@@ -470,7 +470,7 @@ describe.serial("a workflow review in Rex", () => {
     expect(await fx.round(fx.prompt(), 1)).toMatchObject({ code: 0 });
     const launch = storedReviews(fx.repo).implementation?.pane?.launchId;
     const report = async (observation: Record<string, unknown>) => {
-      using _stdin = pipedStdin(JSON.stringify({ folder: fx.folder, step: STEP, observation }));
+      using _stdin = pipedStdin(JSON.stringify({ folder: fx.folder, step: STEP, observations: [observation] }));
       return await keylight("step", "event", "review");
     };
     const before = reviewLog(fx.folder).length;
@@ -532,6 +532,136 @@ describe.serial("a workflow review in Rex", () => {
       pass();
       return storedReviews(fx.repo).implementation?.pane === undefined;
     }, "the runner to close the clean reviewer's pane");
+  }, 30000);
+
+  test("under supervision a tell for the reviewer revises its round, which the runner tells the idle reviewer to answer again", async () => {
+    using fx = openImplementation("", undefined, { pane: CALLER, supervised: true });
+    using rex = fakeRex(fx.repo.home);
+    fx.harness.review({ codex: [{ verdict: "findings", interrupt: true }, { verdict: "clean" }] });
+    appendEvent(fx.folder, STEP, { event: "launch", occurrence: fx.occurrence, launch: "L1", prompted: true });
+    using _launch = scopedEnv({ KEYLIGHT_STEP_LAUNCH: "L1" });
+    const step = taskSteps(TaskRecord.open(fx.folder)!, {
+      task: "demo",
+      settings: loadSettings(fx.repo.configDir),
+    }).step(STEP);
+    const drive = reviewDriver(step, CALLER, process.env);
+    const pass = () => {
+      const { reviews } = step.track({ sessionRunning: true });
+      if (reviews) drive(reviews.occurrence, reviews.byBoundary);
+    };
+    let done = false;
+    const waiting = fx.round(fx.prompt(), 1);
+    void waiting.then(() => {
+      done = true;
+    });
+    const interrupted = () =>
+      readFileSync(join(fx.folder, ".keylight-events", "reviews", "01-implementation.jsonl"), "utf8").includes(
+        '"interrupt"',
+      );
+    await eventually(() => {
+      pass();
+      return existsSync(join(fx.folder, ".keylight-events", "reviews", "01-implementation.jsonl")) && interrupted();
+    }, "the reviewer's turn to be interrupted after its findings");
+    const told = storedReviews(fx.repo).implementation!.current.requestId;
+
+    const tell = await keylight(
+      "step",
+      "tell",
+      "--reviewer",
+      "implementation",
+      "--",
+      STEP,
+      "Check the lower bound too.",
+    );
+    expect(tell).toMatchObject({ code: 0, stdout: expect.stringContaining("implementation reviewer (review 1)") });
+    expect(storedReviews(fx.repo).implementation!.current.requestId).not.toBe(told);
+    while (!done) {
+      pass();
+      await Bun.sleep(100);
+    }
+    expect(await waiting).toMatchObject({ code: 0 });
+    expect(rex.splits()).toHaveLength(1);
+    const rounds = readFileSync(join(process.env.FAKE_HARNESS_DIR!, "reviewer", "rounds.jsonl"), "utf8").trim();
+    expect(rounds.split("\n").map((line) => (JSON.parse(line) as { line: string }).line)).toEqual([
+      expect.not.stringContaining("tell attempt"),
+      expect.stringMatching(/It carries tell attempt [0-9a-f]{8}\.$/),
+    ]);
+    expect(storedReviews(fx.repo).implementation?.current.accepted).toMatchObject({ verdict: "clean" });
+    step.track({ sessionRunning: true });
+    expect(step.facts().tells).toEqual([
+      expect.objectContaining({
+        text: "Check the lower bound too.",
+        state: "turn ended",
+        reviewer: { reviewNumber: 1, boundary: "implementation", closed: true },
+      }),
+    ]);
+    expect((await keylight("step", "tell", "--reviewer", "implementation", "--", STEP, "Late.")).stderr).toContain(
+      "already clean",
+    );
+
+    const supervisor = rex.standIn();
+    readRecord(fx.repo).recordSupervisor(supervisor, () => null);
+    using _supervisor = scopedEnv({
+      REX_BLOCK: supervisor,
+      CLAUDE_CODE_SESSION_ID: undefined,
+      CODEX_THREAD_ID: undefined,
+    });
+    expect((await keylight("task", "wait")).stdout).toMatch(
+      new RegExp(`${STEP}'s implementation reviewer's turn for tell attempt [0-9a-f]{8} ended\\. Review 1\\.`),
+    );
+  }, 30000);
+
+  test("under supervision a Claude reviewer Rex shows idle without a hook is recorded as interrupted and told the person's words", async () => {
+    using fx = openImplementation("", undefined, { pane: CALLER, supervised: true });
+    using rex = fakeRex(fx.repo.home);
+    fx.harness.review({ claude: [{ verdict: "findings", awaitCue: "answer" }, { verdict: "clean" }] });
+    appendEvent(fx.folder, STEP, { event: "launch", occurrence: fx.occurrence, launch: "L1", prompted: true });
+    using _launch = scopedEnv({ KEYLIGHT_STEP_LAUNCH: "L1" });
+    const step = taskSteps(TaskRecord.open(fx.folder)!, {
+      task: "demo",
+      settings: loadSettings(fx.repo.configDir),
+    }).step(STEP);
+    const drive = reviewDriver(step, CALLER, process.env);
+    const pass = () => {
+      const { reviews } = step.track({ sessionRunning: true });
+      if (reviews) drive(reviews.occurrence, reviews.byBoundary);
+    };
+    let done = false;
+    const waiting = fx.round(fx.prompt(), 1, "--harness", "claude");
+    void waiting.then(() => {
+      done = true;
+    });
+    const log = join(fx.folder, ".keylight-events", "reviews", "01-implementation.jsonl");
+    await eventually(() => {
+      pass();
+      return existsSync(log) && readFileSync(log, "utf8").includes('"prompt"');
+    }, "the reviewer's first turn to start");
+    const { pane } = storedReviews(fx.repo).implementation!.pane!;
+    rex.programStatus(pane, {
+      app: "claude-code",
+      state: "idle",
+      updated_at: new Date(Date.now() + 60_000).toISOString(),
+    });
+    expect(await keylight("step", "tell", "--reviewer", "implementation", "--", STEP, "Mind the cache.")).toMatchObject(
+      {
+        code: 0,
+      },
+    );
+    await eventually(() => {
+      pass();
+      return readFileSync(log, "utf8").includes('"interrupt"');
+    }, "the quiet turn to be recorded as interrupted");
+    const cues = join(process.env.FAKE_HARNESS_DIR!, "reviewer", "cues");
+    mkdirSync(cues, { recursive: true });
+    writeFileSync(join(cues, "answer"), "");
+    while (!done) {
+      pass();
+      await Bun.sleep(100);
+    }
+    expect(await waiting).toMatchObject({ code: 0 });
+    const rounds = readFileSync(join(process.env.FAKE_HARNESS_DIR!, "reviewer", "rounds.jsonl"), "utf8").trim();
+    expect(rounds.split("\n").at(-1)).toMatch(/It carries tell attempt [0-9a-f]{8}\./);
+    expect(storedReviews(fx.repo).implementation?.current.accepted).toMatchObject({ verdict: "clean" });
   }, 30000);
 
   test("under supervision a clean round whose pane Rex cannot close holds the waiting command and the step's evidence until the runner closes it", async () => {

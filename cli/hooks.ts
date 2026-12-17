@@ -9,9 +9,10 @@ import {
   hasActiveTurn,
   interruptedTurns,
   logObservation,
-  logReviewObservation,
+  logReviewObservations,
   matchSubmission,
   passToTurn,
+  type ReviewerReport,
   type TaskStep,
 } from "./step-progress";
 
@@ -121,23 +122,26 @@ function logInterruptedTurns(folder: string, step: string, launched: Parameters<
 }
 
 /**
- * `keylight step event review`: logs a native reviewer's observation in its review's own log, which only
- * the step's recorded review for that launch can take. Nothing here reads the
- * harness's payload or runs a round.
+ * `keylight step event review`: logs a native reviewer's observations in its
+ * review's own log, which only the step's recorded review for that launch can
+ * take, and passes the tells waiting for the reviewer into its busy turn at
+ * the point its hook reported, printed in its harness's form. Nothing here
+ * reads the harness's payload or runs a round.
  */
-export function recordReviewObservation(payload: string): string | null {
-  let reported: { folder?: unknown; step?: unknown; observation?: Parameters<typeof logReviewObservation>[2] };
+export function recordReviewObservation(payload: string): string | { output: string } | null {
+  let reported: { folder?: unknown; step?: unknown } & Partial<ReviewerReport>;
   try {
     reported = JSON.parse(payload);
   } catch {
     reported = {};
   }
-  const { folder, step, observation } = reported;
+  const { folder, step, observations, point } = reported;
   const record = typeof folder === "string" ? TaskRecord.open(folder) : null;
-  if (!record || typeof step !== "string" || typeof observation?.launch !== "string")
+  const named = Array.isArray(observations) && observations.every((each) => typeof each?.launch === "string");
+  if (!record || typeof step !== "string" || !named || (point && typeof point.launch !== "string"))
     return "keylight step event review is run by the hooks of a workflow review's reviewer";
-  logReviewObservation(record, step, observation);
-  return null;
+  const passed = logReviewObservations(record, step, { observations, ...(point && { point }) });
+  return passed ? { output: HARNESSES[passed.harness].contextOutput(passed.hook, passed.message) } : null;
 }
 
 /**

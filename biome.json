@@ -428,6 +428,26 @@
       }
     },
     {
+      "includes": ["cli/step-progress/tell-state.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./tells"],
+                    "message": "Tell state derives each recipient's routing and the occurrence's completion from the tell history alone, so every caller reads both from one view."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["cli/harness/*.ts"],
       "linter": {
         "rules": {

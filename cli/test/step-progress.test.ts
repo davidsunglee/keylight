@@ -7,13 +7,19 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadSettings } from "../settings";
-import { logObservation, matchSubmission, type TellTarget } from "../step-progress";
+import { type LiveTellTarget, logObservation, matchSubmission } from "../step-progress";
 import { acceptTell, claimSubmission, finish, PANE, supervisedStep, task } from "./step-progress-support";
 
 type Observation = Parameters<typeof logObservation>[2];
 
 /** What the harness observes of `target`'s turn `turn`: the tell's prompt, its end, or the session's exit. */
-function observe(folder: string, target: TellTarget, kind: "prompt" | "turn-end" | "exit", turn: string, ref?: string) {
+function observe(
+  folder: string,
+  target: LiveTellTarget,
+  kind: "prompt" | "turn-end" | "exit",
+  turn: string,
+  ref?: string,
+) {
   const { occurrence, launch, session } = target;
   const observed: Record<typeof kind, Observation> = {
     prompt: { event: "prompt", by: "harness", session, turn, ...(ref && { ref }) },
@@ -32,7 +38,7 @@ function interrupt(
   { folder, configDir }: { folder: string; configDir: string },
   name: string,
   act:
-    | { tell: { target: TellTarget; words: string } }
+    | { tell: { target: LiveTellTarget; words: string } }
     | { observation: Observation }
     | { reopen: { harness: "claude"; id: string } }
     | { review: { occurrence: string } },
@@ -47,7 +53,7 @@ function interrupt(
     while (!existsSync(folder + "/checking")) Bun.sleepSync(5);
     const { tell, observation, reopen, review } = JSON.parse(act);
     const step = taskSteps(TaskRecord.open(folder), { task: "demo", settings: loadSettings(configDir) }).step(name);
-    if (tell) step.acceptTell(step.tellTarget().token, tell.words, tell.target);
+    if (tell) step.acceptTell(step.resolveTellRoute().token, tell.words, tell.target);
     else if (review) step.reviews(review.occurrence).lifecycle.requestRound({
       reviewNumber: 1, boundary: "implementation", prompt: folder + "/reviews/01-review-prompt-implementation.md",
       round: 1, requestId: "r1", reviewer: { harness: "codex" }, explicit: {}, base: { commit: "base" },
@@ -261,13 +267,13 @@ describe("tells", () => {
     acceptTell(record, target, "Use the sample.");
     const first = demo.open().progress("tdd");
     const second = demo.open().progress("tdd");
-    const [early, late] = [first.tellTarget().token, second.tellTarget().token];
+    const [early, late] = [first.resolveTellRoute().token, second.resolveTellRoute().token];
     const claimed = first.claimSubmission(early, target);
     expect(claimed?.message).toEndWith("\nUse the sample.");
     expect(second.claimSubmission(late, target)).toBeUndefined();
 
     acceptTell(record, target, "Then the empty case.");
-    const stale = second.tellTarget().token;
+    const stale = second.resolveTellRoute().token;
     const { occurrence, launch } = target;
     logObservation(demo.folder, "tdd", { event: "prompt", by: "person", session: "thread", occurrence, launch });
     expect(second.claimSubmission(stale, target)).toBeUndefined();
@@ -358,7 +364,7 @@ describe("tells", () => {
     logObservation(demo.folder, "tdd", { event: "delivery", session: "abc", occurrence, launch: "a" });
     observe(demo.folder, target, "turn-end", "the-turn");
     logObservation(demo.folder, "tdd", { event: "exit", code: 0, occurrence, launch: "a" });
-    expect(demo.open().progress("tdd").tellTarget()).toMatchObject({ via: "resume", session: "abc" });
+    expect(demo.open().progress("tdd").resolveTellRoute()).toMatchObject({ via: "resume", session: "abc" });
   });
 
   test("a replacement cannot change the conversation of a waiting tell", () => {
@@ -663,7 +669,7 @@ describe("a step's questions", () => {
     using demo = task();
     const record = demo.open();
     const steps = record.steps();
-    const launch = ({ step, occurrence }: TellTarget) =>
+    const launch = ({ step, occurrence }: LiveTellTarget) =>
       logObservation(demo.folder, step, { event: "launch", prompted: true, pane: PANE, occurrence, launch: "a" });
     const prompt = (step: string, id: string, occurrence: string) => {
       Bun.sleepSync(2);

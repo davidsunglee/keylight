@@ -128,7 +128,7 @@ function changesTellTarget(event: StepEvent, target: TargetedLaunch, claiming: b
  * goes. Accepting a tell for a live session tolerates a prompt from that same
  * session; claiming its submission does not.
  */
-export function eventsSparingTarget(token: StepToken, log: LogRead, target: TargetedLaunch, claiming: boolean) {
+export function eventsIfTargetUnchanged(token: StepToken, log: LogRead, target: TargetedLaunch, claiming: boolean) {
   const { size, count } = snapshotOf(token).log;
   if (log.size === size) return log.events;
   // A damaged line the parser skipped can grow the log without adding an event.
