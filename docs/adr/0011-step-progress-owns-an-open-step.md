@@ -6,6 +6,8 @@ The task record may not read the event log. It keeps storage, the lock and task-
 
 The module never calls a harness or Rex. Sampling a harness's readiness, starting or resuming a session, submitting a tell, replaying a harness's report files and asking Rex about a pane stay with the runner and the commands, outside the lock. What they learn enters the module as a plain value, and a transition that depends on it refuses if the open step moved on in the meantime. A step's rules can then be tested on real files without a harness, and a slow harness or Rex call never holds the lock.
 
+A step's reviews are kept the same way. The review-loop runtime's lifecycle decides each change to them, and the module binds it to the record's lock. A native reviewer's hooks report through `keylight step event review`, which appends each observation, under the lock, to the review's own log beside the step logs, `.keylight-events/reviews/NN-<boundary>.jsonl`. Only an observation naming the review's current launch or kept pane is kept, and the step's own log never holds the reviewer's events.
+
 ## Considered Options
 
 - **Let the task record read the event log itself.** Rejected: the record already had about 64 public members across six concerns, and would have become the owner of everything, loaded by every entry point.

@@ -24,6 +24,7 @@ import {
   sessionStartupProblem,
 } from "./harness";
 import { TaskRecord } from "./record";
+import { currentPane } from "./rex";
 import { ask, choose, nextLine, shellQuote } from "./say";
 import {
   asksPerson,
@@ -343,7 +344,8 @@ const manualRun: RunMode = {
     if (startupProblem) return { problem: startupProblem };
     const progress = ctx.steps.step(name);
     const occurrence = progress.open({ harness: launch.harness, id: session.id }, { taken: notes });
-    const reviewing = startsReviews && occurrence ? reviewContextVars({ occurrence }) : {};
+    const pane = currentPane();
+    const reviewing = startsReviews && occurrence ? reviewContextVars({ occurrence, ...(pane && { pane }) }) : {};
     const live = { ...io, env: { ...io.env, ...reviewing }, log: () => logFile(ctx, name) };
     const result = await HARNESSES[launch.harness].run(session, live);
     if (result.id) progress.recordSession(result.id, occurrence);
@@ -355,6 +357,8 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
   const { name, launch } = configured;
   if (configured.step.code === "worktree") return runWorktreeStep(name, ctx, run.dryRun);
   if (!launch) return { problem: configured.problem ?? "it has no launch" };
+  const reviewerProblem = nativeReviewerProblem(ctx, configured);
+  if (reviewerProblem) return { problem: reviewerProblem };
 
   // For the notes kept since the record was last read, such as from the supervisor.
   ctx.record.reload();
@@ -509,11 +513,22 @@ function reportStop(mode: RunMode, step: string, outcome: Exclude<Outcome, "done
 /** The command that gives a task a profile the settings define, for one whose own has gone from them. */
 const profileFix = (settings: Settings) => `keylight task run --profile ${settings.defaults.profile}`;
 
+/**
+ * Why a step that starts reviews cannot run them in Rex: a reviewer there
+ * opens in a pane of its own, so the profile names its harness rather than
+ * leaving it to the standalone default.
+ */
+function nativeReviewerProblem(ctx: RunContext, { name, reviewPolicy, reviewer }: ResolvedStep): string | undefined {
+  if (reviewPolicy && !reviewer && currentPane())
+    return `profile "${ctx.record.profile}", step "${name}": name a reviewer harness, which runs in a Rex pane of its own`;
+}
+
 /** Refuses a run with a step in its range that cannot launch, before any step starts. */
 function checkLaunches(ctx: RunContext, range: StepRange) {
   const { workflow } = ctx;
   if (workflow.unknownProfile) throw new TaskError(`${workflow.unknownProfile}\n${nextLine(profileFix(ctx.settings))}`);
-  const problem = workflow.steps.find(({ name, problem }) => problem && range.steps.includes(name))?.problem;
+  const inRange = workflow.steps.filter(({ name }) => range.steps.includes(name));
+  const problem = inRange.map((step) => step.problem ?? nativeReviewerProblem(ctx, step)).find(Boolean);
   if (problem) throw new ConfigError(problem);
 }
 

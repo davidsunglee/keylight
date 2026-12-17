@@ -3,11 +3,13 @@
 
 import { replayClaudeReports } from "./claude-tell";
 import { HARNESSES, type Harness, type HookKind, hookKinds, isHookKind, stepHarness } from "./harness";
+import { TaskRecord } from "./record";
 import { nativeProgramStatus } from "./rex";
 import {
   hasActiveTurn,
   interruptedTurns,
   logObservation,
+  logReviewObservation,
   matchSubmission,
   passToTurn,
   type TaskStep,
@@ -116,6 +118,26 @@ function logInterruptedTurns(folder: string, step: string, launched: Parameters<
   if (session)
     for (const turn of turns) logObservation(folder, step, { event: "tell-gap", session, turn, launch, occurrence });
   return turns;
+}
+
+/**
+ * `keylight step event review`: logs a native reviewer's observation in its review's own log, which only
+ * the step's recorded review for that launch can take. Nothing here reads the
+ * harness's payload or runs a round.
+ */
+export function recordReviewObservation(payload: string): string | null {
+  let reported: { folder?: unknown; step?: unknown; observation?: Parameters<typeof logReviewObservation>[2] };
+  try {
+    reported = JSON.parse(payload);
+  } catch {
+    reported = {};
+  }
+  const { folder, step, observation } = reported;
+  const record = typeof folder === "string" ? TaskRecord.open(folder) : null;
+  if (!record || typeof step !== "string" || typeof observation?.launch !== "string")
+    return "keylight step event review is run by the hooks of a workflow review's reviewer";
+  logReviewObservation(record, step, observation);
+  return null;
 }
 
 /**

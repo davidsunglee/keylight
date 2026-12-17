@@ -1,4 +1,5 @@
 import { TaskError } from "./errors";
+import { reviewContextVars } from "./evidence";
 import {
   HARNESSES,
   type PreparedSession,
@@ -9,6 +10,7 @@ import {
 } from "./harness";
 import { recordHook, replayHook, replayTellReports, tellObservationMonitor } from "./hooks";
 import { handOff, takeRunnerPane } from "./panes";
+import { reviewDriver } from "./review";
 import { currentPane, type ProgramStatus, reportStatus } from "./rex";
 import type { Outcome, RunContext, RunMode, SessionRun } from "./run";
 import { asksPerson } from "./settings";
@@ -80,19 +82,20 @@ async function keepSession({ ctx, name }: SessionRun, live: LiveSession, checkTe
 }
 
 interface LiveSession {
-  launch: string;
+  launchId: string;
   child: StartedProcess;
   running: boolean;
 }
 
 function launchSession(
-  { name, cwd, env, ctx }: SessionRun,
+  run: SessionRun,
   session: PreparedSession,
   occurrence: string | undefined,
   resumed: boolean,
   notes: string[] = [],
   launch: string = crypto.randomUUID(),
 ): LiveSession {
+  const { name, cwd, env, ctx } = run;
   const { record, folder } = ctx;
   const runtime = stepHarness(session.env)?.tellRuntime;
   const directory = runtime?.open(launch, ctx.config.root, folder);
@@ -117,6 +120,7 @@ function launchSession(
     }),
     KEYLIGHT_STEP_LAUNCH: launch,
     ...(occurrence && { KEYLIGHT_STEP_OCCURRENCE: occurrence }),
+    ...(occurrence && run.startsReviews && reviewContextVars({ occurrence, pane: currentPane(), supervised: true })),
   };
   let child: StartedProcess;
   record.takeNotes(name, notes);
@@ -127,7 +131,7 @@ function launchSession(
     if (directory) runtime?.close(launch, directory, folder);
     throw error;
   }
-  const live: LiveSession = { launch, child, running: true };
+  const live: LiveSession = { launchId: launch, child, running: true };
   void live.child.exited.then((code) => {
     // Logged before the session counts as gone, so the exit is read before its absence.
     logObservation(folder, name, { event: "exit", session: session.id, code, occurrence, launch });
@@ -275,16 +279,18 @@ async function trackSession(run: SessionRun, live: LiveSession | undefined): Pro
   const progress = run.ctx.steps.step(run.name);
   const report = statusReporter(run);
   const checkTell = tellObservationMonitor(run.ctx.folder, progress);
+  const driveReviews = reviewDriver(progress, currentPane(), process.env);
   for (;;) {
     const action = progress.track({ sessionRunning: live?.running ?? false });
     report(action.state);
+    if (action.reviews) driveReviews(action.reviews.occurrence, action.reviews.byBoundary);
     await checkTell(action.foreground);
     switch (action.do) {
       case "wait":
         await Bun.sleep(scaled(PASS_INTERVAL_MS));
         continue;
       case "submit-tell":
-        await submitWaitingTell(run, live?.launch, action);
+        await submitWaitingTell(run, live?.launchId, action);
         await Bun.sleep(scaled(PASS_INTERVAL_MS));
         continue;
       case "stop":

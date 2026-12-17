@@ -20,7 +20,9 @@ const USAGE = `Usage:
 
 Runs round <n> of the review numbered by its prompt, from inside the Git
 checkout under review, and prints the path of the round's accepted findings.
-A round whose reviewer conversation is gone exits 3; retry it with
+Inside Rex the reviewer opens in a pane below this one, kept through
+remediation and closed once the review is clean; outside Rex it runs
+headless. A round whose reviewer conversation is gone exits 3; retry it with
 --replacement-context.
 
 --next-prompt prints where the next review prompt goes in <dir>/reviews,
@@ -106,6 +108,7 @@ async function main(argv: string[]): Promise<number> {
   const code = await runRound(values, {
     checkout,
     env: process.env,
+    pane: process.env.REX_BLOCK || undefined,
     store(prompt) {
       const store = standaloneStore(dirname(prompt));
       return { lifecycle: reviewLifecycle(store), read: (boundary) => store.read()[boundary] };

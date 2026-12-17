@@ -1,0 +1,373 @@
+// Native reviewers: a round asked for from a Rex pane opens its reviewer in a
+// pane below, run by the fake Rex (cli/test/fakes/rex.ts) and answered by the
+// scripted native reviewer (cli/test/fakes/native-reviewer.ts) in temporary
+// repositories. The rules and the reviewer session run in this process, as the
+// round command runs them; one case runs the command from a copied skill.
+
+import { describe, expect, test } from "bun:test";
+import { cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { Split } from "../cli/test/fakes/rex";
+import { published, readLines, reviewRepo } from "../cli/test/review-fixture";
+import { scopedEnv, tempDir } from "../cli/test/support";
+import { headlessPolicy, nativeCodexArgs } from "../plugin/skills/review-loop/scripts/codex-review-policy";
+import type { Review, ReviewerSettings } from "../plugin/skills/review-loop/scripts/contracts";
+import { driveRound, type RoundOutcome } from "../plugin/skills/review-loop/scripts/drive-round";
+import { digest, readFindings } from "../plugin/skills/review-loop/scripts/findings-format";
+import { reviewLifecycle } from "../plugin/skills/review-loop/scripts/lifecycle";
+import {
+  deliver,
+  type HookTarget,
+  nativeProgress,
+  observeHook,
+  writablePath,
+} from "../plugin/skills/review-loop/scripts/native-review";
+import { reviewPaths } from "../plugin/skills/review-loop/scripts/review-paths";
+import { resolveBase, reviewerSession } from "../plugin/skills/review-loop/scripts/reviewer-session";
+import { standaloneStore } from "../plugin/skills/review-loop/scripts/standalone-store";
+
+const SKILL = join(import.meta.dir, "..", "plugin", "skills", "review-loop");
+const FAKES = join(import.meta.dir, "..", "cli", "test", "fakes");
+const CLAUDE: ReviewerSettings = { harness: "claude", model: "sonnet", effort: "medium" };
+const CODEX: ReviewerSettings = { harness: "codex", model: "gpt-6.1-terra", effort: "medium" };
+const CALLER = "block:caller";
+
+interface NativeLaunch {
+  program: string;
+  argv: string[];
+  env: Record<string, string>;
+}
+
+/**
+ * A repository with one change to review, scripted reviewers first on its
+ * PATH, and a fake Rex first on this process's: a pane's program starts from
+ * this process's environment, as a Rex pane starts from the login one.
+ */
+function nativeFixture() {
+  const repo = reviewRepo();
+  const { at } = repo;
+  const rexBin = at("rex-bin");
+  mkdirSync(rexBin);
+  writeFileSync(join(rexBin, "rex"), `#!/bin/sh\nexec bun "${FAKES}/rex.ts" "$@"\n`, { mode: 0o755 });
+  mkdirSync(at("tmp"));
+  const scoped = scopedEnv({
+    // A launch's private directory goes under the temporary folder, which the fixture removes.
+    TMPDIR: at("tmp"),
+    PATH: `${rexBin}:${process.env.PATH}`,
+    FAKE_REX_DIR: at("rex"),
+    FAKE_REVIEWER_DIR: repo.fake,
+    REX_BLOCK: undefined,
+    REX_SESSION: undefined,
+  });
+  return {
+    ...repo,
+    launches: () => readLines<NativeLaunch>(join(repo.fake, "launches.jsonl")),
+    rounds: () => readLines<{ program: string; line: string }>(join(repo.fake, "rounds.jsonl")),
+    splits: () => readLines<Split>(at("rex", "splits.jsonl")),
+    closed: () => (existsSync(at("rex", "closed")) ? readFileSync(at("rex", "closed"), "utf8").trim().split("\n") : []),
+    [Symbol.dispose]() {
+      for (const pid of existsSync(at("rex", "hosts")) ? readFileSync(at("rex", "hosts"), "utf8").split("\n") : [])
+        try {
+          if (pid) process.kill(Number(pid), "SIGTERM");
+        } catch {
+          // Already gone.
+        }
+      scoped[Symbol.dispose]();
+      repo.root[Symbol.dispose]();
+    },
+  };
+}
+
+type Fixture = ReturnType<typeof nativeFixture>;
+
+/** Requests round `round` and drives it from `pane` until it is published or stops, as the round command does. */
+async function nativeRound(
+  fx: Fixture,
+  prompt: string,
+  round: number,
+  reviewer: ReviewerSettings,
+  /** Null for a caller outside Rex. */
+  pane: string | null = CALLER,
+): Promise<RoundOutcome | { refused: string }> {
+  const store = standaloneStore(dirname(prompt));
+  const lifecycle = reviewLifecycle(store);
+  const decision = lifecycle.requestRound({
+    reviewNumber: 1,
+    boundary: "phase-1",
+    prompt,
+    round,
+    requestId: crypto.randomUUID(),
+    reviewer,
+    explicit: {},
+    base: resolveBase(fx.checkout, prompt, fx.env),
+  });
+  if ("refused" in decision) return decision;
+  const session = reviewerSession(fx.checkout, fx.env, { pane: pane ?? undefined });
+  for (let pass = 0; pass < 400; pass++) {
+    const outcome = await driveRound(store.read()["phase-1"]!, { lifecycle, session, owner: process.pid });
+    if (!("waiting" in outcome)) return outcome;
+    await Bun.sleep(50);
+  }
+  throw new Error("the round never finished");
+}
+
+const reviewOf = (prompt: string): Review => standaloneStore(dirname(prompt)).read()["phase-1"]!;
+
+const settingsOf = (launch: NativeLaunch) =>
+  JSON.parse(launch.argv[launch.argv.indexOf("--settings") + 1]!) as {
+    permissions: { allow: string[]; additionalDirectories: string[] };
+    hooks: Record<string, unknown>;
+  };
+
+describe("a native reviewer", () => {
+  test("Claude Code opens below the caller, keeps its pane through remediation and closes it on clean", async () => {
+    using fx = nativeFixture();
+    fx.plan({ claude: [{ verdict: "findings" }, { verdict: "clean" }] });
+    Object.assign(fx.env, { CLAUDE_CODE_SESSION_ID: "caller", KEYLIGHT_STEP: "implement-outline" });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    const first = published(await nativeRound(fx, prompt, 1, CLAUDE));
+    expect(readFindings(readFileSync(first, "utf8"))).toMatchObject({ findings: { verdict: "findings" } });
+
+    const [split] = fx.splits();
+    expect(split).toMatchObject({ anchor: CALLER, side: "below", focus: "false", cwd: fx.checkout });
+    const [launch] = fx.launches() as [NativeLaunch];
+    const { argv } = launch;
+    expect(argv).not.toContain("-p");
+    expect(argv).toEqual(
+      expect.arrayContaining(["--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk"]),
+    );
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("Read,Glob,Grep,Agent,Bash,Write");
+    const review = reviewOf(prompt);
+    const [writable] = writablePath(review.pane!.launchId).filter(existsSync);
+    expect(settingsOf(launch).permissions.allow).toEqual([`Edit(/${writable}/**)`]);
+    expect(Object.keys(settingsOf(launch).hooks).sort()).toEqual(["PostToolUse", "Stop", "UserPromptSubmit"]);
+    expect(argv[argv.indexOf("--session-id") + 1]).toBe(review.conversation!);
+    expect(Object.keys(launch.env)).not.toContainAnyValues(["CLAUDE_CODE_SESSION_ID", "KEYLIGHT_STEP", "REX_BLOCK"]);
+
+    fx.commit("sample.txt", "upper bound: 11\nrequired: 11\n", "raise the bound");
+    const second = published(await nativeRound(fx, prompt, 2, CLAUDE));
+    expect(readFindings(readFileSync(second, "utf8"))).toMatchObject({ findings: { verdict: "clean" } });
+    expect(fx.launches()).toHaveLength(1);
+    expect(fx.rounds().map(({ line }) => line)).toEqual([
+      expect.stringContaining("round 1 of review 1"),
+      expect.stringContaining("round 2 of review 1"),
+    ]);
+    expect(fx.closed()).toEqual([split!.pane!]);
+    expect(writablePath(review.pane!.launchId).some(existsSync)).toBe(false);
+    expect(reviewOf(prompt).pane).toBeUndefined();
+  }, 30000);
+
+  test("Codex runs in the review's own home with its policy verified, and takes the next round as a queued message", async () => {
+    using fx = nativeFixture();
+    fx.plan({
+      codex: [{ verdict: "findings" }, { verdict: "clean" }],
+      inheritedHooks: ["/project/.codex/hooks.json:stop:0:0"],
+    });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    published(await nativeRound(fx, prompt, 1, CODEX));
+    const review = reviewOf(prompt);
+    const [launch] = fx.launches() as [NativeLaunch];
+    const home = launch.env.CODEX_HOME!;
+    expect(home.startsWith(join(fx.env.XDG_STATE_HOME!, "keylight-review", "codex-homes"))).toBe(true);
+    expect(readlinkSync(join(home, "auth.json"))).toBe(join(fx.env.CODEX_HOME!, "auth.json"));
+    expect(readFileSync(join(home, "config.toml"), "utf8")).toContain('trust_level = "trusted"');
+    const args = launch.argv.join(" ");
+    const profile = `kl-review-${review.pane!.launchId}`;
+    expect(args).toContain(`default_permissions="${profile}"`);
+    expect(args).toContain(`permissions.${profile}={filesystem={":root"="read",`);
+    expect(args).toContain('approval_policy="never"');
+    expect(args).toContain("notify=[]");
+    expect(args).toContain('hooks.state={"/project/.codex/hooks.json:stop:0:0"={enabled=false}}');
+    expect(args).toContain("--dangerously-bypass-hook-trust");
+    expect(args).toContain("hooks.Interrupt=");
+
+    fx.commit("sample.txt", "upper bound: 11\nrequired: 11\n", "raise the bound");
+    published(await nativeRound(fx, prompt, 2, CODEX));
+    expect(fx.launches()).toHaveLength(1);
+    expect(fx.rounds()).toHaveLength(2);
+    expect(existsSync(home)).toBe(false);
+  }, 30000);
+
+  test("only the reviewer's own write counts, captured as it landed, once its final turn ends", async () => {
+    using fx = nativeFixture();
+    fx.plan({
+      claude: [{ verdict: "findings", child: '{"verdict":"clean"}', overwrite: "not findings", background: true }],
+    });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    const path = published(await nativeRound(fx, prompt, 1, CLAUDE));
+    expect(readFindings(readFileSync(path, "utf8"))).toMatchObject({ findings: { verdict: "findings" } });
+  }, 30000);
+
+  test("an interrupted turn, a stale request and another session leave the round open", () => {
+    const launch = { launchId: "L", request: "R2", conversation: "S" };
+    const at = { launch: "L", session: "S", turn: "T" };
+    const wrote = { ...at, event: "submission" as const, request: "R2", sha256: "x" };
+    const ended = { ...at, event: "turn-end" as const, background: 0 };
+    expect(nativeProgress([wrote, ended], launch)).toMatchObject({ submitted: { sha256: "x" } });
+    expect(nativeProgress([{ ...wrote, request: "R1" }, ended], launch)).toMatchObject({ waiting: expect.any(String) });
+    expect(nativeProgress([{ ...wrote, launch: "old" }, ended], launch)).toMatchObject({ waiting: expect.any(String) });
+    expect(nativeProgress([{ ...wrote, session: "other" }, ended], launch)).toMatchObject({
+      waiting: expect.any(String),
+    });
+    expect(nativeProgress([wrote, { ...ended, background: 1 }], launch)).toMatchObject({ waiting: expect.any(String) });
+    expect(nativeProgress([wrote, { ...at, event: "interrupt" }, ended], launch)).toMatchObject({
+      waiting: expect.stringContaining("interrupted"),
+    });
+  });
+
+  test("a hook keeps only its own agent's write of a findings file in the launch's directory, as the bytes landed", () => {
+    using root = tempDir();
+    const writable = join(root.path, "writable");
+    mkdirSync(writable);
+    const target = (harness: "claude" | "codex"): HookTarget => ({
+      harness,
+      launchId: "L",
+      writable,
+      captures: join(root.path, "captures"),
+      destination: { file: join(root.path, "events.jsonl") },
+    });
+    const findings = join(writable, "findings-R1.json");
+    writeFileSync(findings, "{}");
+    const claude = (input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      observeHook(target("claude"), "tool-end", {
+        session_id: "S",
+        prompt_id: "T",
+        tool_name: "Write",
+        tool_input: input,
+        ...extra,
+      });
+    expect(claude({ file_path: findings })).toEqual({
+      launch: "L",
+      session: "S",
+      turn: "T",
+      event: "submission",
+      request: "R1",
+      sha256: digest("{}"),
+    });
+    expect(readFileSync(join(root.path, "captures", `${digest("{}")}.json`), "utf8")).toBe("{}");
+    expect(claude({ file_path: findings }, { agent_id: "child" })).toBeUndefined();
+    expect(claude({ file_path: join(root.path, "findings-R1.json") })).toBeUndefined();
+    expect(claude({ file_path: join(writable, "notes.json") })).toBeUndefined();
+    const linked = join(writable, "findings-R2.json");
+    symlinkSync(findings, linked);
+    expect(claude({ file_path: linked })).toBeUndefined();
+    expect(observeHook(target("claude"), "interrupt", { session_id: "S", prompt_id: "T" })).toBeUndefined();
+
+    const patch = `*** Begin Patch\n*** Add File: ${findings}\n+{}\n*** End Patch`;
+    const codex = (payload: Record<string, unknown>) =>
+      observeHook(target("codex"), "tool-end", { session_id: "S", turn_id: "T", ...payload });
+    expect(codex({ tool_name: "apply_patch", tool_input: { command: patch } })).toMatchObject({ request: "R1" });
+    expect(codex({ tool_name: "shell", tool_input: { command: patch } })).toBeUndefined();
+    expect(observeHook(target("codex"), "interrupt", { session_id: "S", turn_id: "T" })).toMatchObject({
+      event: "interrupt",
+    });
+    expect(
+      observeHook(target("codex"), "turn-end", { session_id: "S", turn_id: "T", background_tasks: [{}] }),
+    ).toMatchObject({ event: "turn-end", background: 1 });
+    expect(observeHook(target("codex"), "prompt", { session_id: "S" })).toBeUndefined();
+
+    deliver(target("codex").destination, { launch: "L", session: "S", turn: "T", event: "interrupt" });
+    expect(readFileSync(join(root.path, "events.jsonl"), "utf8")).toContain('"event":"interrupt"');
+  });
+
+  test("a pane closed before its findings releases the round, and the retry resumes the conversation in a new pane", async () => {
+    using fx = nativeFixture();
+    fx.plan({ claude: [{ silent: true, exit: 0 }, { verdict: "clean" }] });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    expect(await nativeRound(fx, prompt, 1, CLAUDE)).toMatchObject({
+      problem: expect.stringContaining("closed before it submitted"),
+    });
+    const conversation = reviewOf(prompt).conversation!;
+    expect(conversation).toBeDefined();
+    published(await nativeRound(fx, prompt, 1, CLAUDE));
+    const resumed = fx.launches()[1]!.argv;
+    expect(resumed[resumed.indexOf("--resume") + 1]).toBe(conversation);
+    expect(fx.splits()).toHaveLength(2);
+  }, 30000);
+
+  test("a checkout with Codex command rules, or a review begun outside Rex, is refused with nothing changed", async () => {
+    using fx = nativeFixture();
+    mkdirSync(join(fx.checkout, ".codex", "rules"), { recursive: true });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    expect(await nativeRound(fx, prompt, 1, CODEX)).toMatchObject({ problem: expect.stringContaining(".codex/rules") });
+    expect(fx.splits()).toEqual([]);
+    expect(reviewOf(prompt).reviewer).toEqual(CODEX);
+
+    using other = nativeFixture();
+    other.plan({ claude: [{ verdict: "findings" }] });
+    const headless = other.prompt("01-review-prompt-phase-1.md");
+    published(await nativeRound(other, headless, 1, CLAUDE, null));
+    other.commit("sample.txt", "upper bound: 11\n", "fix");
+    expect(await nativeRound(other, headless, 2, CLAUDE)).toMatchObject({
+      problem: expect.stringContaining("outside Rex"),
+    });
+  }, 30000);
+
+  test("an unreachable Rex reports the failed split and keeps the review as it was", async () => {
+    using fx = nativeFixture();
+    mkdirSync(fx.at("rex"), { recursive: true });
+    writeFileSync(fx.at("rex", "down"), "");
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    expect(await nativeRound(fx, prompt, 1, CLAUDE)).toMatchObject({
+      problem: expect.stringContaining("Rex could not open the reviewer's pane"),
+    });
+    const review = reviewOf(prompt);
+    expect(review).toMatchObject({ reviewer: CLAUDE, mode: "native" });
+    expect(review.current.launch).toBeUndefined();
+  }, 30000);
+});
+
+describe("Codex's reviewer policy", () => {
+  test("turns off every inherited MCP server and hook, and refuses a host whose policy could override it", async () => {
+    using fx = nativeFixture();
+    fx.plan({ mcpServers: ["docs"], inheritedHooks: ["/project/.codex/hooks.json:stop:0:0"] });
+    const headless = await headlessPolicy(fx.checkout, fx.env);
+    expect(headless).toEqual({ args: expect.arrayContaining(["-c", 'mcp_servers={"docs"={enabled=false}}']) });
+    const native = await nativeCodexArgs({
+      checkout: fx.checkout,
+      home: fx.at("home"),
+      env: fx.env,
+      writable: fx.at("writable"),
+      launchId: "L",
+      hooks: [],
+    });
+    expect("args" in native && native.args.join(" ")).toContain(
+      'mcp_servers."docs"={command="true",args=[],enabled=false}',
+    );
+
+    fx.plan({ mcpServers: ["docs"], stubbornServers: true });
+    expect(await headlessPolicy(fx.checkout, fx.env)).toEqual({ problem: expect.stringContaining("MCP") });
+    fx.plan({ startup: '{"configRequirements":{"requirements":{"allowedApprovalPolicies":["on-request"]}}}' });
+    expect(await headlessPolicy(fx.checkout, fx.env)).toEqual({
+      problem: expect.stringContaining("Cannot verify read-only, never-approval reviewer execution"),
+    });
+    fx.plan({ startup: "not json" });
+    expect(await headlessPolicy(fx.checkout, fx.env)).toMatchObject({ problem: expect.any(String) });
+  }, 30000);
+});
+
+describe("the round command in Rex", () => {
+  test("opens the reviewer below its own pane from a copied skill and prints the accepted findings", async () => {
+    using fx = nativeFixture();
+    const skill = fx.at("installed", "review-loop");
+    cpSync(SKILL, skill, { recursive: true });
+    fx.plan({ codex: [{ verdict: "clean" }] });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    const child = Bun.spawn(
+      ["bun", join(skill, "scripts", "review.ts"), "--boundary", "phase-1", "--prompt", prompt, "--round", "1"],
+      {
+        cwd: fx.checkout,
+        env: { ...fx.env, PATH: `${fx.at("rex-bin")}:${fx.env.PATH}`, FAKE_REX_DIR: fx.at("rex"), REX_BLOCK: CALLER },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [code, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+    expect(code).toBe(0);
+    expect(stdout.trim()).toBe(reviewPaths(reviewOf(prompt)).round(1).findings);
+    expect(fx.splits()[0]).toMatchObject({ anchor: CALLER });
+    const hook = JSON.parse(fx.launches()[0]!.env.KEYLIGHT_REVIEWER_HOOK!);
+    expect(hook.destination).toEqual({ file: join(reviewPaths(reviewOf(prompt)).dir, "events.jsonl") });
+    expect(fx.closed()).toHaveLength(1);
+  }, 30000);
+});

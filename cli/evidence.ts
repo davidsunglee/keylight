@@ -41,6 +41,10 @@ const REVIEW_CONTEXT = "KEYLIGHT_REVIEW_CONTEXT";
 /** What a live implementation session's launch carries for the reviews it starts. */
 export interface ReviewContext {
   occurrence: string;
+  /** The session's Rex pane, below which a native reviewer opens. */
+  pane?: string;
+  /** The runner drives the session's reviews, and the round command only waits on them. */
+  supervised?: true;
 }
 
 /** The variable a live implementation session is launched with, once its occurrence is open. */
@@ -53,9 +57,13 @@ export function readReviewContext(env: Record<string, string | undefined>): Revi
   const value = env[REVIEW_CONTEXT];
   if (!value) return "absent";
   try {
-    const context: unknown = JSON.parse(value);
-    const occurrence = (context as Partial<ReviewContext> | null)?.occurrence;
-    return typeof occurrence === "string" && occurrence ? { occurrence } : "unreadable";
+    const { occurrence, pane, supervised } = (JSON.parse(value) ?? {}) as Partial<ReviewContext>;
+    const valid =
+      typeof occurrence === "string" &&
+      occurrence &&
+      (pane === undefined || (typeof pane === "string" && pane)) &&
+      (supervised === undefined || supervised === true);
+    return valid ? { occurrence, ...(pane && { pane }), ...(supervised && { supervised }) } : "unreadable";
   } catch {
     return "unreadable";
   }

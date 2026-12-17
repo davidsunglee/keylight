@@ -1,10 +1,13 @@
 // A step's event log: <task folder>/.keylight-events/<step>.jsonl, one short
 // JSON line per thing a supervised session's hooks, its delivery or its runner
-// observed. Only the step progress module reads it; a hook asks it which turn
-// is active or was interrupted. A line holds no prompt text or tool input.
+// observed. Each numbered review's native reviewer has its own beside it, at
+// reviews/<NN>-<boundary>.jsonl. Only the step progress module reads them; a
+// hook asks it which turn is active or was interrupted. A line holds no
+// prompt text or tool input.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { Review, ReviewerObservation } from "../../plugin/skills/review-loop/scripts/contracts";
 import { withRecordLock } from "../record-lock";
 
 /** The background work a turn end lists: how much, and the sub-agents among it by id. */
@@ -83,7 +86,7 @@ export function logObservation(folder: string, step: string, observation: Observ
 /** Appends an observation for a lent change, which already holds the record lock. */
 export function appendObservation(folder: string, step: string, observation: Observation) {
   if (recordedOutcome(folder, step, observation)) return;
-  mkdirSync(join(folder, EVENTS_DIR), { recursive: true });
+  mkdirSync(dirname(logFile(folder, step)), { recursive: true });
   appendFileSync(logFile(folder, step), `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
 }
 
@@ -200,4 +203,39 @@ export function interruptedTurns(folder: string, step: string, launched: Launche
     if (event.event === "tell-end") turns.delete(event.turn);
   }
   return [...turns];
+}
+
+/** The log of a numbered review's native reviewer, beside the step logs. */
+export const reviewLogName = ({ reviewNumber, boundary }: Pick<Review, "reviewNumber" | "boundary">) =>
+  `reviews/${String(reviewNumber).padStart(2, "0")}-${boundary}`;
+
+/** Appends what a reviewer's hook observed to its review's log, for a lent change, which holds the record lock. */
+export function appendReviewObservation(folder: string, review: Review, observation: ReviewerObservation) {
+  const file = logFile(folder, reviewLogName(review));
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`);
+}
+
+/** A review's observations, oldest first, read again only once its log has grown. */
+export function reviewObservationReader(folder: string, review: Review): () => ReviewerObservation[] {
+  const file = logFile(folder, reviewLogName(review));
+  let read: { observations: ReviewerObservation[]; size: number } = { observations: [], size: -1 };
+  return () => {
+    const size = existsSync(file) ? statSync(file).size : 0;
+    if (size !== read.size)
+      read = {
+        size,
+        observations: size ? readFileSync(file, "utf8").split("\n").flatMap(parseReviewLine) : [],
+      };
+    return read.observations;
+  };
+}
+
+function parseReviewLine(line: string): ReviewerObservation[] {
+  try {
+    const value = JSON.parse(line) as ReviewerObservation | null;
+    return typeof value?.event === "string" && typeof value.launch === "string" ? [value] : [];
+  } catch {
+    return [];
+  }
 }

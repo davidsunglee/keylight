@@ -1,10 +1,12 @@
 // One pass over a review's current round: does the work its state calls for
 // and stops. The lifecycle decides each step under the host's lock; Git,
-// harness and file work happen here, between those decisions.
+// harness and file work happen here, between those decisions. A headless
+// launch runs to its end within the pass; a native one is started in one
+// pass and followed in later ones, so a pass never waits on the reviewer.
 import type { Review, ReviewerLaunch } from "./contracts";
 import { type Publication, publishFindings, stageFindings } from "./findings";
-import { lostConversation, type ReviewLifecycle } from "./lifecycle";
-import type { ReviewerSession } from "./reviewer-session";
+import { type LaunchRef, lostConversation, type ReviewLifecycle } from "./lifecycle";
+import type { Conversation, ReviewerSession } from "./reviewer-session";
 
 export interface RoundWork {
   lifecycle: ReviewLifecycle;
@@ -16,26 +18,112 @@ export interface RoundWork {
 
 export type RoundOutcome = Publication | { waiting: string } | { problem: string; lost: true };
 
+const refOf = ({ boundary, reviewNumber }: Review, launchId: string): LaunchRef => ({
+  boundary,
+  reviewNumber,
+  launchId,
+});
+
+const WHERE = { native: "in a Rex pane", headless: "outside Rex" } as const;
+
+/** Closes a clean review's native reviewer, once its result is published. */
+function closeIfClean(review: Review, work: RoundWork, publication: Publication): Publication {
+  const kept = review.pane;
+  if (!("published" in publication) || publication.verdict !== "clean" || !kept) return publication;
+  work.session.close(review, kept.launchId, kept.pane, true);
+  work.lifecycle.retirePane(refOf(review, kept.launchId));
+  return publication;
+}
+
+/** Stages the reviewer's answer, accepts it for the round and publishes it. */
+function finish(
+  review: Review,
+  work: RoundWork,
+  launchId: string,
+  run: { findings: string; conversation?: string },
+): RoundOutcome {
+  const { lifecycle } = work;
+  const ref = refOf(review, launchId);
+  const staged = stageFindings(review, run.findings);
+  if ("problem" in staged) {
+    // A native reviewer that answered badly is closed; retrying the round resumes its conversation.
+    if (review.pane?.launchId === launchId) {
+      work.session.close(review, launchId, review.pane.pane, false);
+      lifecycle.retirePane(ref);
+    }
+    lifecycle.releaseLaunch({ ...ref, problem: staged.problem, conversation: run.conversation });
+    return staged;
+  }
+  const accepted = lifecycle.acceptRound({
+    boundary: review.boundary,
+    launchId,
+    conversation: run.conversation,
+    ...staged,
+  });
+  if ("refused" in accepted) return { problem: accepted.refused };
+  return closeIfClean(accepted.review, work, publishFindings(accepted.review, staged.staged));
+}
+
+/**
+ * The pane a native round reuses: the review's own, when its reviewer is
+ * still open there. A kept pane that cannot take the round is closed, so a
+ * new one does not run beside it.
+ */
+function paneToReuse(review: Review, work: RoundWork, previous?: ReviewerLaunch) {
+  const { session, lifecycle } = work;
+  const reusable = session.mode === "native" && !previous ? session.reusablePane(review) : undefined;
+  if (reusable && "problem" in reusable) return reusable;
+  if (review.pane && !reusable) {
+    session.close(review, review.pane.launchId, review.pane.pane, false);
+    lifecycle.retirePane(refOf(review, review.pane.launchId));
+  }
+  return { reused: reusable };
+}
+
+/** Opens the round's native reviewer, or tells the one kept open, and returns while it works. */
+async function startNative(
+  review: Review,
+  work: RoundWork,
+  launch: { ref: LaunchRef; conversation?: Conversation; reuse?: string },
+): Promise<RoundOutcome> {
+  const { ref } = launch;
+  const started = await work.session.start(review, { launchId: ref.launchId, ...launch });
+  if ("problem" in started) {
+    work.lifecycle.releaseLaunch({ ...ref, problem: started.problem });
+    return { problem: started.problem };
+  }
+  work.lifecycle.recordProcess(ref, started);
+  return { waiting: `The reviewer works on round ${review.current.round} in pane ${started.pane}.` };
+}
+
 async function launch(review: Review, work: RoundWork, previous?: ReviewerLaunch): Promise<RoundOutcome> {
   const { lifecycle, session } = work;
+  if (review.mode && review.mode !== session.mode)
+    return {
+      problem: `Review ${review.reviewNumber} of ${review.boundary} runs its reviewer ${WHERE[review.mode]}, where its conversation is kept. Run its rounds there.`,
+    };
   const problem = session.preflight(review);
   if (problem) return { problem };
-  const { boundary, reviewNumber, current } = review;
-  const ref = { boundary, reviewNumber, launchId: crypto.randomUUID() };
+  const pane = paneToReuse(review, work, previous);
+  if ("problem" in pane) return pane;
+  const { reused } = pane;
+  const ref = refOf(review, reused?.launchId ?? crypto.randomUUID());
   const claimed = lifecycle.claimLaunch({
     ...ref,
-    round: current.round,
-    requestId: current.requestId,
+    round: review.current.round,
+    requestId: review.current.requestId,
     owner: work.owner,
+    mode: session.mode,
     replacing: previous?.launchId,
   });
   // Another caller won the launch, or the round changed since the snapshot; the next pass sees which.
   if ("refused" in claimed) return { waiting: claimed.refused };
-  const plan = session.plan(claimed.review, previous);
+  const plan = reused ? {} : session.plan(claimed.review, previous);
   if ("problem" in plan) {
     lifecycle.releaseLaunch({ ...ref, problem: plan.problem, lost: true });
     return { problem: `${plan.problem} ${lostConversation(review)}`, lost: true };
   }
+  if (session.mode === "native") return startNative(claimed.review, work, { ref, ...plan, reuse: reused?.pane });
   // A launch that throws stays claimed by this process, so a later pass takes it over once this process is gone.
   const run = await session.run(claimed.review, {
     launchId: ref.launchId,
@@ -47,31 +135,37 @@ async function launch(review: Review, work: RoundWork, previous?: ReviewerLaunch
     lifecycle.releaseLaunch({ ...ref, ...run });
     return { problem: run.problem };
   }
-  const staged = stageFindings(claimed.review, run.findings);
-  if ("problem" in staged) {
-    lifecycle.releaseLaunch({ ...ref, problem: staged.problem, conversation: run.conversation });
-    return staged;
+  return finish(claimed.review, work, ref.launchId, run);
+}
+
+/** Follows a native reviewer through its pane and hooks: finishes the round on its submission, or releases a pane gone without one. */
+function follow(review: Review, work: RoundWork, current: ReviewerLaunch): RoundOutcome {
+  const ref = refOf(review, current.launchId);
+  const followed = work.session.follow(review, current);
+  if ("findings" in followed) return finish(review, work, current.launchId, followed);
+  if ("gone" in followed) {
+    work.session.close(review, current.launchId, undefined, false);
+    work.lifecycle.retirePane(ref);
+    work.lifecycle.releaseLaunch({ ...ref, problem: followed.gone, conversation: current.conversation });
+    return { problem: followed.gone };
   }
-  const accepted = lifecycle.acceptRound({
-    boundary,
-    launchId: ref.launchId,
-    conversation: run.conversation,
-    ...staged,
-  });
-  if ("refused" in accepted) return { problem: accepted.refused };
-  return publishFindings(accepted.review, staged.staged);
+  if (followed.conversation && !current.conversation)
+    work.lifecycle.recordProcess(ref, { conversation: followed.conversation });
+  return { waiting: followed.waiting };
 }
 
 /**
  * Advances `review`, a snapshot of its store, as far as its state allows:
- * publishes an accepted result, waits on a launch still working, or launches
- * the reviewer, taking over from one that is gone.
+ * publishes an accepted result, follows a native reviewer, waits on a
+ * headless launch still working, or launches the reviewer, taking over from
+ * one that is gone.
  */
 export async function driveRound(review: Review, work: RoundWork): Promise<RoundOutcome> {
   const { current } = review;
-  if (current.accepted) return publishFindings(review, current.accepted);
+  if (current.accepted) return closeIfClean(review, work, publishFindings(review, current.accepted));
   if (current.lost) return { problem: lostConversation(review), lost: true };
   if (!current.launch) return launch(review, work);
+  if (current.launch.pane) return follow(review, work, current.launch);
   const state = work.session.launchState(current.launch);
   if (state === "gone") return launch(review, work, current.launch);
   return {
@@ -80,4 +174,16 @@ export async function driveRound(review: Review, work: RoundWork): Promise<Round
         ? `Another reviewer is working on round ${current.round} of review ${review.reviewNumber}.`
         : `Waiting for reviewer process ${current.launch.process}, which nobody follows any more, to exit.`,
   };
+}
+
+/**
+ * Where the round stands for a caller that waits while another process
+ * drives it: the accepted result, published if need be, or the lost
+ * conversation. Anything else is still to come.
+ */
+export function awaitRound(review: Review): RoundOutcome {
+  const { current } = review;
+  if (current.accepted) return publishFindings(review, current.accepted);
+  if (current.lost) return { problem: lostConversation(review), lost: true };
+  return { waiting: `The implementation runner drives round ${current.round} of review ${review.reviewNumber}.` };
 }

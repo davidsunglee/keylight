@@ -6,10 +6,11 @@
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Review, ReviewerHarness, ReviewerSettings } from "./contracts";
-import { driveRound, type RoundWork } from "./drive-round";
+import { awaitRound, driveRound, type RoundOutcome, type RoundWork } from "./drive-round";
 import { applyReviewerChoices, type ReviewLifecycle } from "./lifecycle";
+import type { ReviewObservations } from "./native-review";
 import { isBoundary, reviewNumberOf } from "./review-paths";
-import { resolveBase, reviewerChoiceProblem, reviewerMode, reviewerSession } from "./reviewer-session";
+import { resolveBase, reviewerChoiceProblem, reviewerSession } from "./reviewer-session";
 
 type Env = Record<string, string | undefined>;
 
@@ -33,6 +34,12 @@ export interface RoundHost {
   reviewer?: ReviewerSettings;
   /** The lifecycle over the store that keeps the reviews beside `prompt`, and a fresh read of a boundary's review. */
   store(prompt: string): { lifecycle: ReviewLifecycle; read(boundary: string): Review | undefined };
+  /** The caller's Rex pane, below which a native reviewer opens; outside Rex the reviewer runs headless. */
+  pane?: string;
+  /** Where a native reviewer's hooks report, when not beside the review's rounds. */
+  observations?: ReviewObservations;
+  /** False when another process drives the round and this one only waits for its result. */
+  drives?: boolean;
 }
 
 /** The reviewer of a review nobody chose one for. */
@@ -81,31 +88,39 @@ function chosenReviewer(explicit: Partial<ReviewerSettings>, configured: Reviewe
   return reviewerChoiceProblem(reviewer) ?? reviewer;
 }
 
-/** Why waiting on a round should stop: the review moved on, or the launch waited on ended without a result. */
-function changedWhileWaiting(review: Review, next: Review | undefined, waitedOn: string | undefined) {
+/**
+ * Why waiting on a round should stop: the review moved on, or the round's
+ * launch ended without a result. A request clears the last problem, so any
+ * problem seen while waiting is new.
+ */
+function changedWhileWaiting(review: Review, next: Review | undefined) {
   if (next?.reviewNumber !== review.reviewNumber || next.current.round !== review.current.round)
     return `Review ${review.reviewNumber} moved past round ${review.current.round} while this command waited.`;
   // A lost conversation is left to the next pass, which reports it as lost.
   const { launch, accepted, lost, problem } = next.current;
-  if (waitedOn && !launch && !accepted && !lost && problem) return problem;
+  if (!launch && !accepted && !lost && problem) return problem;
 }
 
-/** Drives the round until it is published or fails, waiting while another process works on it. */
-async function followRound(review: Review, work: RoundWork, read: () => Review | undefined): Promise<number> {
-  let waitedOn: string | undefined;
+/** Drives the round, or waits for its driver, until it is published or fails. */
+async function followRound(
+  review: Review,
+  work: RoundWork,
+  read: () => Review | undefined,
+  drives: boolean,
+): Promise<number> {
+  const advance = drives ? (current: Review) => driveRound(current, work) : awaitRound;
   for (let pass = 0; ; pass++) {
-    const outcome = await driveRound(review, work);
+    const outcome = await advance(review);
     if ("published" in outcome) {
       console.log(outcome.published);
       return 0;
     }
     if ("problem" in outcome) return fail(outcome.problem, "lost" in outcome ? LOST : 1);
     if (pass === 0) console.error(`${outcome.waiting} Waiting for it to finish.`);
-    waitedOn = review.current.launch?.launchId ?? waitedOn;
     await Bun.sleep(WAIT_MS);
     if (work.signal?.aborted) return fail("The review was interrupted while waiting.");
     const next = read();
-    const stop = changedWhileWaiting(review, next, waitedOn);
+    const stop = changedWhileWaiting(review, next);
     if (stop) return fail(stop);
     review = next!;
   }
@@ -120,8 +135,6 @@ export async function runRound(args: RoundArgs, host: RoundHost): Promise<number
   const pinned = started?.reviewNumber === request.reviewNumber ? started.reviewer : undefined;
   const reviewer = chosenReviewer(request.explicit, host.reviewer ?? STANDALONE_REVIEWER, pinned);
   if (typeof reviewer === "string") return fail(reviewer, USAGE_ERROR);
-  const mode = reviewerMode(host.env);
-  if (typeof mode !== "string") return fail(mode.problem);
   const decision = lifecycle.requestRound({
     ...request,
     reviewer,
@@ -134,10 +147,23 @@ export async function runRound(args: RoundArgs, host: RoundHost): Promise<number
   const stop = interrupt.abort.bind(interrupt);
   process.on("SIGINT", stop).on("SIGTERM", stop);
   try {
-    const session = reviewerSession(host.checkout, host.env);
+    const session = reviewerSession(host.checkout, host.env, host);
     const work = { lifecycle, session, owner: process.pid, signal: interrupt.signal };
-    return await followRound(decision.review, work, () => read(request.boundary));
+    return await followRound(decision.review, work, () => read(request.boundary), host.drives ?? true);
   } finally {
     process.off("SIGINT", stop).off("SIGTERM", stop);
   }
+}
+
+/**
+ * One pass over a review that another process waits on, for the host that
+ * drives it: the reviewer session is made once, so its pane checks are
+ * shared between passes.
+ */
+export function roundDriver(
+  host: Pick<RoundHost, "checkout" | "env" | "pane" | "observations">,
+  lifecycle: ReviewLifecycle,
+): (review: Review) => Promise<RoundOutcome> {
+  const session = reviewerSession(host.checkout, host.env, host);
+  return (review) => driveRound(review, { lifecycle, session, owner: process.pid });
 }

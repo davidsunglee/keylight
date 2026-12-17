@@ -212,6 +212,12 @@ The point in the work a review covers, such as `phase-2` or `implementation`, na
 **Round**:
 One numbered pass of a review: the reviewer's findings, accepted once and published as the round's `findings.json`, then the remediation they lead to.
 
+**Native reviewer**:
+A review's reviewer as an interactive session in a Rex pane below the session that asked for the review, kept open across the review's rounds and closed once it is clean. A review begun in Rex keeps one.
+
+**Headless reviewer**:
+A review's reviewer run as one process per round, for a review begun outside Rex.
+
 **Phase**:
 A numbered section of a structure outline or decisions document, marked ✅ when done.
 
