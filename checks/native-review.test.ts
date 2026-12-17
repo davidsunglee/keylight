@@ -198,7 +198,8 @@ describe("a native reviewer", () => {
     expect(args).toContain("notify=[]");
     expect(args).toContain('hooks.state={"/project/.codex/hooks.json:stop:0:0"={enabled=false}}');
     expect(args).toContain("--dangerously-bypass-hook-trust");
-    expect(args).toContain("hooks.Interrupt=");
+    expect(args).toMatch(/hooks\.Interrupt=\[\{hooks=\[\{type="command",command="[^"]+",timeout=3\}\]\}\]/);
+    expect(args).toMatch(/hooks\.Stop=\[\{hooks=\[\{type="command",command="[^"]+",timeout=30\}\]\}\]/);
 
     fx.commit("sample.txt", "upper bound: 11\nrequired: 11\n", "raise the bound");
     published(await nativeRound(fx, prompt, 2, CODEX));

@@ -72,15 +72,18 @@ export function readTopLevelHook(
   return { ...at, event: kind };
 }
 
+/** Codex clamps a longer Interrupt hook timeout to this, and warns in the pane. */
+const CODEX_INTERRUPT_HOOK_LIMIT_S = 3;
+
 /**
  * Hooks as Codex `-c` overrides, one per event in a fixed order: Codex keys
  * its trust by event and position.
  */
 export function codexHookArgs(commands: [event: string, command: string][], timeoutSeconds: number): string[] {
-  return commands.flatMap(([event, command]) => [
-    "-c",
-    `hooks.${event}=[{hooks=[{type="command",command=${JSON.stringify(command)},timeout=${timeoutSeconds}}]}]`,
-  ]);
+  return commands.flatMap(([event, command]) => {
+    const timeout = event === "Interrupt" ? Math.min(timeoutSeconds, CODEX_INTERRUPT_HOOK_LIMIT_S) : timeoutSeconds;
+    return ["-c", `hooks.${event}=[{hooks=[{type="command",command=${JSON.stringify(command)},timeout=${timeout}}]}]`];
+  });
 }
 
 /** Hooks as Claude Code settings: one command per event. */
