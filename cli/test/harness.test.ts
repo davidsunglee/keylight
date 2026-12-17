@@ -17,7 +17,7 @@ import {
   stepHarness,
 } from "../harness";
 import { replayHook } from "../hooks";
-import type { Launch, Step } from "../settings";
+import type { LaunchSettings, Step } from "../settings";
 import { eventReader, eventually, fakeHarness, scopedEnv, tempDir } from "./support";
 
 const CHECK = join(import.meta.dir, "check-harness.ts");
@@ -26,7 +26,7 @@ const CHECK = join(import.meta.dir, "check-harness.ts");
 const claudeSettings = (hooks?: object) =>
   JSON.stringify({ permissions: { additionalDirectories: ["/s"] }, ...(hooks && { hooks }) });
 
-function request(launch: Launch, mode: Step["mode"], resume?: SessionRequest["resume"]): SessionRequest {
+function request(launch: LaunchSettings, mode: Step["mode"], resume?: SessionRequest["resume"]): SessionRequest {
   const target = { step: "tdd", task: "demo", folder: "/s", mode, launch };
   return resume ? { ...target, resume } : { ...target, start: { skill: "kl:create-tdd", parts: ["Go."] } };
 }
@@ -127,7 +127,7 @@ test("a missing temporary directory falls back outside the artifact root", () =>
 describe("preparing a session", () => {
   test("Claude Code: a named session with an id, streamed when headless, resumed by id", () => {
     const claude = HARNESSES.claude;
-    const launch: Launch = { harness: "claude", model: "opus", effort: "high", args: ["--x"] };
+    const launch: LaunchSettings = { harness: "claude", model: "opus", effort: "high", args: ["--x"] };
     const headless = claude.prepare(request(launch, "headless"));
     expect(headless.argv).toEqual([
       "claude",
@@ -180,7 +180,7 @@ describe("preparing a session", () => {
 
   test("Codex: exec when headless, resume by id, and automatic approval review by default", () => {
     const codex = HARNESSES.codex;
-    const launch: Launch = { harness: "codex", model: "gpt-x", effort: "low", args: ["--search"] };
+    const launch: LaunchSettings = { harness: "codex", model: "gpt-x", effort: "low", args: ["--search"] };
     expect(codex.prepare(request(launch, "headless"))).toEqual({
       argv: [
         "codex",
@@ -218,7 +218,7 @@ describe("preparing a session", () => {
   });
 
   test("the pull request step uses the same default permissions as other steps", () => {
-    const pr = (launch: Launch) =>
+    const pr = (launch: LaunchSettings) =>
       HARNESSES[launch.harness].prepare({ ...request(launch, "headless"), step: "pr" }).argv;
     expect(pr({ harness: "codex" }).slice(0, 5)).toEqual(["codex", "exec", "--approve-for-me", "--add-dir", "/s"]);
     const claude = pr({ harness: "claude" });
@@ -255,7 +255,7 @@ describe("preparing a session", () => {
       ['--config="default_permissions"="profile"'],
     ].map((args) => [args.join(" "), args] as const),
   )("rejects conflicting Codex args: %s", (given, args) => {
-    const launch: Launch = { harness: "codex", args };
+    const launch: LaunchSettings = { harness: "codex", args };
     const reported = args[0] === "-s" || args[0] === "-a" ? args[0] : given;
     expect(HARNESSES.codex.prepare(request(launch, "interactive")).launchProblem).toContain(
       `Codex argument ${JSON.stringify(reported)} conflicts`,
@@ -276,7 +276,7 @@ describe("preparing a session", () => {
 
   test("passes native Codex profiles and unrelated overrides through", () => {
     const args = ["--profile", "native", "-c", "features.shell_snapshot=false", "--search"];
-    const launch: Launch = { harness: "codex", args };
+    const launch: LaunchSettings = { harness: "codex", args };
     const argv = HARNESSES.codex.prepare(request(launch, "interactive")).argv;
     expect(argv.slice(1, -1)).toEqual(["--approve-for-me", "--add-dir", "/s", ...args]);
   });
@@ -320,7 +320,7 @@ describe("a Claude Code session reading a Linear ticket", () => {
 });
 
 describe("preparing a supervised session", () => {
-  const supervised = (launch: Launch, mode: Step["mode"], resume?: SessionRequest["resume"]) => ({
+  const supervised = (launch: LaunchSettings, mode: Step["mode"], resume?: SessionRequest["resume"]) => ({
     ...request(launch, mode, resume),
     supervised: true,
   });
@@ -350,7 +350,7 @@ describe("preparing a supervised session", () => {
   ];
 
   test("Claude Code: an ordinary session with the hooks, autonomous ones permitted as headless ones are", () => {
-    const launch: Launch = { harness: "claude", model: "opus" };
+    const launch: LaunchSettings = { harness: "claude", model: "opus" };
     const autonomous = HARNESSES.claude.prepare(supervised(launch, "headless"));
     expect(autonomous).toEqual({
       argv: [
@@ -391,7 +391,7 @@ describe("preparing a supervised session", () => {
   });
 
   test("Codex: the same hooks and default permissions on fresh and resumed launches", () => {
-    const launch: Launch = { harness: "codex" };
+    const launch: LaunchSettings = { harness: "codex" };
     expect(HARNESSES.codex.prepare(supervised(launch, "headless"))).toEqual({
       argv: ["codex", "--approve-for-me", ...CODEX_HOOKS, "--add-dir", "/s", "Run the `kl:create-tdd` skill.\n\nGo."],
       env: { KEYLIGHT_HARNESS: "codex" },
@@ -411,7 +411,7 @@ describe("preparing a supervised session", () => {
   });
 
   test("Codex: explicit workspace-write keeps the autonomous approval policy, including on resume", () => {
-    const launch: Launch = { harness: "codex", permissions: "workspace-write" };
+    const launch: LaunchSettings = { harness: "codex", permissions: "workspace-write" };
     const expected = ["-s", "workspace-write", "-a", "never"];
     expect(HARNESSES.codex.prepare(supervised(launch, "headless")).argv.slice(1, 5)).toEqual(expected);
     expect(HARNESSES.codex.prepare(supervised(launch, "headless", { id: "t1" })).argv.slice(2, 6)).toEqual(expected);

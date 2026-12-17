@@ -1,12 +1,13 @@
+import type { ReviewsByBoundary } from "../../plugin/skills/review-loop/scripts/contracts";
 import { TaskError } from "../errors";
 import { processIsAlive } from "../record";
-import type { Launch, Step } from "../settings";
+import type { LaunchSettings, Step } from "../settings";
 import { type TellHistory, tellProgress } from "./tells";
 
 export const now = () => new Date().toISOString();
 
 export interface StepSession {
-  harness: Launch["harness"];
+  harness: LaunchSettings["harness"];
   /** Absent until the harness reports it. */
   id?: string;
 }
@@ -78,13 +79,15 @@ export interface StoredStep {
  */
 export interface StoredProgress extends TellHistory {
   steps: Record<string, StoredStep>;
+  /** The current review of each boundary, by the step that started it, which outlives the step's occurrences. */
+  reviews?: Partial<Record<string, ReviewsByBoundary>>;
   /** The wait process delivering a tell report to the supervisor. */
   tellReporter?: number;
   readonly supervisor?: { readonly tellDecisions?: Readonly<Record<string, string | readonly string[]>> };
 }
 
 type TellProgress = ReturnType<typeof tellProgress>;
-export type StepWithTellProgress = StoredStep & TellProgress;
+export type StepWithTellProgress = StoredStep & TellProgress & { reviews?: ReviewsByBoundary };
 
 export type StepProgress = Pick<
   StoredStep,
@@ -115,10 +118,12 @@ export function openedStep(step: Step, session: Pick<RecordedSession, "sessionMo
   return opened ? { ...step, mode: opened.mode, confirm: opened.confirm } : step;
 }
 
-/** Step `name` with its tells' progress. An answer check whose process has gone no longer counts. */
+/** Step `name` with its tells' progress and the reviews it started. An answer check whose process has gone no longer counts. */
 export function stepIn(stored: StoredProgress, name: string): StepWithTellProgress | undefined {
-  let step = stored.steps[name];
+  let step: StepWithTellProgress | undefined = stored.steps[name];
   if (step?.checkingAnswer && !processIsAlive(step.checkingAnswer)) step = { ...step, checkingAnswer: undefined };
+  const reviews = stored.reviews?.[name];
+  if (step && reviews) step = { ...step, reviews };
   if (step?.status !== "open" || !stored.tells?.length || !step.occurrence) return step;
   return { ...step, ...tellProgress(stored, step.occurrence) };
 }

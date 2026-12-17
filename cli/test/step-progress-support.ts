@@ -38,9 +38,10 @@ const indent = (lines: string[]) => lines.join("\n        ");
 /**
  * A task "demo" in a fresh folder whose research step's check waits at a
  * marker and whose tdd step's check wants a revision file, with both
- * documents written.
+ * documents written. A marked implementation runs in the checkout and its
+ * check waits at the marker too.
  */
-export function task() {
+export function task({ markedImplementation = false } = {}) {
   const dir = tempDir();
   const folder = join(dir.path, "task");
   const configDir = join(dir.path, "config");
@@ -48,7 +49,15 @@ export function task() {
   mkdirSync(configDir);
   writeFileSync(
     join(configDir, "config.yaml"),
-    `${WORKFLOW}steps:\n  research:\n    check: |\n        ${indent(MARKED_CHECK)}\n  tdd:\n    check: |\n        ${indent(REVISION_CHECK)}\n`,
+    [
+      `${WORKFLOW}steps:`,
+      `  research:\n    check: |\n        ${indent(MARKED_CHECK)}`,
+      `  tdd:\n    check: |\n        ${indent(REVISION_CHECK)}`,
+      markedImplementation
+        ? `  implement-outline:\n    in: checkout\n    check: |\n        ${indent(MARKED_CHECK)}`
+        : "",
+      "",
+    ].join("\n"),
   );
   writeFileSync(join(folder, "02-research-demo.md"), "# Research\n");
   writeFileSync(join(folder, "03-tdd-demo.md"), "# TDD\n");

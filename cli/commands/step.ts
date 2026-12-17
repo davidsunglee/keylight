@@ -61,6 +61,33 @@ export const step: Entity = {
         return deliverStep(await settingsIn(config), process.env);
       },
     },
+    review: {
+      summary: "run a round of a review the step's work must pass (run by its session's review-loop skill)",
+      options: {
+        boundary: { value: "NAME", once: true, about: "what the review covers, such as phase-3 or implementation" },
+        prompt: { value: "PATH", once: true, about: "the numbered review prompt, which numbers the review" },
+        round: { value: "N", once: true, about: "the round to run: the current one again, or the next" },
+        harness: { value: "claude|codex", once: true, about: "the reviewer's harness; default the profile's reviewer" },
+        model: { value: "MODEL", once: true, about: "the reviewer's model" },
+        effort: { value: "EFFORT", once: true, about: "the reviewer's effort" },
+        "replacement-context": {
+          value: "BRIEF",
+          once: true,
+          about: "what a new reviewer goes on, once the last one's conversation is gone",
+        },
+      },
+      details: [
+        "Prints where the round's accepted findings are. A conversation that is gone exits 3 until the round is retried with --replacement-context.",
+        "Round 1 reserves the review before its reviewer starts, and pins the reviewer and base commit; from then the step needs a clean result from it.",
+        "A newer review prompt for the same boundary starts a review that replaces the last one once that one is clean.",
+      ],
+      run: async ({ config, value }) => {
+        const { reviewStep } = await import("../review");
+        const names = ["boundary", "prompt", "round", "harness", "model", "effort", "replacement-context"];
+        const args = Object.fromEntries(names.map((name) => [name, value(name)]));
+        return reviewStep(await settingsIn(config), process.env, args);
+      },
+    },
     ack: {
       summary: "acknowledge a mid-turn tell (run by its session, first)",
       args: "<ref>",

@@ -82,6 +82,10 @@
                   {
                     "group": ["../plugin/**", "../../plugin/**"],
                     "message": "Only the CLI harness adapters reach the review-loop runtime, through its shared harness entrance."
+                  },
+                  {
+                    "group": ["**/step-progress/**"],
+                    "message": "Reach step progress through its entrance only."
                   }
                 ]
               }
@@ -210,6 +214,127 @@
       }
     },
     {
+      "includes": ["cli/evidence.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../viewer/**"],
+                    "message": "Only the command tables and the viewer process reach the viewer."
+                  },
+                  {
+                    "group": ["./harness"],
+                    "message": "Only the runner, its hook handling, task seeding, reopening a session, the wait and the status reach a harness."
+                  },
+                  {
+                    "group": ["./step-progress/**", "../step-progress/**", "./harness/**", "../harness/**"],
+                    "message": "Reach step progress and harnesses through their entrances only."
+                  },
+                  {
+                    "group": ["./record", "../record"],
+                    "importNamePattern": "lendChange|lendSnapshot",
+                    "message": "The task record lends its write path to the step progress module only."
+                  },
+                  {
+                    "group": [
+                      "../plugin/**",
+                      "../../plugin/**",
+                      "!../plugin/skills/review-loop/scripts/contracts",
+                      "!../plugin/skills/review-loop/scripts/verify-findings",
+                      "!../plugin/skills/review-loop/scripts/harness/rex-env"
+                    ],
+                    "message": "Evidence verifies findings through the read-only check, with the review contracts and the Rex variable names as plain data."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["cli/rex.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../viewer/**"],
+                    "message": "Only the command tables and the viewer process reach the viewer."
+                  },
+                  {
+                    "group": ["./harness"],
+                    "message": "Only the runner, its hook handling, task seeding, reopening a session, the wait and the status reach a harness."
+                  },
+                  {
+                    "group": ["./step-progress/**", "../step-progress/**", "./harness/**", "../harness/**"],
+                    "message": "Reach step progress and harnesses through their entrances only."
+                  },
+                  {
+                    "group": ["./record", "../record"],
+                    "importNamePattern": "lendChange|lendSnapshot",
+                    "message": "The task record lends its write path to the step progress module only."
+                  },
+                  {
+                    "group": [
+                      "../plugin/**",
+                      "../../plugin/**",
+                      "!../plugin/skills/review-loop/scripts/harness/rex-env"
+                    ],
+                    "message": "The Rex adapter shares the Rex variable names as plain data only."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["cli/review.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../viewer/**"],
+                    "message": "Only the command tables and the viewer process reach the viewer."
+                  },
+                  {
+                    "group": ["./harness"],
+                    "message": "Only the runner, its hook handling, task seeding, reopening a session, the wait and the status reach a harness."
+                  },
+                  {
+                    "group": ["./step-progress/**", "../step-progress/**", "./harness/**", "../harness/**"],
+                    "message": "Reach step progress and harnesses through their entrances only."
+                  },
+                  {
+                    "group": ["./record", "../record"],
+                    "importNamePattern": "lendChange|lendSnapshot",
+                    "message": "The task record lends its write path to the step progress module only."
+                  },
+                  {
+                    "group": ["../plugin/**", "../../plugin/**", "!../plugin/skills/review-loop/scripts/round-command"],
+                    "message": "Only the workflow review command drives a round, through the round command's entrance."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["core/**/*.ts", "!core/test/**"],
       "linter": {
         "rules": {
@@ -277,12 +402,26 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["../harness", "../rex", "../hooks", "../../viewer/**", "../harness/**"],
-                    "message": "The step progress module never calls a harness or Rex."
+                    "group": [
+                      "../harness",
+                      "../rex",
+                      "../hooks",
+                      "../run",
+                      "../supervised",
+                      "../review",
+                      "../../viewer/**",
+                      "../harness/**"
+                    ],
+                    "message": "The step progress module never calls a harness or Rex, and never runs a step or a review round."
                   },
                   {
-                    "group": ["../plugin/**", "../../plugin/**"],
-                    "message": "Only the CLI harness adapters reach the review-loop runtime, through its shared harness entrance."
+                    "group": [
+                      "../plugin/**",
+                      "../../plugin/**",
+                      "!../../plugin/skills/review-loop/scripts/lifecycle",
+                      "!../../plugin/skills/review-loop/scripts/contracts"
+                    ],
+                    "message": "Step progress binds the review lifecycle to the task record and keeps plain review values; findings are verified through evidence."
                   }
                 ]
               }

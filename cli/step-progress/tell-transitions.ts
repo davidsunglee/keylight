@@ -5,7 +5,7 @@
 
 import { TaskError } from "../errors";
 import { lendChange, lendSnapshot, processIsAlive, type RecordedRun, TaskRecord } from "../record";
-import type { Launch, Step } from "../settings";
+import type { LaunchSettings, Step } from "../settings";
 import type { StepContext } from "./context";
 import { deriveStepState, type StepDerivation } from "./derive";
 import { eventReader, openTurn, type StepEvent } from "./log";
@@ -38,16 +38,16 @@ import {
   tellReport,
   toldDecisionsWith,
 } from "./tells";
-import { eventsSparingTarget, logUnchanged, type StepToken, see, seenIn } from "./token";
+import { captureStepToken, eventsSparingTarget, logUnchanged, type StepToken, snapshotOf } from "./token";
 
 /** The session a tell to a live step would reach, for the caller to ask its harness whether it is ready. */
 export type LiveTell =
   | { problem: string }
-  | { pane: string; harness: Launch["harness"]; activityAt?: string; target?: TellTarget };
+  | { pane: string; harness: LaunchSettings["harness"]; activityAt?: string; target?: TellTarget };
 
 /** Where a tell to an open step goes: resuming its exited session, or its live one. */
 export type TellRoute =
-  | { via: "resume"; token: StepToken; session: string; step: Step; launch: Launch }
+  | { via: "resume"; token: StepToken; session: string; step: Step; launch: LaunchSettings }
   | { via: "live"; token: StepToken; live: LiveTell };
 
 /** The supervisor a report goes to, by its pane and, when it registered one, its session. */
@@ -119,7 +119,7 @@ export function tellTarget(ctx: StepContext): TellRoute {
   const runner = ctx.record.runner;
   const exited = derived.cleanExit;
   if (!exited || !(derived.awaitingConfirmation || exited.withdrawn))
-    return { via: "live", token: see(name, current, runner, log), live: liveTell(ctx, current, derived) };
+    return { via: "live", token: captureStepToken(name, current, runner, log), live: liveTell(ctx, current, derived) };
   const session = exited.session;
   const launch = configured.launch;
   if (
@@ -130,7 +130,7 @@ export function tellTarget(ctx: StepContext): TellRoute {
     current.session.harness !== launch.harness
   )
     throw new TaskError(`${name} has no identifiable recorded conversation to resume with its configured harness.`);
-  const token = see(name, current, runner, log, { launch: exited.launch, session });
+  const token = captureStepToken(name, current, runner, log, { launch: exited.launch, session });
   return { via: "resume", token, session, step, launch };
 }
 
@@ -141,15 +141,15 @@ function stillReady(
   current: StepWithTellProgress,
   target: AcceptanceTarget,
 ): boolean | WithdrawnDelivery {
-  const seen = seenIn(token);
+  const snapshot = snapshotOf(token);
   const log = ctx.log();
   const step = ctx.opened(current);
-  if (seen.exited) {
+  if (snapshot.exited) {
     if (!logUnchanged(token, log)) return false;
     const latest = deriveStepState(log.events, step, current);
     if (latest.cleanExit?.withdrawn) return true;
     if (!latest.awaitingConfirmation) return false;
-    return { eventCount: seen.log.count, exitedLaunch: seen.exited.launch };
+    return { eventCount: snapshot.log.count, exitedLaunch: snapshot.exited.launch };
   }
   const events = eventsSparingTarget(token, log, target, false);
   if (!events) return false;
@@ -173,9 +173,14 @@ function withdraw(step: StoredStep, withdrawal: WithdrawnDelivery, events: StepE
  */
 export function acceptTell(ctx: StepContext, token: StepToken, words: string, ready?: TellTarget): string {
   const { name } = ctx;
-  const seen = seenIn(token);
-  const target: AcceptanceTarget | undefined = seen.exited
-    ? { step: name, occurrence: seen.occurrence ?? "", session: seen.exited.session, launch: seen.exited.launch }
+  const snapshot = snapshotOf(token);
+  const target: AcceptanceTarget | undefined = snapshot.exited
+    ? {
+        step: name,
+        occurrence: snapshot.occurrence ?? "",
+        session: snapshot.exited.session,
+        launch: snapshot.exited.launch,
+      }
     : ready;
   const id = crypto.randomUUID();
   ctx.change((stored, run) => {
@@ -189,9 +194,9 @@ export function acceptTell(ctx: StepContext, token: StepToken, words: string, re
     if (typeof readiness === "object") {
       withdraw(step, readiness, events);
       step.state = { is: "working" };
-    } else if (!seen.exited) withdraw(step, { eventCount: events.length }, events);
+    } else if (!snapshot.exited) withdraw(step, { eventCount: events.length }, events);
     if (processIsAlive(step.checkingAnswer)) step.freshAnswer = true;
-    const busy = seen.exited ? undefined : openTurn(ctx.log().events, target);
+    const busy = snapshot.exited ? undefined : openTurn(ctx.log().events, target);
     stored.tells ??= [];
     stored.tells.push({
       id,
@@ -243,11 +248,11 @@ export function claimResumeSubmission(
   token: StepToken,
   { launch, after }: { launch: string; after: string },
 ) {
-  const seen = seenIn(token);
-  const { pane, since } = seen.runner ?? {};
+  const snapshot = snapshotOf(token);
+  const { pane, since } = snapshot.runner ?? {};
   const session = ctx.current()?.session?.id;
-  if (!pane || !since || !seen.occurrence || !session) return undefined;
-  const target = { step: ctx.name, occurrence: seen.occurrence, launch, session, pane, since };
+  if (!pane || !since || !snapshot.occurrence || !session) return undefined;
+  const target = { step: ctx.name, occurrence: snapshot.occurrence, launch, session, pane, since };
   return claim(
     ctx,
     target,

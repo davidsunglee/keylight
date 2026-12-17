@@ -1,5 +1,5 @@
 // The runner selects a harness here. Each adapter owns its launch flags, hook interpretation and tell delivery.
-import type { Launch } from "../settings";
+import type { LaunchSettings } from "../settings";
 import { claude } from "./claude";
 import { codex, codexStartupProblem } from "./codex";
 import { HARNESS_VAR, type Harness, type PreparedSession } from "./session";
@@ -43,7 +43,7 @@ function linearReadOnlySettings(...readTools: string[]): string {
  * past its default, so a long ticket arrives whole.
  */
 export function linearCommand(
-  harness: Launch["harness"],
+  harness: LaunchSettings["harness"],
   prompt: string,
 ): { argv: string[]; env: Record<string, string> } {
   if (harness === "claude") {
@@ -102,7 +102,7 @@ export function sessionStartupProblem(
   if (program === "codex") return codexStartupProblem(binary, session, io);
 }
 
-export const HARNESSES: Record<Launch["harness"], Harness> = { claude, codex };
+export const HARNESSES: Record<LaunchSettings["harness"], Harness> = { claude, codex };
 
 /** The harness session a command runs inside, as the harness names it to its tool calls, or undefined outside one. */
 export function currentSession(env: Record<string, string | undefined>) {
@@ -117,5 +117,5 @@ export function currentSession(env: Record<string, string | undefined>) {
 /** The harness of the supervised session a command runs in, or undefined outside one. */
 export function stepHarness(env: Record<string, string | undefined>): Harness | undefined {
   const name = env[HARNESS_VAR] ?? "";
-  return Object.hasOwn(HARNESSES, name) ? HARNESSES[name as Launch["harness"]] : undefined;
+  return Object.hasOwn(HARNESSES, name) ? HARNESSES[name as LaunchSettings["harness"]] : undefined;
 }

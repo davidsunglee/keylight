@@ -196,6 +196,75 @@ profiles:
     }
   });
 
+  test("each reviewer field comes from the step, then the profile, then the reviewer harness's defaults", () => {
+    const settings = load(
+      `profiles:
+  claude:
+    reviewer: { effort: medium }
+    harness-defaults:
+      codex: { model: gpt-6.1-terra, effort: low }
+    steps:
+      implement-decisions: { reviewer: { model: gpt-6.2-sol } }
+`,
+    );
+    expect(resolveStep(settings, "implement-outline", "claude").reviewer).toEqual({
+      harness: "codex",
+      model: "gpt-6.1-sol",
+      effort: "medium",
+    });
+    expect(resolveStep(settings, "implement-decisions", "claude").reviewer).toEqual({
+      harness: "codex",
+      model: "gpt-6.2-sol",
+      effort: "medium",
+    });
+    expect(resolveStep(load(), "implement-outline", "codex").reviewer).toEqual({
+      harness: "claude",
+      model: "opus",
+      effort: "high",
+    });
+  });
+
+  test("a reviewer changing harness keeps none of its inherited fields, and the implementing harness never moves it", () => {
+    const settings = load(
+      `profiles:
+  claude:
+    harness: codex
+    reviewer: { harness: claude }
+    steps:
+      implement-decisions: { harness: claude, reviewer: { harness: codex } }
+`,
+    );
+    const outline = resolveStep(settings, "implement-outline", "claude");
+    expect(outline.launch?.harness).toBe("codex");
+    expect(outline.reviewer).toEqual({ harness: "claude", model: "opus", effort: "high" });
+    expect(resolveStep(settings, "implement-decisions", "claude").reviewer).toEqual({
+      harness: "codex",
+      model: "gpt-6.2-sol",
+      effort: "high",
+    });
+  });
+
+  test("only implementation steps review, under the policy their skill names", () => {
+    const settings = load();
+    expect(resolveStep(settings, "implement-outline", "claude").reviewPolicy).toBe("outline");
+    expect(resolveStep(settings, "implement-decisions", "claude").reviewPolicy).toBe("direct");
+    const tdd = resolveStep(settings, "tdd", "claude");
+    expect(tdd.reviewPolicy).toBeUndefined();
+    expect(tdd.reviewer).toBeUndefined();
+  });
+
+  test("a reviewer on another harness than claude or codex is the step's problem, and a malformed one the file's", () => {
+    const odd = resolveStep(
+      load("profiles:\n  claude:\n    reviewer: { harness: gemini }\n"),
+      "implement-outline",
+      "claude",
+    );
+    expect(odd.problem).toContain("the reviewer harness must be claude or codex");
+    expect(odd.launch).toBeUndefined();
+    expect(problem("profiles:\n  claude:\n    reviewer: codex\n")).toContain("reviewer");
+    expect(problem("profiles:\n  claude:\n    reviewer: { args: [--x] }\n")).toContain("args");
+  });
+
   test("rejects the flat profile syntax, wildcard entries and invalid harness defaults", () => {
     expect(problem("default: design")).toContain('unexpected "default"');
     expect(problem('profiles: { claude: { "*": { model: opus } } }')).toContain('unexpected "*"');

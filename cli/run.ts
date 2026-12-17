@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "./config";
 import { ConfigError, TaskError } from "./errors";
-import { type EvidenceContext, stepCwd, stepEnv, worktreeProblem } from "./evidence";
+import { type EvidenceContext, reviewContextVars, stepCwd, stepEnv, worktreeProblem } from "./evidence";
 import {
   HARNESSES,
   type PreparedSession,
@@ -27,7 +27,7 @@ import { TaskRecord } from "./record";
 import { ask, choose, nextLine, shellQuote } from "./say";
 import {
   asksPerson,
-  type Launch,
+  type LaunchSettings,
   loadSettings,
   type ResolvedStep,
   type ResolvedWorkflow,
@@ -140,7 +140,7 @@ type EntryMode = "resume" | "revisit" | "fresh";
 export interface SessionRun {
   name: string;
   step: Step;
-  launch: Launch;
+  launch: LaunchSettings;
   cwd: string;
   session(): PreparedSession;
   resumeId?: string;
@@ -149,6 +149,8 @@ export interface SessionRun {
   notes: string[];
   /** The step's environment before the prepared harness adds its own. */
   env: Record<string, string>;
+  /** Whether the step implements, so that its live session starts the reviews its evidence then requires. */
+  startsReviews: boolean;
   /** The run's next step, if any. */
   next: string | undefined;
   ctx: RunContext;
@@ -258,7 +260,7 @@ function runWorktreeStep(name: string, ctx: RunContext, dryRun: boolean): Outcom
 
 function resumedSession(
   { name, step }: ResolvedStep,
-  launch: Launch,
+  launch: LaunchSettings,
   ctx: RunContext,
   entry: EntryMode,
   mode: RunMode,
@@ -331,7 +333,7 @@ const manualRun: RunMode = {
   resumes: (step) => step.mode === "interactive",
   openedStep: (configured) => configured,
   request: (request) => request,
-  async runSession({ name, step, launch, cwd, session: prepare, notes, env, ctx, next }) {
+  async runSession({ name, step, launch, cwd, session: prepare, notes, env, startsReviews, ctx, next }) {
     // Without a terminal a harness runs one turn and exits, leaving a skeleton of the step's document behind.
     if (step.mode === "interactive" && !(process.stdin.isTTY && process.stdout.isTTY))
       return { problem: "it is interactive, and there is no terminal for its session" };
@@ -341,7 +343,9 @@ const manualRun: RunMode = {
     if (startupProblem) return { problem: startupProblem };
     const progress = ctx.steps.step(name);
     const occurrence = progress.open({ harness: launch.harness, id: session.id }, { taken: notes });
-    const result = await HARNESSES[launch.harness].run(session, { ...io, log: () => logFile(ctx, name) });
+    const reviewing = startsReviews && occurrence ? reviewContextVars({ occurrence }) : {};
+    const live = { ...io, env: { ...io.env, ...reviewing }, log: () => logFile(ctx, name) };
+    const result = await HARNESSES[launch.harness].run(session, live);
     if (result.id) progress.recordSession(result.id, occurrence);
     return result.problem ?? concludeStep(name, step, ctx, next, occurrence);
   },
@@ -389,6 +393,7 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
     fresh: run.entry === "fresh",
     notes,
     env,
+    startsReviews: configured.reviewPolicy !== undefined,
     next: run.next,
     ctx,
     resume(id, instruction, notes) {

@@ -19,7 +19,7 @@ export interface Step {
 /** Whether the step, once its session ends or delivers, waits for the person's answer. */
 export const asksPerson = (step: Step) => step.mode === "interactive" && step.confirm !== false;
 
-export interface Launch {
+export interface LaunchSettings {
   harness: "claude" | "codex";
   model?: string;
   effort?: string;
@@ -29,6 +29,27 @@ export interface Launch {
   subagents?: { model?: string; effort?: string };
 }
 
+/** Who reviews an implementation step's work: a harness, and the model and effort it runs with. */
+export type ReviewerSettings = Pick<LaunchSettings, "harness" | "model" | "effort">;
+
+/** A profile's settings for one step: how its session launches, and who reviews its work. */
+export type StepOverride = Partial<LaunchSettings> & { reviewer?: Partial<ReviewerSettings> };
+
+/** How an implementation step's work is reviewed, chosen by the skill it runs: per outline phase, or as a whole. */
+export type ReviewPolicy = "outline" | "direct";
+
+/** The review policy of a step running `skill`, whatever the step is named; undefined for a step that implements nothing. */
+function reviewPolicyFor(skill: Step["skill"]): ReviewPolicy | undefined {
+  switch (skill) {
+    case "kl:implement-outline":
+      return "outline";
+    case "kl:implement-decisions":
+      return "direct";
+    default:
+      return undefined;
+  }
+}
+
 /** A named workflow: when it fits, and its steps in order. */
 export interface Workflow {
   description: string;
@@ -36,9 +57,11 @@ export interface Workflow {
 }
 
 interface Profile {
-  harness: Launch["harness"];
-  "harness-defaults": Partial<Record<Launch["harness"], Omit<Launch, "harness">>>;
-  steps: Record<string, Partial<Launch>>;
+  harness: LaunchSettings["harness"];
+  "harness-defaults": Partial<Record<LaunchSettings["harness"], Omit<LaunchSettings, "harness">>>;
+  /** Who reviews the implementation steps that name no reviewer of their own. */
+  reviewer?: Partial<ReviewerSettings>;
+  steps: Record<string, StepOverride>;
 }
 
 export interface Settings {
@@ -91,21 +114,55 @@ function mergeEntries(base: Dict, over: Dict): Dict {
   return out;
 }
 
-function mergeLaunches(base: Profile | undefined, harness: string, steps: Dict): Dict {
-  // A step can change harness through the profile even when this file never names the step.
-  const inherited = { ...base?.steps };
-  for (const [name, prior] of Object.entries(inherited)) {
-    const override = steps[name] as Partial<Launch> | undefined;
-    const before = prior.harness ?? base?.harness;
-    const after = override?.harness ?? prior.harness ?? harness;
-    if (before !== after) delete inherited[name];
+/**
+ * A role's settings over those it inherits. Choosing another harness for the
+ * role discards what was inherited, since a model or effort chosen for one
+ * harness means nothing to the other.
+ */
+function mergeRole<T extends object>(inherited: T | undefined, over: T | undefined, sameHarness: boolean) {
+  const merged = { ...(sameHarness && inherited), ...over };
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+/**
+ * Each step's launch and reviewer over those inherited, each role on its own:
+ * a step can change either harness through the profile even when this file
+ * never names the step.
+ */
+function mergeSteps(base: Profile | undefined, over: Omit<Profile, "harness-defaults">) {
+  const merged: Record<string, StepOverride> = {};
+  for (const name of new Set([...Object.keys(base?.steps ?? {}), ...Object.keys(over.steps)])) {
+    const { reviewer: inheritedReviewer, ...inherited } = base?.steps[name] ?? {};
+    const { reviewer: ownReviewer, ...own } = over.steps[name] ?? {};
+    const launch = mergeRole(
+      inherited,
+      own,
+      (inherited.harness ?? base?.harness) === (own.harness ?? inherited.harness ?? over.harness),
+    );
+    const reviewer = mergeRole(
+      inheritedReviewer,
+      ownReviewer,
+      (inheritedReviewer?.harness ?? base?.reviewer?.harness) ===
+        (ownReviewer?.harness ?? inheritedReviewer?.harness ?? over.reviewer?.harness),
+    );
+    if (launch || reviewer || Object.hasOwn(over.steps, name))
+      merged[name] = { ...launch, ...(reviewer && { reviewer }) };
   }
-  return mergeEntries(inherited, steps);
+  return merged;
+}
+
+const REVIEWER_FIELDS = ["harness", "model", "effort"];
+
+function reviewerSection(value: unknown, where: string): Partial<ReviewerSettings> | undefined {
+  if (value == null) return undefined;
+  if (!isDict(value)) throw new ConfigError(`${where} must hold reviewer settings`);
+  onlyKeys(value, REVIEWER_FIELDS, where);
+  return value as Partial<ReviewerSettings>;
 }
 
 function mergeProfile(base: Profile | undefined, data: unknown, where: string): Profile {
   if (!isDict(data)) throw new ConfigError(`${where} must hold settings`);
-  onlyKeys(data, ["harness", "harness-defaults", "steps"], where);
+  onlyKeys(data, ["harness", "harness-defaults", "reviewer", "steps"], where);
   const harness = data.harness ?? base?.harness;
   if (typeof harness !== "string" || !harness) throw new ConfigError(`${where} needs a harness`);
   const defaults = section(data, "harness-defaults", where);
@@ -118,13 +175,22 @@ function mergeProfile(base: Profile | undefined, data: unknown, where: string): 
   }
   for (const [name, value] of Object.entries(steps)) {
     if (name === "*" || !isDict(value)) throw new ConfigError(`${where}: expected launch settings for a named step`);
-    onlyKeys(value, ["harness", ...fields], `${where}, step "${name}"`);
+    onlyKeys(value, ["harness", ...fields, "reviewer"], `${where}, step "${name}"`);
+    reviewerSection(value.reviewer, `${where}, step "${name}", reviewer`);
   }
+  const ownReviewer = reviewerSection(data.reviewer, `${where}, reviewer`);
+  const inheritedReviewer = base?.reviewer;
+  const reviewer = mergeRole(
+    inheritedReviewer,
+    ownReviewer,
+    (ownReviewer?.harness ?? inheritedReviewer?.harness) === inheritedReviewer?.harness,
+  );
 
   return {
     harness,
     "harness-defaults": mergeEntries(base?.["harness-defaults"] ?? {}, defaults),
-    steps: mergeLaunches(base, harness, steps),
+    ...(reviewer && { reviewer }),
+    steps: mergeSteps(base, { harness, reviewer, steps } as Omit<Profile, "harness-defaults">),
   } as Profile;
 }
 
@@ -211,7 +277,9 @@ function assertSettingsValid(settings: Settings, files: SettingsFile[]) {
 export interface SettingsSources {
   files: Record<string, string>;
   source(...path: string[]): string;
-  launch(profile: string, step: string, launch: Launch): Record<string, string>;
+  launch(profile: string, step: string, launch: LaunchSettings): Record<string, string>;
+  /** Where each field of the step's resolved reviewer came from. */
+  reviewer(profile: string, step: string): Record<string, string>;
 }
 
 function settingsSources(settings: Settings, files: SettingsFile[]): SettingsSources {
@@ -228,6 +296,12 @@ function settingsSources(settings: Settings, files: SettingsFile[]): SettingsSou
         return source(...path, "harness-defaults", launch.harness, key);
       };
       return Object.fromEntries(Object.keys(launch).map((key) => [key, from(key)]));
+    },
+    reviewer(profile, step) {
+      const origins = reviewerOrigins(settings.profiles[profile]!, step);
+      return Object.fromEntries(
+        Object.entries(origins).map(([field, origin]) => [field, source("profiles", profile, ...origin, field)]),
+      );
     },
   };
 }
@@ -269,22 +343,65 @@ export function profileNamed(settings: Settings, name: string): Profile {
   return settings.profiles[name]!;
 }
 
-function launchFor(profile: Profile, profileName: string, step: string): Launch | string {
-  const own = profile.steps[step];
-  const harness = own?.harness ?? profile.harness;
+function resolveStepLaunch(profile: Profile, profileName: string, step: string): LaunchSettings | string {
+  const { reviewer: _reviewer, ...own } = profile.steps[step] ?? {};
+  const harness = own.harness ?? profile.harness;
   if (harness !== "claude" && harness !== "codex") {
     return `profile "${profileName}", step "${step}": harness must be claude or codex, not "${harness}"`;
   }
   return { ...profile["harness-defaults"][harness], ...own, harness };
 }
 
+/**
+ * Where each field of a step's reviewer is set in the profile: the step's own
+ * reviewer, then the profile's, then the profile's defaults for the reviewer's
+ * harness. A step choosing another harness than the profile's reviewer does
+ * not inherit that reviewer's model and effort. Empty when nothing names a
+ * reviewer harness.
+ */
+function reviewerOrigins(profile: Profile, step: string): Partial<Record<keyof ReviewerSettings, string[]>> {
+  const own = profile.steps[step]?.reviewer;
+  const shared = profile.reviewer;
+  const harness = own?.harness ?? shared?.harness;
+  if (!harness) return {};
+  const origins: Partial<Record<keyof ReviewerSettings, string[]>> = {
+    harness: own?.harness ? ["steps", step, "reviewer"] : ["reviewer"],
+  };
+  for (const field of ["model", "effort"] as const) {
+    if (own?.[field] !== undefined) origins[field] = ["steps", step, "reviewer"];
+    else if (shared?.[field] !== undefined && (shared.harness ?? harness) === harness) origins[field] = ["reviewer"];
+    else if (profile["harness-defaults"][harness]?.[field] !== undefined)
+      origins[field] = ["harness-defaults", harness];
+  }
+  return origins;
+}
+
+/** The reviewer the profile gives an implementation step, a problem naming a harness that cannot review, or undefined when it names none. */
+function resolveReviewerSettings(
+  profile: Profile,
+  profileName: string,
+  step: string,
+): ReviewerSettings | string | undefined {
+  const origins = Object.entries(reviewerOrigins(profile, step));
+  if (!origins.length) return undefined;
+  const value = (path: string[]) => path.reduce<unknown>((at, key) => (isDict(at) ? at[key] : undefined), profile);
+  const reviewer = Object.fromEntries(origins.map(([field, origin]) => [field, value([...origin, field])]));
+  if (reviewer.harness !== "claude" && reviewer.harness !== "codex")
+    return `profile "${profileName}", step "${step}": the reviewer harness must be claude or codex, not "${reviewer.harness}"`;
+  return reviewer as unknown as ReviewerSettings;
+}
+
 export interface ResolvedStep {
   name: string;
   step: Step;
   /** How the step's session starts. Absent for a code step, and for a session step that cannot launch. */
-  launch?: Launch;
+  launch?: LaunchSettings;
   /** Why a session step cannot launch under the profile. */
   problem?: string;
+  /** How the step's work is reviewed, for a step that implements. */
+  reviewPolicy?: ReviewPolicy;
+  /** Who reviews the work of an implementation step whose profile names a reviewer. */
+  reviewer?: ReviewerSettings;
 }
 
 /** A workflow's steps under one profile, in order. */
@@ -300,10 +417,15 @@ export interface ResolvedWorkflow {
 export function resolveStep(settings: Settings, name: string, profile: string): ResolvedStep {
   const step = settings.steps[name]!;
   if (!step.skill) return { name, step };
+  const reviewPolicy = reviewPolicyFor(step.skill);
+  const resolved = { name, step, ...(reviewPolicy && { reviewPolicy }) };
   const entries = Object.hasOwn(settings.profiles, profile) ? settings.profiles[profile] : undefined;
-  if (!entries) return { name, step, problem: profileProblem(settings, profile) ?? undefined };
-  const launch = launchFor(entries, profile, name);
-  return typeof launch === "string" ? { name, step, problem: launch } : { name, step, launch };
+  if (!entries) return { ...resolved, problem: profileProblem(settings, profile) ?? undefined };
+  const launch = resolveStepLaunch(entries, profile, name);
+  if (typeof launch === "string") return { ...resolved, problem: launch };
+  const reviewer = reviewPolicy && resolveReviewerSettings(entries, profile, name);
+  if (typeof reviewer === "string") return { ...resolved, problem: reviewer };
+  return { ...resolved, launch, ...(reviewer && { reviewer }) };
 }
 
 /** Throws a ConfigError for a workflow the settings do not define; a profile's problems are returned per step. */

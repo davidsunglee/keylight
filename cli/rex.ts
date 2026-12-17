@@ -4,9 +4,6 @@
 
 import { TaskError } from "./errors";
 
-/** What would point a step's session at the pane its runner runs in, where it could act on that pane. */
-export const REX_SESSION_VARS = ["REX_SERVER", "REX_BLOCK", "REX_SESSION"];
-
 /** The pane this process runs in, or undefined outside Rex. */
 export function currentPane(env: Record<string, string | undefined> = process.env): string | undefined {
   return env.REX_BLOCK || undefined;

@@ -7,7 +7,7 @@
 import { TaskError } from "./errors";
 import { currentSession, LINEAR_TOOLS, linearCommand } from "./harness";
 import { nextLine } from "./say";
-import type { Launch } from "./settings";
+import type { LaunchSettings } from "./settings";
 
 export interface LinearIssue {
   identifier: string;
@@ -57,7 +57,7 @@ export async function fetchTicket(id: string): Promise<LinearIssue> {
 
 /** The API, then the harness this command runs inside, Claude Code first when it runs inside neither. */
 function routes(): Route[] {
-  const harnesses: Launch["harness"][] =
+  const harnesses: LaunchSettings["harness"][] =
     currentSession(process.env)?.name === "codex" ? ["codex", "claude"] : ["claude", "codex"];
   return [
     { name: "API", read: readFromApi },
@@ -137,7 +137,7 @@ const connectorPrompt = (id: string) =>
   `Call get_issue with id "${id}". Call list_comments with issueId "${id}" and limit ${COMMENTS_PAGE}, ` +
   `and while a result says hasNextPage, call it again with the cursor it gave. Then reply "done".`;
 
-async function readFromConnector(harness: Launch["harness"], id: string): Promise<LinearIssue> {
+async function readFromConnector(harness: LaunchSettings["harness"], id: string): Promise<LinearIssue> {
   const { argv, env } = linearCommand(harness, connectorPrompt(id));
   if (!Bun.which(argv[0]!, { PATH: process.env.PATH })) throw new RouteFailure("not installed");
   let child: Bun.Subprocess<"ignore", "pipe", "ignore">;

@@ -27,3 +27,9 @@ export function publishedFindings(review: Review, accepted: StagedFindings): Pub
   const path = reviewPaths(review).round(accepted.round).findings;
   return { path, state: matchesAccepted(path, accepted) };
 }
+
+/** Whether `review` accepted a clean result for its current round, and its published findings are exactly those bytes. */
+export function hasCleanFindings(review: Review): boolean {
+  const { accepted } = review.current;
+  return accepted?.verdict === "clean" && publishedFindings(review, accepted).state === "matches";
+}

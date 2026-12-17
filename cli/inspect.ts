@@ -1,6 +1,6 @@
 import { previewLaunch, printFacts } from "./facts";
 import { checkTarget } from "./record";
-import { type Launch, profileNamed, type ResolvedStep, type Settings, type SettingsSources } from "./settings";
+import { type LaunchSettings, profileNamed, type ResolvedStep, type Settings, type SettingsSources } from "./settings";
 
 interface Inspection {
   settings: Settings;
@@ -22,7 +22,11 @@ function profileSources(sources: SettingsSources, name: string, profile: Setting
     "harness-defaults": byName(profile["harness-defaults"], (harness, values) =>
       fields(sources, values, ...path, "harness-defaults", harness),
     ),
-    steps: byName(profile.steps, (step, values) => fields(sources, values, ...path, "steps", step)),
+    ...(profile.reviewer && { reviewer: fields(sources, profile.reviewer, ...path, "reviewer") }),
+    steps: byName(profile.steps, (step, { reviewer, ...launch }) => ({
+      ...fields(sources, launch, ...path, "steps", step),
+      ...(reviewer && { reviewer: fields(sources, reviewer, ...path, "steps", step, "reviewer") }),
+    })),
   };
 }
 
@@ -59,7 +63,7 @@ export function printProfile({ settings, sources }: Inspection, named?: string) 
   return 0;
 }
 
-function launchFacts({ harness, subagents, ...settings }: Launch) {
+function launchFacts({ harness, subagents, ...settings }: LaunchSettings) {
   return { harness, ...settings, ...(harness === "claude" && subagents && { subagents }) };
 }
 
@@ -71,16 +75,19 @@ function stepFacts(resolved: ResolvedStep, profile: string, sources?: SettingsSo
     ),
   );
   const launch = resolved.launch && launchFacts(resolved.launch);
+  const { reviewer } = resolved;
   const problem = resolved.problem ?? previewLaunch(resolved, "")?.launchProblem;
   return {
     step: name,
     ...details,
     ...(launch && { launch }),
+    ...(reviewer && { reviewer }),
     ...(problem && { problem }),
     ...(sources && {
       sources: {
         ...fields(sources, details, "steps", name),
         ...(launch && { launch: sources.launch(profile, name, launch) }),
+        ...(reviewer && { reviewer: sources.reviewer(profile, name) }),
       },
     }),
   };

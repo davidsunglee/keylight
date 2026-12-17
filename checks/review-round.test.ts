@@ -8,6 +8,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { ReviewAct, ReviewerLaunch } from "../cli/test/fakes/reviewer";
+import { reviewerPolicy } from "../cli/test/review-scenario";
 import { git, tempDir } from "../cli/test/support";
 import type { ReviewerSettings, ReviewStore, ReviewsByBoundary } from "../plugin/skills/review-loop/scripts/contracts";
 import { driveRound, type RoundOutcome } from "../plugin/skills/review-loop/scripts/drive-round";
@@ -67,34 +68,17 @@ function reviewFixture() {
   mkdirSync(bin);
   for (const program of ["claude", "codex"])
     writeFileSync(join(bin, program), `#!/bin/sh\nexec bun "${FAKE}" ${program} "$@"\n`, { mode: 0o755 });
-  // The checks of system-wide policy read fixture folders in place of the host's own.
-  writeFileSync(
-    join(bin, "sh"),
-    `#!/bin/sh
-case "$1" in
-  */check-system-rules.sh) exec /bin/sh "$1" "$FIXTURE_SYSTEM_CONFIG" ;;
-  */check-managed-settings.sh) exec /bin/sh "$1" "$FIXTURE_CLAUDE_MANAGED" "$FIXTURE_MANAGED_PREFERENCES" ;;
-  *) exec /bin/sh "$@" ;;
-esac
-`,
-    { mode: 0o755 },
-  );
+  const policy = reviewerPolicy(root.path);
   const fake = at("fake");
   mkdirSync(join(fake, "cues"), { recursive: true });
-  mkdirSync(at("system"));
-  const claudeReviewSkill = at("claude-home", "skills", "code-review");
-  mkdirSync(claudeReviewSkill, { recursive: true });
-  writeFileSync(join(claudeReviewSkill, "SKILL.md"), "# code-review\n");
+  const { claudeReviewSkill } = policy;
   const inherited = Object.entries(process.env).filter(([key]) => !/^(KEYLIGHT_|REX_|CLAUDE|CODEX_)/.test(key));
   const env: Record<string, string> = {
     ...(Object.fromEntries(inherited) as Record<string, string>),
-    PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+    ...policy.env,
+    PATH: [policy.bin, bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
     FAKE_REVIEWER_DIR: fake,
     CODEX_HOME: at("codex-home"),
-    CLAUDE_CONFIG_DIR: at("claude-home"),
-    FIXTURE_SYSTEM_CONFIG: at("system", "codex"),
-    FIXTURE_CLAUDE_MANAGED: at("system", "claude"),
-    FIXTURE_MANAGED_PREFERENCES: at("system", "preferences"),
     XDG_STATE_HOME: at("state"),
   };
   const reviews = at("task", "reviews");

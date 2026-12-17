@@ -15,6 +15,7 @@ import {
   stepStatus,
   unendedLaunches,
 } from "./questions";
+import { stepReviews } from "./reviews";
 import type { AnswerOutcome, StepSession, StepState, StoredProgress } from "./stored";
 import {
   acceptTell,
@@ -107,6 +108,11 @@ export class TaskStep {
 
   deliver(by: { session?: string; occurrence?: string; launch?: string }) {
     return deliver(this.ctx, by);
+  }
+
+  /** The reviews the live session of `occurrence` starts, which its evidence then requires. */
+  reviews(occurrence: string) {
+    return stepReviews(this.ctx, occurrence);
   }
 
   /** Where a tell would go now, with the token to accept it by once the caller has checked the target is ready. */

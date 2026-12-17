@@ -4,9 +4,10 @@
 
 import type { Runner } from "../record";
 import type { LogRead, StepEvent } from "./log";
+import { sameReviewEvidence } from "./reviews";
 import { type StepWithTellProgress, type StoredStep, sameAnswer } from "./stored";
 
-interface Seen {
+interface StepSnapshot {
   step: string;
   occurrence?: string;
   answer?: StoredStep["answer"];
@@ -18,6 +19,8 @@ interface Seen {
   log: { size: number; count: number };
   /** For a tell to a session that exited: the launch whose delivery it withdraws, and the session it resumes. */
   exited?: { launch: string; session: string };
+  /** The reviews the step started, which its evidence check verifies. */
+  reviews?: StepWithTellProgress["reviews"];
 }
 
 declare const opaque: unique symbol;
@@ -25,17 +28,17 @@ declare const opaque: unique symbol;
 /** Opaque outside the module, in memory only: never written and never passed between processes. */
 export type StepToken = { readonly [opaque]: true };
 
-const seenBy = new WeakMap<StepToken, Seen>();
+const snapshots = new WeakMap<StepToken, StepSnapshot>();
 
-export function see(
+export function captureStepToken(
   step: string,
   current: StepWithTellProgress | undefined,
   runner: Runner | undefined,
   log: LogRead,
-  exited?: Seen["exited"],
+  exited?: StepSnapshot["exited"],
 ): StepToken {
   const token = Object.freeze({}) as StepToken;
-  seenBy.set(token, {
+  snapshots.set(token, {
     step,
     occurrence: current?.occurrence,
     answer: current?.answer,
@@ -45,52 +48,55 @@ export function see(
     runner: runner && { ...runner },
     log: { size: log.size, count: log.events.length },
     ...(exited && { exited }),
+    ...(current?.reviews && { reviews: current.reviews }),
   });
   return token;
 }
 
-export function seenIn(token: StepToken): Seen {
-  const seen = seenBy.get(token);
-  if (!seen) throw new Error("a step token was not made by the step progress module");
-  return seen;
+export function snapshotOf(token: StepToken): StepSnapshot {
+  const snapshot = snapshots.get(token);
+  if (!snapshot) throw new Error("a step token was not made by the step progress module");
+  return snapshot;
 }
 
 export function logUnchanged(token: StepToken, log: LogRead) {
-  return log.size === seenIn(token).log.size;
+  return log.size === snapshotOf(token).log.size;
 }
 
 /**
- * A conclusion stands while the occurrence, answer, hold and last tell are as
- * read and the log has not grown, and nothing outstanding holds the step open.
+ * A conclusion stands while the occurrence, answer, hold, last tell and the
+ * reviews the evidence check verified are as read and the log has not grown,
+ * and nothing outstanding holds the step open.
  */
-export function stillConcludes(token: StepToken, current: StepWithTellProgress | undefined, log: LogRead) {
-  const seen = seenIn(token);
+export function canStillConclude(token: StepToken, current: StepWithTellProgress | undefined, log: LogRead) {
+  const snapshot = snapshotOf(token);
   return (
     current?.status === "open" &&
-    current.occurrence === seen.occurrence &&
-    sameAnswer(current.answer, seen.answer) &&
+    current.occurrence === snapshot.occurrence &&
+    sameAnswer(current.answer, snapshot.answer) &&
     !current.pendingTells &&
     !current.freshAnswer &&
     !current.checkingAnswer &&
-    current.lastTell === seen.lastTell &&
-    current.heldAt === seen.heldAt &&
+    current.lastTell === snapshot.lastTell &&
+    current.heldAt === snapshot.heldAt &&
+    sameReviewEvidence(current.reviews, snapshot.reviews) &&
     logUnchanged(token, log)
   );
 }
 
 /** The runner as read: the same pane, started at the same time, on the same step. */
 export function sameRunner(token: StepToken, runner: Runner | undefined) {
-  const seen = seenIn(token).runner;
-  return runner?.pane === seen?.pane && runner?.since === seen?.since && runner?.step === seen?.step;
+  const read = snapshotOf(token).runner;
+  return runner?.pane === read?.pane && runner?.since === read?.since && runner?.step === read?.step;
 }
 
 /** A cached state stands for the occurrence, hold and withdrawn delivery it was derived from. */
-export function stateStillDerived(token: StepToken, step: StoredStep | undefined) {
-  const seen = seenIn(token);
+export function isStateCurrent(token: StepToken, step: StoredStep | undefined) {
+  const snapshot = snapshotOf(token);
   return (
-    step?.heldAt === seen.heldAt &&
-    step?.occurrence === seen.occurrence &&
-    step?.withdrawnDelivery?.eventCount === seen.withdrawnCount
+    step?.heldAt === snapshot.heldAt &&
+    step?.occurrence === snapshot.occurrence &&
+    step?.withdrawnDelivery?.eventCount === snapshot.withdrawnCount
   );
 }
 
@@ -123,7 +129,7 @@ function changesTellTarget(event: StepEvent, target: TargetedLaunch, claiming: b
  * session; claiming its submission does not.
  */
 export function eventsSparingTarget(token: StepToken, log: LogRead, target: TargetedLaunch, claiming: boolean) {
-  const { size, count } = seenIn(token).log;
+  const { size, count } = snapshotOf(token).log;
   if (log.size === size) return log.events;
   // A damaged line the parser skipped can grow the log without adding an event.
   if (log.events.length <= count) return undefined;
