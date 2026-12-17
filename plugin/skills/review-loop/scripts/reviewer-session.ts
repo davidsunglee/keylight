@@ -41,6 +41,7 @@ import {
   nativeProgress,
   openCodexHome,
   openWritable,
+  promptFileName,
   promptLine,
   REANSWER,
   type ReviewObservations,
@@ -48,6 +49,7 @@ import {
   retireWritable,
   steeringWords,
   submissionInstructions,
+  submissionReminder,
   writablePath,
 } from "./native-review";
 import { reviewPaths } from "./review-paths";
@@ -377,7 +379,7 @@ export interface NativeHost {
 /** A round's reviewer for the native harness: started or told the round, then followed through its hooks. */
 export type NativeFollow =
   | { findings: string; conversation: string }
-  | { waiting: string; conversation?: string }
+  | { waiting: string; conversation?: string; missed?: number }
   | { gone: string; conversation?: string };
 
 export function reviewerSession(checkout: string, env: Env, host: NativeHost = {}) {
@@ -486,7 +488,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
 
   /** The prompt file of the round's current request, which the reviewer reads. */
   const promptFile = (review: Review) =>
-    join(reviewPaths(review).round(review.current.round).dir, `prompt-${review.current.requestId}.md`);
+    join(reviewPaths(review).round(review.current.round).dir, promptFileName(review.current.requestId));
 
   /** Writes the current request's instructions where the reviewer can read them, and returns the line that points it there. */
   function writePrompt(review: Review, parts: string[], writable: string, steered?: Steered): string {
@@ -571,6 +573,14 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       const parts = steered ? [steeringWords(steered.ref, steered.words, true)] : [REANSWER];
       const conversation = launch.conversation ?? review.conversation;
       return tellRound(review, launch.pane, writePrompt(review, parts, writable, steered), conversation);
+    },
+
+    /** Reminds a reviewer kept open in its pane, idle, to write its findings for the round's current request with its file-writing tool. */
+    remind(review: Review, launch: ReviewerLaunch): string | undefined {
+      const writable = writablePath(launch.launchId).find(existsSync);
+      if (!writable || !launch.pane) return "its private directory or pane is gone";
+      const line = submissionReminder(writable, review.current.requestId);
+      return tellRound(review, launch.pane, line, launch.conversation ?? review.conversation);
     },
 
     /** Why the round cannot run now: a base, diff or checkout Git cannot vouch for, restrictions it cannot verify, or a missing review method. */

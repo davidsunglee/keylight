@@ -173,6 +173,12 @@ function capture(target: HookTarget, written: string): { request: string; sha256
 /** The tell attempt a prompt's last line says it carries. */
 const TELL_MARK = / It carries tell attempt ([0-9a-f]{8})\.$/;
 
+/** The file of a round's instructions for `request`, which its prompt line names. */
+export const promptFileName = (request: string) => `prompt-${request}.md`;
+
+/** The request a prompt line names by its instructions' file, as `promptLine` gives it. */
+const REQUEST_MARK = /^Read .*\/prompt-([\w-]+)\.md and follow it\./;
+
 /** What a hook of the reviewer's own agent observed, with a findings write captured, or nothing for anything else. */
 export function observeHook(target: HookTarget, kind: string, payload: unknown): ReviewerObservation[] {
   if (!Object.hasOwn(TOP_LEVEL_HOOK_EVENTS[target.harness], kind)) return [];
@@ -193,8 +199,17 @@ export function observeHook(target: HookTarget, kind: string, payload: unknown):
     case "turn-end":
       return [{ ...at, event: hook.event, background: hook.background }];
     case "prompt": {
+      const request = hook.prompt && REQUEST_MARK.exec(hook.prompt)?.[1];
       const ref = hook.prompt && TELL_MARK.exec(hook.prompt)?.[1];
-      return [{ ...at, event: hook.event, ...(ref && { ref }), ...(hook.prompt && { digest: digest(hook.prompt) }) }];
+      return [
+        {
+          ...at,
+          event: hook.event,
+          ...(request && { request }),
+          ...(ref && { ref }),
+          ...(hook.prompt && { digest: digest(hook.prompt) }),
+        },
+      ];
     }
     case "tool-batch":
       return [];
@@ -241,7 +256,8 @@ export function deliver(
 
 export type NativeProgress =
   | { submitted: { sha256: string }; conversation: string }
-  | { waiting: string; conversation?: string };
+  /** `missed` counts the turns that ended, with nothing left running, after the request's prompt arrived and without its findings. */
+  | { waiting: string; conversation?: string; missed: number };
 
 /** The submission that counts so far, and the turn whose end can finish it. */
 interface SubmissionLink {
@@ -273,6 +289,8 @@ function followLink(link: SubmissionLink, observation: ReviewerObservation): Sub
  * each turn before it ended with background work that the next one picked
  * up. Claude Code reports no interrupt: a turn that begins while the
  * submission's turn has not ended breaks the link just as Codex's does.
+ * Every other turn that ends with nothing running, once the request's own
+ * prompt has arrived, is missed, whoever started it.
  */
 export function nativeProgress(
   observations: ReviewerObservation[],
@@ -293,7 +311,15 @@ export function nativeProgress(
   const waiting = link?.broken
     ? "The reviewer's turn was interrupted after it wrote its findings. Ask it in its pane to write them again."
     : "The reviewer is working in its pane.";
-  return { waiting, ...(session && { conversation: session }) };
+  return { waiting, ...(session && { conversation: session }), missed: missedTurns(ours, request) };
+}
+
+/** The turns that ended with nothing running once the request's own prompt arrived. */
+function missedTurns(ours: ReviewerObservation[], request: string): number {
+  const told = ours.findIndex((observation) => observation.event === "prompt" && observation.request === request);
+  if (told === -1) return 0;
+  return ours.slice(told).filter((observation) => observation.event === "turn-end" && observation.background === 0)
+    .length;
 }
 
 /** The bytes a submission captured, when they still match its digest. */
@@ -310,6 +336,11 @@ export function submissionInstructions(writable: string, request: string, schema
     `When you have your findings, write them as one JSON document matching the schema in ${schema} to ${findingsPath(writable, request)}, in a single write with your file-writing tool, then end your turn.`,
     `Write nothing anywhere else. ${writable} is the only place you can write, and only your own write there counts, not a sub-agent's.`,
   ].join("\n");
+}
+
+/** What a reviewer whose turn ended without its findings for `request` is told, once: the one way a write counts. */
+export function submissionReminder(writable: string, request: string): string {
+  return `Your findings for this round were not submitted: only a write with your file-writing tool counts, not one made by a shell command. Write your complete findings as one JSON document to ${findingsPath(writable, request)}, in a single write with your file-writing tool, then end your turn.`;
 }
 
 /** The one line a prompt file is given by, naming the tell attempt it carries, if any. */

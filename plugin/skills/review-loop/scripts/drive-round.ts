@@ -158,16 +158,23 @@ async function startNative(
   return { waiting: `The reviewer works on round ${review.current.round} in pane ${started.pane}.` };
 }
 
+/** Whether the person's steering has yet to reach a native reviewer: tells waiting for it, or a request revised after steering it has not been told. */
+function steeringDue(review: Review, work: RoundWork, current: ReviewerLaunch): boolean {
+  const revised = (current.request ?? review.current.requestId) !== review.current.requestId;
+  return !!work.steering && (revised || work.steering.waiting(review));
+}
+
 /**
- * Tells an idle native reviewer what its round now asks: the tells waiting
- * for it, or a request revised after steering it has not yet been told.
- * Nothing is sent while an earlier tell attempt is unsettled.
+ * Tells an idle native reviewer what its round now asks, once steering is
+ * due: the tells waiting for it, or a request revised after steering it has
+ * not yet been told. Nothing is sent while an earlier tell attempt is
+ * unsettled.
  */
 function steer(review: Review, work: RoundWork, current: ReviewerLaunch): string | undefined {
   const { session, steering } = work;
   const request = review.current.requestId;
   const revised = (current.request ?? request) !== request;
-  if (!steering || (!revised && !steering.waiting(review)) || !session.idle(review, current)) return undefined;
+  if (!steering || !session.idle(review, current)) return undefined;
   const steered = claimSteering(review, work, current.launchId, current.conversation ?? review.conversation, (tell) =>
     session.promptLine(review, tell),
   );
@@ -220,21 +227,60 @@ async function launch(review: Review, work: RoundWork, previous?: ReviewerLaunch
   return finish(claimed.review, work, ref.launchId, run);
 }
 
-/** Follows a native reviewer through its pane and hooks: finishes the round on its submission, or releases a pane gone without one. */
+/** Closes a native reviewer's pane and releases its launch with `problem`; retrying the round resumes its conversation in a new pane. */
+function releasePane(
+  review: Review,
+  work: RoundWork,
+  launch: ReviewerLaunch,
+  problem: string,
+  conversation = launch.conversation,
+): RoundOutcome {
+  const unclosed = closeKept(review, work, launch);
+  const reported = unclosed ? `${problem}\n${unclosed}` : problem;
+  work.lifecycle.releaseLaunch({ ...refOf(review, launch.launchId), problem: reported, conversation });
+  return { problem: reported };
+}
+
+const missedTwice = ({ current: { round } }: Review) =>
+  `The reviewer twice ended its turn without writing its findings for round ${round} with its file-writing tool, the second time after a reminder. Retry round ${round} to resume its conversation in a new pane.`;
+
+/**
+ * A native reviewer whose turns ended `missed` times, with nothing running,
+ * without its findings for the round's request: reminded once while idle,
+ * the way the next round's prompt reaches it, and its launch released once a
+ * later turn misses too.
+ */
+function remind(review: Review, work: RoundWork, current: ReviewerLaunch, missed: number): RoundOutcome | undefined {
+  const request = review.current.requestId;
+  const { reminded } = current;
+  if (reminded?.request === request)
+    return missed > reminded.missed ? releasePane(review, work, current, missedTwice(review)) : undefined;
+  if (!work.session.idle(review, current)) return undefined;
+  const problem = work.session.remind(review, current);
+  if (problem)
+    return { waiting: `The reviewer in pane ${current.pane} could not be reminded to submit its findings: ${problem}` };
+  work.lifecycle.recordProcess(refOf(review, current.launchId), { reminded: { request, missed } });
+  return {
+    waiting: `The reviewer in pane ${current.pane} ended its turn without submitting its findings, and was reminded to write them with its file-writing tool.`,
+  };
+}
+
+/**
+ * Follows a native reviewer through its pane and hooks: finishes the round on
+ * its submission, releases a pane gone without one, and otherwise passes on
+ * the person's steering before reminding a reviewer that missed its
+ * submission.
+ */
 function follow(review: Review, work: RoundWork, current: ReviewerLaunch): RoundOutcome {
-  const ref = refOf(review, current.launchId);
   const followed = work.session.follow(review, current);
   if ("findings" in followed) return finish(review, work, current.launchId, followed);
-  if ("gone" in followed) {
-    const unclosed = closeKept(review, work, current);
-    const problem = unclosed ? `${followed.gone}\n${unclosed}` : followed.gone;
-    work.lifecycle.releaseLaunch({ ...ref, problem, conversation: followed.conversation ?? current.conversation });
-    return { problem };
-  }
+  if ("gone" in followed)
+    return releasePane(review, work, current, followed.gone, followed.conversation ?? current.conversation);
   if (followed.conversation && !current.conversation)
-    work.lifecycle.recordProcess(ref, { conversation: followed.conversation });
-  const unsteered = steer(review, work, { ...current, conversation: current.conversation ?? followed.conversation });
-  return { waiting: unsteered ?? followed.waiting };
+    work.lifecycle.recordProcess(refOf(review, current.launchId), { conversation: followed.conversation });
+  const launch = { ...current, conversation: current.conversation ?? followed.conversation };
+  if (steeringDue(review, work, launch)) return { waiting: steer(review, work, launch) ?? followed.waiting };
+  return (followed.missed && remind(review, work, launch, followed.missed)) || { waiting: followed.waiting };
 }
 
 /**
