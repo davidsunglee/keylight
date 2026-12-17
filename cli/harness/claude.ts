@@ -1,4 +1,5 @@
 import type { FileSink } from "bun";
+import { claudeConversationArgs, claudeModelArgs } from "../../plugin/skills/review-loop/scripts/harness";
 import {
   CLAUDE_TELL_MOD,
   closeClaudeTellDirectory,
@@ -130,11 +131,14 @@ function prepareClaude(request: SessionRequest): PreparedSession {
   const id = resume?.id ?? crypto.randomUUID();
   // The message comes first: a flag in the profile's args that takes several values would swallow it.
   const argv = start
-    ? ["claude", ...(oneShot ? ["-p"] : []), openingMessage(`/${start.skill}`, start), "--session-id", id]
-    : ["claude", "--resume", id, ...(resume.message ? [resume.message] : [])];
-  argv.push(...claudeSessionFlags(request));
-  if (launch.model) argv.push("--model", launch.model);
-  if (launch.effort) argv.push("--effort", launch.effort);
+    ? [
+        "claude",
+        ...(oneShot ? ["-p"] : []),
+        openingMessage(`/${start.skill}`, start),
+        ...claudeConversationArgs({ start: id }),
+      ]
+    : ["claude", ...claudeConversationArgs({ resume: id }), ...(resume.message ? [resume.message] : [])];
+  argv.push(...claudeSessionFlags(request), ...claudeModelArgs(launch));
   if (start) argv.push("--name", `${task} · ${step}`);
   const launchProblem = claudeLaunchProblem(request);
   if (!launchProblem) argv.push(...(launch.args ?? []));

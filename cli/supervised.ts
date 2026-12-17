@@ -2,7 +2,7 @@ import { TaskError } from "./errors";
 import {
   HARNESSES,
   type PreparedSession,
-  type StartedSession,
+  type StartedProcess,
   sessionStartupProblem,
   startSession,
   stepHarness,
@@ -81,7 +81,7 @@ async function keepSession({ ctx, name }: SessionRun, live: LiveSession, checkTe
 
 interface LiveSession {
   launch: string;
-  child: StartedSession;
+  child: StartedProcess;
   running: boolean;
 }
 
@@ -118,7 +118,7 @@ function launchSession(
     KEYLIGHT_STEP_LAUNCH: launch,
     ...(occurrence && { KEYLIGHT_STEP_OCCURRENCE: occurrence }),
   };
-  let child: StartedSession;
+  let child: StartedProcess;
   record.takeNotes(name, notes);
   try {
     child = startSession(session, { cwd, env: sessionEnv });

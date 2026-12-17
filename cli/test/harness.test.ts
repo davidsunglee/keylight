@@ -482,6 +482,11 @@ const CLAUDE_OPTIONS = [
   "--plugin-dir <path>",
   "--tools <tools...>",
   "--allowedTools, --allowed-tools <tools...>",
+  "--json-schema <schema>",
+  "--restricted",
+  "--strict-mcp-config",
+  "--permission-prompts <mode>",
+  "--add-dir <directories...>",
 ];
 const CODEX_OPTIONS = [
   "-c, --config <key=value>",
@@ -491,6 +496,8 @@ const CODEX_OPTIONS = [
   "-a, --ask-for-approval <APPROVAL_POLICY>",
   "    --approve-for-me",
   "    --json",
+  "    --output-schema <FILE>",
+  "-o, --output-last-message <FILE>",
 ];
 
 async function checkHarness(): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -530,7 +537,11 @@ describe.serial("check:harness", () => {
       "ok    claude reading a Linear ticket: -p --model --output-format --verbose --tools --permission-mode --allowedTools --settings dontAsk  (`claude --help`)",
     );
     expect(result.stdout).toContain("ok    codex reading a Linear ticket: --json -s -m -c  (`codex exec --help`)");
-    expect(result.stdout.trim().split("\n")).toHaveLength(27);
+    expect(result.stdout).toContain(
+      "ok    claude reviewer, resumed: -p --output-format --json-schema --resume --model --effort --restricted --strict-mcp-config --tools --permission-mode --permission-prompts --settings --add-dir dontAsk  (`claude --help`)",
+    );
+    expect(result.stdout).toContain("ok    codex reviewer: --json -m -c --output-schema -o  (`codex exec --help`)");
+    expect(result.stdout.trim().split("\n")).toHaveLength(31);
     expect(harness.launches()).toEqual([]);
   });
 

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { codexModelArgs } from "../../plugin/skills/review-loop/scripts/harness";
 import { nativeProgramStatus } from "../rex";
 import type { TellReceipt } from "../step-progress";
 import { HOOK_EVENTS, HOOK_KINDS, type HookPayload, hookCommand, hookReader, text, turnHookOf } from "./hooks";
@@ -81,9 +82,7 @@ function prepareCodex(request: SessionRequest): PreparedSession {
   const { folder, launch, start, resume } = request;
   const oneShot = isOneShot(request);
   const argv = oneShot ? ["codex", "exec"] : resume ? ["codex", "resume"] : ["codex"];
-  if (launch.model) argv.push("-m", launch.model);
-  if (launch.effort) argv.push("-c", `model_reasoning_effort="${launch.effort}"`);
-  argv.push(...codexPermissionFlags(request), ...(request.supervised ? codexHooks() : []));
+  argv.push(...codexModelArgs(launch), ...codexPermissionFlags(request), ...(request.supervised ? codexHooks() : []));
   const launchProblem = codexLaunchProblem(request);
   argv.push("--add-dir", folder, ...(launchProblem ? [] : (launch.args ?? [])));
   if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));

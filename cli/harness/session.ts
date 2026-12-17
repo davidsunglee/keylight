@@ -1,3 +1,4 @@
+import { type StartedProcess, startProcess } from "../../plugin/skills/review-loop/scripts/harness";
 import type { Launch, Step } from "../settings";
 import type { HookObservation, TellReceipt, TellTarget, TurnHook } from "../step-progress";
 
@@ -115,28 +116,9 @@ export interface Harness {
   wake(session: string, message: string): string | null;
 }
 
-/** A session started in the foreground of the caller's terminal. */
-export interface StartedSession {
-  exited: Promise<number>;
-  /** Ends the session and resolves once it has exited. */
-  end(): Promise<void>;
-}
-
-const END_GRACE_MS = 5000;
-
 /** Starts a session with the caller's terminal as its output, and as its input unless it is one-shot. */
-export function startSession({ argv, oneShot }: PreparedSession, io: Omit<SessionIo, "log">): StartedSession {
-  const stdin = oneShot ? "ignore" : "inherit";
-  const child = Bun.spawn(argv, { cwd: io.cwd, env: io.env, stdio: [stdin, "inherit", "inherit"] });
-  return {
-    exited: child.exited,
-    async end() {
-      child.kill("SIGTERM");
-      const killer = setTimeout(() => child.kill("SIGKILL"), END_GRACE_MS);
-      await child.exited;
-      clearTimeout(killer);
-    },
-  };
+export function startSession({ argv, oneShot }: PreparedSession, io: Omit<SessionIo, "log">): StartedProcess {
+  return startProcess(argv, { ...io, stdin: oneShot ? "ignore" : "inherit", stdout: "inherit", stderr: "inherit" });
 }
 
 /** Names the harness of a supervised session to the keylight commands it and its hooks run. */
