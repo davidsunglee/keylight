@@ -291,15 +291,15 @@ describe("a native reviewer", () => {
     expect(missed([prompted("T1", "R1"), { ...on("T1"), event: "interrupt" }])).toBe(0);
   });
 
-  test("a Claude Code turn a Stop continued is idle only once Rex shows it quiet after the turn's own later work", () => {
-    using fx = nativeFixture();
+  /** A native Claude reviewer in a Rex pane, whose hook observations and program status the test sets. */
+  function continuedClaudeTurn(fx: ReturnType<typeof nativeFixture>) {
     const pane = "block:fake-9";
     mkdirSync(fx.at("rex", "panes"), { recursive: true });
     const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
-    const rexShowsIdle = (at: string) =>
+    const rexShows = (state: string, at: string) =>
       writeFileSync(
         fx.at("rex", "panes", "9.status"),
-        JSON.stringify({ records: [{ app: "claude-code", state: "idle", updated_at: at }] }),
+        JSON.stringify({ records: [{ app: "claude-code", state, updated_at: at }] }),
       );
     const logged: ReviewerObservation[] = [];
     const observations: ReviewObservations = {
@@ -318,20 +318,56 @@ describe("a native reviewer", () => {
     // Each check is a new session, since a session asks Rex about a pane at most every two seconds.
     const idle = () => reviewerSession(fx.checkout, fx.env, { pane: CALLER, observations }).idle(review, launch);
     const on = { launch: "L", session: "S", turn: "T" };
-    logged.push(
-      { ...on, event: "prompt", at: ago(30) },
-      { ...on, event: "tell-continue", ref: "a1b2c3d4", at: ago(20) },
-    );
+    /** The turn's prompt, then a Stop `stopAgo` seconds ago that passed a tell and continued it. */
+    const stopped = (stopAgo: number) => {
+      logged.length = 0;
+      logged.push(
+        { ...on, event: "prompt", at: ago(stopAgo + 10) },
+        { ...on, event: "tell-continue", ref: "a1b2c3d4", at: ago(stopAgo) },
+      );
+    };
+    return { ago, rexShows, logged, idle, on, stopped };
+  }
 
-    // Rex shows the program idle at the Stop, before the turn goes on.
-    rexShowsIdle(ago(19));
+  test("a Claude Code turn a Stop continued is idle only once Rex shows it quiet after the turn's own later work", () => {
+    using fx = nativeFixture();
+    const { ago, rexShows, logged, idle, on, stopped } = continuedClaudeTurn(fx);
+    stopped(20);
+
+    // Rex shows the program idle at the Stop itself.
+    rexShows("idle", ago(20));
     expect(idle()).toBe(false);
     logged.push({ ...on, event: "acknowledgement", ref: "a1b2c3d4", at: ago(10) });
     expect(idle()).toBe(false);
     // The person interrupts the turn after its acknowledgement, and no hook reports it.
-    rexShowsIdle(ago(5));
+    rexShows("idle", ago(5));
     expect(idle()).toBe(true);
     expect(logged.at(-1)).toMatchObject({ ...on, event: "interrupt" });
+  });
+
+  test("a Claude Code turn a Stop continued is interrupted once Rex has held it quiet for five seconds", () => {
+    using fx = nativeFixture();
+    const { ago, rexShows, logged, idle, on, stopped } = continuedClaudeTurn(fx);
+    const interrupted = () => logged.some((each) => each.event === "interrupt");
+
+    // The person presses Escape 1.3 s after the Stop, before the acknowledgement, and no hook reports it.
+    stopped(3);
+    rexShows("idle", ago(1.7));
+    expect(idle()).toBe(false);
+    expect(interrupted()).toBe(false);
+    stopped(6.8);
+    rexShows("idle", ago(5.5));
+    expect(idle()).toBe(true);
+    expect(logged.at(-1)).toMatchObject({ ...on, event: "interrupt" });
+
+    // Rex shows the program idle for a moment at the Stop, then working as the turn goes on.
+    stopped(0.5);
+    rexShows("idle", ago(0.4));
+    expect(idle()).toBe(false);
+    stopped(10);
+    rexShows("working", ago(8.2));
+    expect(idle()).toBe(false);
+    expect(interrupted()).toBe(false);
   });
 
   test("a hook keeps only its own agent's write of a findings file in the launch's directory, as the bytes landed", () => {

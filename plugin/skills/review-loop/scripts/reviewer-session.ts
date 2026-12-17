@@ -93,11 +93,24 @@ const CALLER_VARS = new RegExp(
 
 export type SessionOutcome = { conversation: string; findings: string } | { problem: string; conversation?: string };
 
+/**
+ * How long Rex must have shown a Claude Code turn a Stop continued as quiet,
+ * with no newer report, before it counts as interrupted. Claude Code fires no
+ * hook on the interrupt, and Rex shows the program idle within a moment of it,
+ * but a quiet report near the Stop may be followed by working as the turn goes
+ * on.
+ */
+const CONTINUED_QUIET_HOLD_MS = 5000;
+
 /** Whether Rex has shown the program idle since `at`, as a turn that ended without a hook leaves it. */
 function quietSince(status: ReturnType<typeof programStatus>, at: string | undefined) {
   const quiet = status?.state === "idle" || status?.state === "done";
   return quiet && !!at && Date.parse(status?.updated_at ?? "") > Date.parse(at);
 }
+
+/** Whether Rex's last report is at least `ms` old, so nothing has changed since. */
+const heldFor = (status: ReturnType<typeof programStatus>, ms: number) =>
+  Date.now() - Date.parse(status?.updated_at ?? "") >= ms;
 
 /** The person's tells claimed for a native reviewer's next prompt, and the line that gives it. */
 export interface Steered {
@@ -518,6 +531,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     if (status?.state === "blocked") return false;
     if (last.event === "interrupt" || (last.event === "turn-end" && last.background === 0)) return true;
     if (!quietSince(status, last.at)) return false;
+    if (last.event === "tell-continue" && !heldFor(status, CONTINUED_QUIET_HOLD_MS)) return false;
     const { session, turn } = last;
     observations.record(review, { launch: launch.launchId, session, turn, event: "interrupt" });
     return true;
@@ -526,8 +540,9 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
   /**
    * The launch's last observation that says where its conversation's turn
    * stands. After a Stop that continued the turn, that is the turn's own
-   * later work, and nothing until there is some: at the Stop the program is
-   * ending its turn, so Rex may show it idle before the turn goes on.
+   * later work. Until there is some, a Claude Code turn is measured from the
+   * Stop, which `idle` holds to CONTINUED_QUIET_HOLD_MS; a Codex turn waits
+   * for its later work, since Codex reports its own interrupt.
    */
   function lastTurnEvent(review: Review, launch: ReviewerLaunch) {
     const session = launch.conversation ?? review.conversation;
@@ -537,7 +552,8 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     const at = ours.findLastIndex((each) => each.event !== "submission" && each.event !== "acknowledgement");
     const last = ours[at];
     if (last?.event !== "tell-continue") return last;
-    return ours.slice(at + 1).findLast((each) => each.turn === last.turn);
+    const later = ours.slice(at + 1).findLast((each) => each.turn === last.turn);
+    return later ?? (review.reviewer.harness === "claude" ? last : undefined);
   }
 
   /** Tells a reviewer kept open in its pane about the next round, as its harness takes a new message. */
