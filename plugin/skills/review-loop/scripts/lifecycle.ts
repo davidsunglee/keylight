@@ -5,6 +5,7 @@
 import type {
   Decision,
   Review,
+  ReviewerLaunch,
   ReviewerMode,
   ReviewerSettings,
   ReviewStore,
@@ -202,12 +203,13 @@ function launchOf(reviews: ReviewsByBoundary, { boundary, reviewNumber, launchId
     return { review, launch: review.current.launch };
 }
 
-/** What a launch reports once it runs: its process, or the pane a native reviewer runs in, its conversation, and the request it was told. */
+/** What a launch reports once it runs: its process, or the pane a native reviewer runs in, its conversation, and the request it was told or reminded of. */
 export interface Started {
   pid?: number;
   pane?: string;
   conversation?: string;
   request?: string;
+  reminded?: ReviewerLaunch["reminded"];
 }
 
 function recordProcess(reviews: ReviewsByBoundary, ref: LaunchRef, started: Started) {
@@ -220,6 +222,7 @@ function recordProcess(reviews: ReviewsByBoundary, ref: LaunchRef, started: Star
   }
   if (started.conversation) owned.launch.conversation = started.conversation;
   if (started.request) owned.launch.request = started.request;
+  if (started.reminded) owned.launch.reminded = started.reminded;
 }
 
 /** Records why the current request could not launch, for whoever waits on it. */

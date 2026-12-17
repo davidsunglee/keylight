@@ -12,7 +12,7 @@ import { published, readLines, reviewRepo } from "../cli/test/review-fixture";
 import { scopedEnv, tempDir } from "../cli/test/support";
 import { headlessPolicy, nativeCodexArgs } from "../plugin/skills/review-loop/scripts/codex-review-policy";
 import type { Review, ReviewerSettings } from "../plugin/skills/review-loop/scripts/contracts";
-import { driveRound, type RoundOutcome } from "../plugin/skills/review-loop/scripts/drive-round";
+import { driveRound, type RoundOutcome, type Steering } from "../plugin/skills/review-loop/scripts/drive-round";
 import { digest, readFindings } from "../plugin/skills/review-loop/scripts/findings-format";
 import { reviewLifecycle } from "../plugin/skills/review-loop/scripts/lifecycle";
 import {
@@ -94,6 +94,7 @@ async function nativeRound(
   reviewer: ReviewerSettings,
   /** Null for a caller outside Rex. */
   pane: string | null = CALLER,
+  steering?: Steering,
 ): Promise<RoundOutcome | { refused: string }> {
   const store = standaloneStore(dirname(prompt));
   const lifecycle = reviewLifecycle(store);
@@ -110,7 +111,7 @@ async function nativeRound(
   if ("refused" in decision) return decision;
   const session = reviewerSession(fx.checkout, fx.env, { pane: pane ?? undefined });
   for (let pass = 0; pass < 400; pass++) {
-    const outcome = await driveRound(store.read()["phase-1"]!, { lifecycle, session, owner: process.pid });
+    const outcome = await driveRound(store.read()["phase-1"]!, { lifecycle, session, owner: process.pid, steering });
     if (!("waiting" in outcome)) return outcome;
     await Bun.sleep(50);
   }
@@ -266,6 +267,29 @@ describe("a native reviewer", () => {
     });
   });
 
+  test("a turn that ends without the request's findings is missed only once the request's prompt has arrived", () => {
+    const launch = { launchId: "L", request: "R1", conversation: "S" };
+    const on = (turn: string) => ({ launch: "L", session: "S", turn });
+    const prompted = (turn: string, request?: string) => ({
+      ...on(turn),
+      event: "prompt" as const,
+      ...(request && { request }),
+    });
+    const ended = (turn: string, background = 0) => ({ ...on(turn), event: "turn-end" as const, background });
+    const missed = (observations: Parameters<typeof nativeProgress>[0], request = "R1") =>
+      (nativeProgress(observations, { ...launch, request }) as { missed?: number }).missed;
+    // The earlier round's last turn, before this round's prompt arrives.
+    expect(missed([prompted("T0", "R0"), ended("T0")])).toBe(0);
+    expect(missed([prompted("T0", "R0"), ended("T0"), prompted("T1", "R1"), ended("T1")])).toBe(1);
+    // A turn that leaves background work is continued by the next, which ends it.
+    expect(missed([prompted("T1", "R1"), ended("T1", 1), prompted("T2"), ended("T2")])).toBe(1);
+    // A turn the person starts by typing in the pane is a turn of its own.
+    expect(missed([prompted("T1", "R1"), ended("T1"), prompted("T2"), ended("T2")])).toBe(2);
+    // A request revised after steering misses nothing until its own prompt arrives.
+    expect(missed([prompted("T1", "R1"), ended("T1")], "R2")).toBe(0);
+    expect(missed([prompted("T1", "R1"), { ...on("T1"), event: "interrupt" }])).toBe(0);
+  });
+
   test("a hook keeps only its own agent's write of a findings file in the launch's directory, as the bytes landed", () => {
     using root = tempDir();
     const writable = join(root.path, "writable");
@@ -309,6 +333,10 @@ describe("a native reviewer", () => {
       expect.objectContaining({ event: "prompt", ref: "0123abcd" }),
     ]);
     expect(prompted("It carries tell attempt 0123abcd. Read p.md.")[0]).not.toHaveProperty("ref");
+    expect(prompted("Read /r/round-01/prompt-R1.md and follow it. It is round 1 of review 1.")).toEqual([
+      expect.objectContaining({ event: "prompt", request: "R1" }),
+    ]);
+    expect(prompted("Look at /r/round-01/prompt-R1.md again.")[0]).not.toHaveProperty("request");
 
     const patch = `*** Begin Patch\n*** Add File: ${findings}\n+{}\n*** End Patch`;
     const codex = (payload: Record<string, unknown>) =>
@@ -326,6 +354,73 @@ describe("a native reviewer", () => {
     deliver(target("codex").destination, [{ launch: "L", session: "S", turn: "T", event: "interrupt" }]);
     expect(readFileSync(join(root.path, "events.jsonl"), "utf8")).toContain('"event":"interrupt"');
   });
+
+  test("a Codex reviewer that ends its turn without submitting is reminded once in its pane, and its next write finishes the round", async () => {
+    using fx = nativeFixture();
+    fx.plan({ codex: [{ silent: true }, { verdict: "findings" }] });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    const path = published(await nativeRound(fx, prompt, 1, CODEX));
+    expect(readFindings(readFileSync(path, "utf8"))).toMatchObject({ findings: { verdict: "findings" } });
+    const request = reviewOf(prompt).current.accepted!.requestId;
+    expect(fx.rounds().map(({ line }) => line)).toEqual([
+      expect.stringContaining("round 1 of review 1"),
+      expect.stringMatching(
+        new RegExp(
+          `not submitted.*findings-${request}\\.json, in a single write with your file-writing tool, then end your turn\\.$`,
+        ),
+      ),
+    ]);
+    expect(fx.launches()).toHaveLength(1);
+    expect(fx.closed()).toEqual([]);
+  }, 30000);
+
+  test("a reviewer that misses again after its reminder stops the round, naming why, and the retry resumes it in a new pane", async () => {
+    using fx = nativeFixture();
+    fx.plan({ claude: [{ silent: true }, { silent: true }, { verdict: "clean" }] });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    expect(await nativeRound(fx, prompt, 1, CLAUDE)).toEqual({
+      problem: expect.stringContaining(
+        "The reviewer twice ended its turn without writing its findings for round 1 with its file-writing tool",
+      ),
+    });
+    expect(fx.rounds()).toHaveLength(2);
+    const [split] = fx.splits();
+    expect(fx.closed()).toEqual([split!.pane!]);
+    const { conversation, current } = reviewOf(prompt);
+    expect(current.launch).toBeUndefined();
+
+    published(await nativeRound(fx, prompt, 1, CLAUDE));
+    const resumed = fx.launches()[1]!.argv;
+    expect(resumed[resumed.indexOf("--resume") + 1]).toBe(conversation!);
+    expect(fx.rounds()).toHaveLength(3);
+  }, 30000);
+
+  test("tells waiting for the reviewer go before any reminder", async () => {
+    using fx = nativeFixture();
+    fx.plan({ codex: [{ silent: true }, { verdict: "clean" }] });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    const events = () => {
+      const file = join(reviewPaths(reviewOf(prompt)).dir, "events.jsonl");
+      return existsSync(file) ? readFileSync(file, "utf8") : "";
+    };
+    let passes = 0;
+    let missedWhileWaiting = false;
+    let remindedWhileWaiting = false;
+    const steering: Steering = {
+      waiting() {
+        const waiting = ++passes < 20;
+        if (waiting && events().includes('"turn-end"')) missedWhileWaiting = true;
+        if (waiting && fx.rounds().length > 1) remindedWhileWaiting = true;
+        return waiting;
+      },
+      claim: () => undefined,
+      received() {},
+    };
+    published(await nativeRound(fx, prompt, 1, CODEX, CALLER, steering));
+    expect(missedWhileWaiting).toBe(true);
+    expect(remindedWhileWaiting).toBe(false);
+    expect(fx.rounds()).toHaveLength(2);
+  }, 30000);
 
   test("a pane closed before its findings releases the round, and the retry resumes the conversation in a new pane", async () => {
     using fx = nativeFixture();

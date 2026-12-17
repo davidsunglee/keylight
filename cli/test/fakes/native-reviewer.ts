@@ -1,8 +1,9 @@
 // A native reviewer as fakes/reviewer.ts runs one when it is launched with a
 // hook target: an interactive session in a pane that stays open between
-// rounds. Each round starts from a line naming the round's instructions (its
-// opening argument, then a line typed into the pane for Claude Code or a
-// message queued under CODEX_HOME for Codex), takes the next act of its
+// rounds. Each round starts from a line naming the round's instructions, or
+// a reminder naming the findings file itself (its opening argument, then a
+// line typed into the pane for Claude Code or a message queued under
+// CODEX_HOME for Codex), takes the next act of its
 // program's plan, and reports through the hook commands in its own argv, in
 // each harness's form.
 //
@@ -76,7 +77,8 @@ export async function runNative(program: string, argv: string[], dir: string) {
   const round = async (line: string) => {
     const act = takeAct(dir, program);
     appendFileSync(join(dir, "rounds.jsonl"), `${JSON.stringify({ program, session, line })}\n`);
-    const instructions = readFileSync(/^Read (\S+) and follow it/.exec(line)![1]!, "utf8");
+    const file = /^Read (\S+) and follow it/.exec(line)?.[1];
+    const instructions = file ? readFileSync(file, "utf8") : line;
     const target = /to (\S+findings-[\w-]+\.json),/.exec(instructions)![1]!;
     const turn = crypto.randomUUID();
     fire("UserPromptSubmit", { [turnKey]: turn, prompt: line });

@@ -36,6 +36,8 @@ export interface ReviewerLaunch {
   pane?: string;
   /** The request a native reviewer was last told to answer; a revised request still has to reach it. */
   request?: string;
+  /** The request a native reviewer was reminded to submit its findings for, and how many of its turns had ended without them by then. */
+  reminded?: { request: string; missed: number };
 }
 
 /**
@@ -78,8 +80,8 @@ export type ReviewerObservation = {
   session: string;
   turn: string;
   at?: string;
-} /** A prompt, with the tell attempt it carries by reference and the digest of its whole text. */ & (
-  | { event: "prompt"; ref?: string; digest?: string }
+} /** A prompt, with the request and tell attempt it carries by reference and the digest of its whole text. */ & (
+  | { event: "prompt"; request?: string; ref?: string; digest?: string }
   /** A top-level write of the findings file for `request`, captured as the bytes digested by `sha256`. */
   | { event: "submission"; request: string; sha256: string }
   /** A top-level write of the acknowledgement file of tell attempt `ref`. */

@@ -611,6 +611,43 @@ describe.serial("a workflow review in Rex", () => {
     );
   }, 30000);
 
+  test("under supervision the runner reminds a reviewer that ended its turn without submitting, and a second miss stops the waiting command", async () => {
+    using fx = openImplementation("", undefined, { pane: CALLER, supervised: true });
+    using rex = fakeRex(fx.repo.home);
+    fx.harness.review({ codex: [{ silent: true }, { silent: true }] });
+    appendEvent(fx.folder, STEP, { event: "launch", occurrence: fx.occurrence, launch: "L1", prompted: true });
+    using _launch = scopedEnv({ KEYLIGHT_STEP_LAUNCH: "L1" });
+    const step = taskSteps(TaskRecord.open(fx.folder)!, {
+      task: "demo",
+      settings: loadSettings(fx.repo.configDir),
+    }).step(STEP);
+    const drive = reviewDriver(step, CALLER, process.env);
+    let done = false;
+    const waiting = fx.round(fx.prompt(), 1);
+    void waiting.then(() => {
+      done = true;
+    });
+    while (!done) {
+      const { reviews } = step.track({ sessionRunning: true });
+      if (reviews) drive(reviews.occurrence, reviews.byBoundary);
+      await Bun.sleep(100);
+    }
+    expect(await waiting).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "The reviewer twice ended its turn without writing its findings for round 1 with its file-writing tool",
+      ),
+    });
+    const rounds = readFileSync(join(process.env.FAKE_HARNESS_DIR!, "reviewer", "rounds.jsonl"), "utf8").trim();
+    expect(rounds.split("\n").map((line) => (JSON.parse(line) as { line: string }).line)).toEqual([
+      expect.stringContaining("round 1 of review 1"),
+      expect.stringContaining("were not submitted"),
+    ]);
+    const [split] = rex.splits();
+    expect(rex.alive(split!.pane!)).toBe(false);
+    expect(storedReviews(fx.repo).implementation?.current).toMatchObject({ problem: expect.stringContaining("twice") });
+  }, 30000);
+
   test("under supervision a Claude reviewer Rex shows idle without a hook is recorded as interrupted and told the person's words", async () => {
     using fx = openImplementation("", undefined, { pane: CALLER, supervised: true });
     using rex = fakeRex(fx.repo.home);
