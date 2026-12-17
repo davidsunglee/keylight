@@ -3,6 +3,7 @@
 // workflow command both run it, each binding the lifecycle to its own store.
 // Repeating a request returns, joins or recovers the same round; it never
 // starts a second reviewer for it.
+import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Review, ReviewerHarness, ReviewerSettings } from "./contracts";
 import { driveRound, type RoundWork } from "./drive-round";
@@ -48,6 +49,16 @@ function fail(problem: string, code = 1): number {
   return code;
 }
 
+/**
+ * The prompt by its real path: a task's link is a symlink, which Codex cannot
+ * write its output through, and a review asked for through the link and
+ * through its folder is one review.
+ */
+function promptPath(prompt: string): string {
+  const path = resolve(prompt);
+  return existsSync(path) ? realpathSync(path) : path;
+}
+
 function roundRequest(args: RoundArgs) {
   const { boundary, prompt, round } = args;
   if (!boundary || !prompt || !round) return "--boundary, --prompt and --round are required.";
@@ -61,7 +72,7 @@ function roundRequest(args: RoundArgs) {
     ...(args.model !== undefined && { model: args.model }),
     ...(args.effort !== undefined && { effort: args.effort }),
   };
-  return { boundary, prompt: resolve(prompt), round: Number(round), reviewNumber, explicit };
+  return { boundary, prompt: promptPath(prompt), round: Number(round), reviewNumber, explicit };
 }
 
 /** The explicit choices over the reviewer the review already pinned, or over the configured one for a review not yet started. */

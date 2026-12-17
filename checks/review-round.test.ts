@@ -4,7 +4,7 @@
 // runs from a copy of the skill with Keylight off PATH.
 
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { ReviewAct, ReviewerLaunch } from "../cli/test/fakes/reviewer";
@@ -799,6 +799,25 @@ describe("the round command from a copied skill", () => {
     expect(await run(fx, [...args, "--round", "2", "--harness", "claude"])).toMatchObject({
       code: 1,
       stderr: expect.stringContaining("cannot change its reviewer"),
+    });
+  }, 30000);
+
+  test("a prompt reached through a task link is the same review, kept in the real folder", async () => {
+    using fx = reviewFixture();
+    fx.plan({ codex: [{ verdict: "findings" }, { verdict: "clean" }] });
+    const real = fx.prompt("01-review-prompt-phase-1.md");
+    const link = fx.at("task-link");
+    symlinkSync(dirname(fx.reviews), link);
+    const viaLink = ["--boundary", "phase-1", "--prompt", join(link, "reviews", "01-review-prompt-phase-1.md")];
+    expect(await run(fx, [...viaLink, "--round", "1"])).toMatchObject({
+      code: 0,
+      stdout: join(realpathSync(fx.reviews), "01-phase-1", "round-01", "findings.json"),
+    });
+    expect(fx.launches()[0]!.argv.join(" ")).not.toContain(link);
+    fx.commit("sample.txt", "upper bound: 11\n", "fix");
+    expect(await run(fx, ["--boundary", "phase-1", "--prompt", real, "--round", "2"])).toMatchObject({
+      code: 0,
+      stdout: expect.stringContaining("round-02"),
     });
   }, 30000);
 
