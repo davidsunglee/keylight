@@ -281,9 +281,13 @@ export function passToReviewer(
 }
 
 /**
- * A reviewer's write of an attempt's acknowledgement file: proof the whole
- * batch reached the turn it was passed into, while that turn is still open
- * in the review's log. Returns whether it acknowledged one.
+ * A reviewer's write of an attempt's acknowledgement file, in a turn still
+ * open in the review's log: proof the whole batch reached its conversation.
+ * Written in the turn the batch was passed into, it acknowledges the attempt
+ * there. Written in a later turn of the same launch, while the person has
+ * yet to decide on the attempt, it settles the uncertain receipt the passed
+ * turn's end left, and the attempt follows the later turn instead. Returns
+ * whether it acknowledged one.
  */
 export function acknowledgeReviewerAttempt(
   stored: StoredProgress,
@@ -303,5 +307,17 @@ export function acknowledgeReviewerAttempt(
   );
   if (!attempt || attempt.acknowledgedAt) return false;
   const open = openReviewerTurn(observations, written.launch, written.session);
-  return acknowledge(attempt, open === written.turn ? open : undefined);
+  if (open !== written.turn) return false;
+  return open === attempt.target ? acknowledge(attempt, open) : acknowledgeLater(attempt, open);
+}
+
+/** Settles a mid-turn attempt whose passed turn ended unacknowledged as received in `turn`, a later one, unless anybody decided on it. */
+function acknowledgeLater(attempt: TellAttempt, turn: string) {
+  if (attempt.turn || attempt.decision || attempt.turnEndDecision) return false;
+  attempt.acknowledgedAt = now();
+  attempt.turn = turn;
+  attempt.lostLaunch = undefined;
+  attempt.receipt = undefined;
+  attempt.problem = undefined;
+  return true;
 }

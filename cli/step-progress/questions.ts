@@ -83,6 +83,7 @@ interface TellReviewer {
 function roundState({ current }: Review) {
   if (current.accepted) return current.accepted.verdict;
   if (current.lost) return "lost";
+  if (current.awaitingDecision) return "awaiting decision";
   if (current.launch) return "reviewing";
   return current.problem ? "stopped" : "requested";
 }
@@ -112,6 +113,7 @@ export function stepFacts(ctx: StepContext) {
             reviewNumber: review.reviewNumber,
             round: review.current.round,
             state: roundState(review),
+            ...(review.current.awaitingDecision && { decisionRef: review.current.awaitingDecision }),
           },
         ]
       : [],

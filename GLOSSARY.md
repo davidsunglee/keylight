@@ -157,7 +157,7 @@ The first message a new session receives: the skill to run, the step's prompt, a
 A line a person leaves for the next session of a later step, delivered in a new session's opening message or as a resumed session's first message. A step's notes accumulate and arrive together, in the order given.
 
 **Tell**:
-An instruction the person sends through the supervisor to an open step, for its session or, with `--reviewer`, for the native reviewer of one of its numbered reviews. The task record keeps its exact words, acceptance time, step occurrence and review number. A reviewer's tell during a round revises the round's request, so only findings written after it finish the round; after a findings verdict it waits for the next round's prompt; a clean verdict refuses it. Any outstanding tell keeps the step from completing.
+An instruction the person sends through the supervisor to an open step, for its session or, with `--reviewer`, for the native reviewer of one of its numbered reviews. The task record keeps its exact words, acceptance time, step occurrence and review number. A reviewer's tell during a round revises the round's request, so only findings written after it finish the round; while its receipt is uncertain, the round asks the reviewer to answer again at most once and keeps that answer until the person resends or dismisses the tell; after a findings verdict it waits for the next round's prompt; a clean verdict refuses it. Any outstanding tell keeps the step from completing.
 
 **Submission attempt**:
 One attempt by the runner to give a tell or group of tells to their recipient, the step's session or a native reviewer. Its task-wide reference links the submitted words to the recipient's observed turn; each recipient's attempts settle in acceptance order, independently of the other's.
@@ -166,7 +166,7 @@ One attempt by the runner to give a tell or group of tells to their recipient, t
 A submission attempt that reaches a busy session during its current turn, as context from the session's own hook after a top-level tool call or at its Stop, instead of as a new prompt once it is idle.
 
 **Acknowledgement**:
-A recipient's proof that a mid-turn tell reached it, in the turn the tell was passed into: a step's session runs `keylight step ack REF`, and a native reviewer writes the file `acknowledgement-REF` in its launch's private directory. Its states are _ack requested_ and _ack received_.
+A recipient's proof that a mid-turn tell reached it: a step's session runs `keylight step ack REF` in the turn the tell was passed into, and a native reviewer writes the file `acknowledgement-REF` in its launch's private directory. The reviewer's write also counts in a later turn of the same launch, once the passed turn ended without it and before the person decides on the attempt; only findings the reviewer writes after that acknowledgement can finish the round. Its states are _ack requested_ and _ack received_.
 
 **Reopen**:
 To resume a step's recorded session in a further pane, outside the run, with `keylight step reopen`; the task's progress does not change.

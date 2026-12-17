@@ -267,13 +267,18 @@ function reviseRequest(reviews: ReviewsByBoundary, { boundary, reviewNumber, rou
     return { refused: `Review ${reviewNumber} of ${boundary} is no longer at round ${round}.` };
   if (review.current.accepted) return { refused: `Round ${round} of ${named(review)} is already accepted.` };
   review.current.requestId = requestId;
+  delete review.current.awaitingDecision;
   return { review };
 }
+
+/** Why the round waits with the reviewer's answer kept: the person has yet to decide on tell attempt `ref`. */
+export const awaitingDecision = (review: Review, ref: string) =>
+  `Round ${review.current.round} of ${named(review)} waits for the person to resend or dismiss tell attempt ${ref}, which the reviewer may not have received. Its answer since is kept: a dismissal accepts it, and a resend has the reviewer answer again.`;
 
 function acceptRound(
   reviews: ReviewsByBoundary,
   { boundary, launchId, conversation, staged }: Acceptance,
-  unreached: SteeringCheck | undefined,
+  steering: SteeringCheck | undefined,
   revision: string,
 ): Decision {
   const review = reviews[boundary];
@@ -293,8 +298,14 @@ function acceptRound(
       : { refused: `Round ${current.round} of ${named(review)} already accepted other findings.` };
   if (current.launch?.launchId !== launchId)
     return { refused: `These findings came from a launch that no longer owns round ${current.round}.` };
-  if (unreached?.(review)) {
+  const obstacle = steering?.(review, staged);
+  if (obstacle && "awaiting" in obstacle) {
+    current.awaitingDecision = obstacle.awaiting;
+    return { refused: awaitingDecision(review, obstacle.awaiting), held: true };
+  }
+  if (obstacle) {
     current.requestId = revision;
+    delete current.awaitingDecision;
     return {
       refused: `The person steered the reviewer of ${named(review)} after it was told round ${current.round}, so it answers again.`,
       revised: true,
@@ -304,6 +315,7 @@ function acceptRound(
   delete current.launch;
   delete current.problem;
   delete current.replacement;
+  delete current.awaitingDecision;
   if (conversation) review.conversation = conversation;
   return { review };
 }
@@ -319,9 +331,13 @@ export function reviewLifecycle(store: ReviewStore) {
     noteProblem: (noted: Parameters<typeof noteProblem>[1]) => store.change((reviews) => noteProblem(reviews, noted)),
     releaseLaunch: (end: LaunchEnd) => store.change((reviews) => releaseLaunch(reviews, end)),
     reviseRequest: (revision: Revision) => store.change((reviews) => reviseRequest(reviews, revision)),
-    /** Accepts the findings unless steering has yet to reach the reviewer, which revises the request instead. */
+    /**
+     * Accepts the findings unless steering has yet to reach the reviewer,
+     * which revises the request instead, or a tell attempt awaits the
+     * person's decision, which keeps them until then.
+     */
     acceptRound: (acceptance: Acceptance) =>
-      store.change((reviews, unreached) => acceptRound(reviews, acceptance, unreached, crypto.randomUUID())),
+      store.change((reviews, steering) => acceptRound(reviews, acceptance, steering, crypto.randomUUID())),
   };
 }
 

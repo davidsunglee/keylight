@@ -29,9 +29,14 @@ function settled(attempt: TellAttempt) {
   return !!attempt.endedAt || decision?.action === "dismiss" || (!!decision?.resendRef && !decision.following);
 }
 
+/** Every attempt for the recipient, in claim order. */
+export function recipientAttempts(stored: TellHistory, recipient: TellRecipient) {
+  return (stored.tellAttempts ?? []).filter((attempt) => isFor(attempt, recipient));
+}
+
 /** The recipient's attempts still awaiting something: an observation, a decision or a resend. */
 export function unsettledAttempts(stored: TellHistory, recipient: TellRecipient) {
-  return (stored.tellAttempts ?? []).filter((attempt) => isFor(attempt, recipient) && !settled(attempt));
+  return recipientAttempts(stored, recipient).filter((attempt) => !settled(attempt));
 }
 
 /** The recipient's tells after the last of them any attempt claimed, in acceptance order. */
@@ -62,7 +67,7 @@ export interface RecipientTellState {
 }
 
 export function recipientTellState(stored: TellHistory, recipient: TellRecipient): RecipientTellState {
-  const attempts = stored.tellAttempts?.filter((attempt) => isFor(attempt, recipient)) ?? [];
+  const attempts = recipientAttempts(stored, recipient);
   const unsettled = attempts.filter((attempt) => !settled(attempt));
   const steeredTurns = attempts.flatMap(({ hook, acknowledgedAt, turn, launch }) =>
     hook && acknowledgedAt && turn ? [{ turn, launch }] : [],

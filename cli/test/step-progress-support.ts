@@ -179,6 +179,11 @@ export function reviewedStep() {
     reviewerHook([{ event: "prompt", turn, digest: digest(text) }]);
   const reviewerEnds = (turn: string) => reviewerHook([{ event: "turn-end", turn, background: 0 }]);
   const tellReviewer = (words: string) => step.acceptReviewerTell(step.resolveReviewerRoute(BOUNDARY), words);
+  /** The reviewer's own write, in `turn`, of a `verdict` answer to the round's current request, as its hook reports it. */
+  const submit = (turn: string, verdict: "clean" | "findings") =>
+    reviewerHook([
+      { event: "submission", turn, request: review().current.requestId, sha256: digest(answer({ verdict })) },
+    ]);
 
   /** Stages the reviewer's answer for the round's current request and asks the lifecycle to accept it. */
   const accept = (verdict: "clean" | "findings", requestId = review().current.requestId) => {
@@ -216,6 +221,7 @@ export function reviewedStep() {
     reviewerTurn,
     reviewerEnds,
     tellReviewer,
+    submit,
     accept,
     closeClean,
     tells,

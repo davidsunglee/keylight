@@ -322,7 +322,10 @@ describe("a native reviewer", () => {
     const stopped = (stopAgo: number) => {
       const at = ago(stopAgo);
       logged.length = 0;
-      logged.push({ ...on, event: "prompt", at: ago(stopAgo + 10) }, { ...on, event: "tell-continue", ref: "a1b2c3d4", at });
+      logged.push(
+        { ...on, event: "prompt", at: ago(stopAgo + 10) },
+        { ...on, event: "tell-continue", ref: "a1b2c3d4", at },
+      );
       return at;
     };
     return { ago, rexShows, logged, idle, on, stopped };

@@ -55,6 +55,8 @@ export interface ReviewRound {
   /** What the invoking session gave a replacement reviewer to go on. */
   replacement?: string;
   accepted?: StagedFindings;
+  /** The tell attempt whose resend or dismiss decision holds the reviewer's answer to the request. */
+  awaitingDecision?: string;
 }
 
 /** A numbered review of one boundary, with the base and reviewer pinned at its first round. */
@@ -114,16 +116,25 @@ export function tellBlocks(ref: string, words: string[]): string[] {
 export type ReviewsByBoundary = Partial<Record<string, Review>>;
 
 /**
- * Whether steering a host recorded for the review has yet to reach the
- * reviewer, judged in the same locked change, so findings that predate it
- * cannot be accepted.
+ * What keeps findings staged for the review from being accepted, of the
+ * steering its host recorded: steering that has yet to reach the reviewer,
+ * so findings that predate it cannot count, or the tell attempt `awaiting`
+ * the person's resend or dismiss decision, its receipt uncertain, for which
+ * findings written since are kept until they decide.
  */
-export type SteeringCheck = (review: Review) => boolean;
+export type SteeringObstacle = { unreached: true } | { awaiting: string };
+
+/** What steering stands in the way of accepting `staged`, judged in the same locked change; nothing once none does. */
+export type SteeringCheck = (review: Review, staged: StagedFindings) => SteeringObstacle | undefined;
 
 /** Commits one decision about the reviews, under whatever lock its store holds. */
 export interface ReviewStore {
-  change<T>(apply: (reviews: ReviewsByBoundary, unreached?: SteeringCheck) => T): T;
+  change<T>(apply: (reviews: ReviewsByBoundary, steering?: SteeringCheck) => T): T;
 }
 
-/** A decision the lifecycle reached: the review as it now stands, or why it refused. */
-export type Decision = { review: Review } | { refused: string; lost?: true; revised?: true };
+/**
+ * A decision the lifecycle reached: the review as it now stands, or why it
+ * refused, with the round to be answered again once `revised`, and its
+ * answer kept for the person's decision once `held`.
+ */
+export type Decision = { review: Review } | { refused: string; lost?: true; revised?: true; held?: true };

@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Review } from "../../plugin/skills/review-loop/scripts/contracts";
+import { awaitRound } from "../../plugin/skills/review-loop/scripts/drive-round";
 import { digest } from "../../plugin/skills/review-loop/scripts/findings-format";
 import { acknowledgeAttempt, type LiveTellTarget, passToTurn } from "../step-progress";
 import type { RecordWithSteps } from "./run-support";
@@ -287,5 +288,140 @@ describe("a tell and a verdict racing for the same round", () => {
     fx.startReviewer();
     const claimed = fx.reviews.steering.claim(fx.review(), to(fx.review()), (ref) => `round 2, ${ref}`);
     expect(claimed).toMatchObject({ words: ["First.", "Second."] });
+  });
+});
+
+describe("a busy reviewer's tell whose turn ends before its acknowledgement", () => {
+  /** Review 1's reviewer, busy in turn r1, gets the person's tell after a tool call, and the person interrupts r1 before it acknowledges. */
+  function interruptedTell() {
+    const fx = reviewedStep();
+    fx.reviewerTurn("r1");
+    fx.tellReviewer("Say what range(0, 0) returns.");
+    const ref = midTurnRef(fx.reviewerHook([], { turn: "r1" })?.message)!;
+    Bun.sleepSync(2);
+    fx.reviewerHook([{ event: "interrupt", turn: "r1" }]);
+    expect(fx.tells()[0]).toMatchObject({ state: "uncertain", decisionRef: ref });
+    return { fx, ref };
+  }
+
+  /** The reviewer's next turn, as the driver's prompt to answer the round again starts it. */
+  const answersAgain = (fx: ReturnType<typeof reviewedStep>, turn: string) => {
+    Bun.sleepSync(2);
+    fx.reviewerTurn(turn, "Answer this round again.");
+  };
+
+  test("holds the answer written after the interrupt for the person's decision without revising again, and a dismissal accepts it", () => {
+    const { fx, ref } = interruptedTell();
+    using _fx = fx;
+    const request = fx.review().current.requestId;
+    answersAgain(fx, "r2");
+    Bun.sleepSync(2);
+    fx.submit("r2", "clean");
+    fx.reviewerEnds("r2");
+
+    for (const _pass of [1, 2, 3])
+      expect(fx.accept("clean")).toMatchObject({
+        refused: expect.stringContaining(`resend or dismiss tell attempt ${ref}`),
+        held: true,
+      });
+    expect(fx.review().current).toMatchObject({ requestId: request, awaitingDecision: ref });
+    expect(fx.step.facts().reviews).toEqual([
+      expect.objectContaining({ state: "awaiting decision", decisionRef: ref }),
+    ]);
+    expect(awaitRound(fx.review())).toEqual({ waiting: expect.stringContaining(`tell attempt ${ref}`) });
+
+    expect(fx.step.decideSubmission(ref, "dismiss")).toContain("Dismissed");
+    expect(fx.accept("clean")).toMatchObject({ review: expect.anything() });
+    expect(fx.review().current).toMatchObject({ requestId: request, accepted: { verdict: "clean" } });
+    expect(fx.review().current.awaitingDecision).toBeUndefined();
+  });
+
+  test("asks again once for an answer from the turn the tell was passed into, then holds, and a resend asks again", () => {
+    using fx = reviewedStep();
+    fx.reviewerTurn("r1");
+    fx.tellReviewer("Say what range(0, 0) returns.");
+    const ref = midTurnRef(fx.reviewerHook([], { turn: "r1" })?.message)!;
+    Bun.sleepSync(2);
+    fx.submit("r1", "clean");
+    fx.reviewerEnds("r1");
+    expect(fx.tells()[0]).toMatchObject({ state: "uncertain", decisionRef: ref });
+
+    expect(fx.accept("clean")).toMatchObject({ revised: true });
+    const revised = fx.review().current.requestId;
+    answersAgain(fx, "r2");
+    Bun.sleepSync(2);
+    fx.submit("r2", "findings");
+    fx.reviewerEnds("r2");
+    expect(fx.accept("findings")).toMatchObject({ held: true });
+    expect(fx.accept("findings")).toMatchObject({ held: true });
+    expect(fx.review().current.requestId).toBe(revised);
+
+    expect(fx.step.decideSubmission(ref, "resend")).toContain("Authorized");
+    expect(fx.accept("findings")).toMatchObject({ revised: true });
+    expect(fx.review().current.requestId).not.toBe(revised);
+    expect(fx.review().current.awaitingDecision).toBeUndefined();
+    const to = { launchId: LAUNCH, session: CONVERSATION, request: fx.review().current.requestId };
+    expect(fx.reviews.steering.claim(fx.review(), to, String)).toMatchObject({
+      words: ["Say what range(0, 0) returns."],
+    });
+  });
+
+  test("an acknowledgement the reviewer writes in a later turn settles the receipt, and an answer after it finishes the round", () => {
+    const { fx, ref } = interruptedTell();
+    using _fx = fx;
+    const request = fx.review().current.requestId;
+    answersAgain(fx, "r2");
+    fx.reviewerHook([{ event: "acknowledgement", ref, turn: "r2" }]);
+    expect(fx.tells()[0]).toMatchObject({
+      state: "ack received",
+      turn: "r2",
+      acknowledgedAt: expect.any(String),
+      decisionRef: undefined,
+      problem: undefined,
+    });
+    expect(() => fx.step.decideSubmission(ref, "dismiss")).toThrow("no outstanding decision");
+
+    Bun.sleepSync(2);
+    fx.submit("r2", "clean");
+    fx.reviewerEnds("r2");
+    expect(fx.tells()[0]).toMatchObject({ state: "turn ended" });
+    expect(fx.accept("clean")).toMatchObject({ review: expect.anything() });
+    expect(fx.review().current).toMatchObject({ requestId: request, accepted: { verdict: "clean" } });
+  });
+
+  test("an answer the reviewer wrote before its later acknowledgement does not finish the round", () => {
+    const { fx, ref } = interruptedTell();
+    using _fx = fx;
+    const request = fx.review().current.requestId;
+    answersAgain(fx, "r2");
+    fx.submit("r2", "clean");
+    fx.reviewerHook([{ event: "acknowledgement", ref, turn: "r2" }]);
+    fx.reviewerEnds("r2");
+    expect(fx.accept("clean")).toMatchObject({ refused: expect.stringContaining("steered"), revised: true });
+    expect(fx.review().current.requestId).not.toBe(request);
+  });
+
+  test("an acknowledgement for another attempt, or from another launch of the conversation, leaves the decision to the person", () => {
+    const { fx, ref } = interruptedTell();
+    using _fx = fx;
+    answersAgain(fx, "r2");
+    fx.reviewerHook([{ event: "acknowledgement", ref: "0123abcd", turn: "r2" }]);
+    expect(fx.tells()[0]).toMatchObject({ state: "uncertain", decisionRef: ref });
+
+    // The round is retried in a new pane that resumes the same conversation.
+    const launch = { boundary: BOUNDARY, reviewNumber: 1, launchId: LAUNCH };
+    fx.reviews.lifecycle.releaseLaunch({ ...launch, problem: "closed", conversation: CONVERSATION });
+    fx.reviews.lifecycle.retirePane(launch);
+    const current = fx.review().current;
+    const other = { ...launch, launchId: "L2" };
+    expect(
+      fx.reviews.lifecycle.claimLaunch({ ...other, ...current, owner: process.pid, mode: "native" }),
+    ).toMatchObject({ review: expect.anything() });
+    fx.reviews.lifecycle.recordProcess(other, { pane: "block:other", conversation: CONVERSATION });
+    const fromOther = { launch: "L2", session: CONVERSATION, turn: "r3" };
+    fx.reviewerHook([{ ...fromOther, event: "prompt", digest: digest("Read the round.") }]);
+    fx.reviewerHook([{ ...fromOther, event: "acknowledgement", ref }]);
+    expect(fx.tells()[0]).toMatchObject({ state: "uncertain", decisionRef: ref });
+    expect(fx.tells()[0]).not.toHaveProperty("acknowledgedAt");
   });
 });

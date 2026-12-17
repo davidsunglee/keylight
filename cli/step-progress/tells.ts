@@ -60,7 +60,7 @@ export interface TellAttempt extends Partial<TellReceipt> {
   at?: string;
   /** The hook that passed a mid-turn tell into its turn: after a tool batch, or at the turn's Stop. */
   hook?: "tool" | "stop";
-  /** The busy turn a mid-turn tell was passed into, which its acknowledgement must still find open. */
+  /** The busy turn a mid-turn tell was passed into, which its acknowledgement must still find open, unless a reviewer acknowledges it in a later turn once this one ended. */
   target?: string;
   acknowledgedAt?: string;
   step: string;
@@ -76,6 +76,7 @@ export interface TellAttempt extends Partial<TellReceipt> {
   resumeDigest?: string;
   /** Claude Code's prompt ID for the turn the attempt reached, which its hooks name the turn by. */
   prompt?: string;
+  /** The turn the attempt reached: the one its prompt started, or the one its mid-turn tell was acknowledged in. */
   turn?: string;
   endedAt?: string;
   outcome?: string;
@@ -178,18 +179,24 @@ function disprovedGap(attempt: TellAttempt, event: TellObservation) {
   return event.event === "tell-gap" && !!attempt.acknowledgedAt && event.at <= attempt.acknowledgedAt;
 }
 
+/** Whether a mid-turn attempt was acknowledged in a turn after the one it was passed into, which proves receipt only from then on. */
+export const acknowledgedLater = (attempt: TellAttempt) =>
+  !!attempt.hook && !!attempt.acknowledgedAt && !!attempt.turn && attempt.turn !== attempt.target;
+
 /**
  * A mid-turn tell's turn as its hooks reported it: its end, or what lost it.
  * Before acknowledgement, an end leaves the batch's receipt uncertain.
  */
 function observedMidTurnAttempt(attempt: TellAttempt, events: TellObservation[]): AttemptUpdate | undefined {
   const turn = attempt.turn ?? attempt.target!;
+  // Turns between the passed one and a later acknowledgement's are not the attempt's to lose.
+  const since = acknowledgedLater(attempt) ? attempt.acknowledgedAt : attempt.at;
   let lostLaunch = attempt.lostLaunch;
   for (const event of events) {
     if (!fromAttemptLaunch(attempt, event)) continue;
     const ended = endsTurn(event, turn) && endedMidTurn(attempt, event);
     if (ended) return ended;
-    if (!disprovedGap(attempt, event) && leavesTurn(event, turn, attempt.at)) lostLaunch = true;
+    if (!disprovedGap(attempt, event) && leavesTurn(event, turn, since)) lostLaunch = true;
   }
   if (lostLaunch !== attempt.lostLaunch) return { lostLaunch };
 }
@@ -268,6 +275,11 @@ export function tellMessage(ref: string, words: string[]) {
 function needsDecision(attempt: TellAttempt) {
   if (attempt.endedAt) return false;
   return attempt.lostLaunch || (!attempt.turn && (attempt.receipt === "uncertain" || attempt.receipt === "failed"));
+}
+
+/** Whether the attempt waits on the person's resend or dismiss decision, which they have yet to make. */
+export function awaitsDecision(attempt: TellAttempt) {
+  return needsDecision(attempt) && !(attempt.turnEndDecision ?? attempt.decision);
 }
 
 function attemptState(attempt: TellAttempt) {
@@ -440,9 +452,7 @@ export function deliveryObstacle(
   if (!occurrence) return;
   const session = { step, occurrence };
   const unsettled = unsettledAttempts(stored, session);
-  const undecided = unsettled.find(
-    (attempt) => needsDecision(attempt) && !(attempt.turnEndDecision ?? attempt.decision),
-  );
+  const undecided = unsettled.find(awaitsDecision);
   if (undecided)
     return `the person has yet to decide in the supervisor what to do with tell attempt ${undecided.ref}. Wait for their decision, then deliver again.`;
   const unacknowledged = unsettled.find(
