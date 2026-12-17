@@ -35,4 +35,5 @@ done <<EOF
 $verified_args
 EOF
 
-exec codex exec -C "$PWD" -s read-only -c 'approval_policy="never"' --ignore-rules "$@"
+# notify runs its command outside the sandbox at the end of each turn.
+exec codex exec -C "$PWD" -s read-only -c 'approval_policy="never"' -c 'notify=[]' --ignore-rules "$@"

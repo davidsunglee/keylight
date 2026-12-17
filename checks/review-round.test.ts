@@ -82,6 +82,9 @@ esac
   const fake = at("fake");
   mkdirSync(join(fake, "cues"), { recursive: true });
   mkdirSync(at("system"));
+  const claudeReviewSkill = at("claude-home", "skills", "code-review");
+  mkdirSync(claudeReviewSkill, { recursive: true });
+  writeFileSync(join(claudeReviewSkill, "SKILL.md"), "# code-review\n");
   const inherited = Object.entries(process.env).filter(([key]) => !/^(KEYLIGHT_|REX_|CLAUDE|CODEX_)/.test(key));
   const env: Record<string, string> = {
     ...(Object.fromEntries(inherited) as Record<string, string>),
@@ -102,6 +105,7 @@ esac
     checkout,
     base,
     skill,
+    claudeReviewSkill,
     reviews,
     env,
     plan(plan: Plan) {
@@ -189,7 +193,7 @@ describe("a numbered round", () => {
 
     const [launch] = fx.launches();
     expect(launch!.cwd).toBe(fx.checkout);
-    expect(launch!.argv.slice(0, 7)).toEqual([
+    expect(launch!.argv.slice(0, 10)).toEqual([
       "exec",
       "-C",
       fx.checkout,
@@ -197,8 +201,10 @@ describe("a numbered round", () => {
       "read-only",
       "-c",
       'approval_policy="never"',
+      "-c",
+      "notify=[]",
+      "--ignore-rules",
     ]);
-    expect(launch!.argv).toContain("--ignore-rules");
     expect(launch!.argv.join(" ")).toContain("--disable hooks");
     expect(launch!.argv.join(" ")).toContain(
       `--json -m gpt-6.1-sol -c model_reasoning_effort="high" --output-schema ${SKILL}/findings-schema.json -o`,
@@ -237,6 +243,7 @@ describe("a numbered round", () => {
     const argv = launch!.argv;
     const session = argv[argv.indexOf("--session-id") + 1]!;
     expect(argv.slice(0, 1)).toEqual(["-p"]);
+    expect(argv[1]).toStartWith(`Read ${fx.claudeReviewSkill}/SKILL.md and follow it as the code-review skill.\n`);
     expect(argv.slice(2, 4)).toEqual(["--output-format", "json"]);
     expect(JSON.parse(argv[argv.indexOf("--json-schema") + 1]!)).toEqual(
       JSON.parse(readFileSync(join(SKILL, "findings-schema.json"), "utf8")),
@@ -244,7 +251,14 @@ describe("a numbered round", () => {
     expect(argv.join(" ")).toContain(
       "--model sonnet --effort medium --restricted --strict-mcp-config --tools Read,Glob,Grep,Agent,Bash --permission-mode dontAsk --permission-prompts none",
     );
-    expect(argv).toContain("--add-dir");
+    expect(argv.slice(-6)).toEqual([
+      "--add-dir",
+      SKILL,
+      "--add-dir",
+      fx.claudeReviewSkill,
+      "--add-dir",
+      dirname(fx.reviews),
+    ]);
     expect(launch!.env).toEqual({ CLAUDE_CONFIG_DIR: fx.env.CLAUDE_CONFIG_DIR! });
 
     fx.commit("sample.txt", "upper bound: 11\nrequired: 11\n", "raise the bound");
@@ -363,8 +377,13 @@ describe("a numbered round", () => {
       ).toMatchObject({ problem: expect.stringContaining("applies managed settings at") });
       rmSync(plist);
     }
+    rmSync(join(fx.claudeReviewSkill, "SKILL.md"));
+    expect(await runRound(fx, { boundary: "phase-2", prompt: claudePrompt, round: 1, reviewer: CLAUDE })).toMatchObject(
+      { problem: expect.stringContaining(`needs the code-review skill in ${fx.claudeReviewSkill}`) },
+    );
     expect(fx.launches()).toEqual([]);
 
+    writeFileSync(join(fx.claudeReviewSkill, "SKILL.md"), "# code-review\n");
     fx.plan({ claude: [{ verdict: "clean" }] });
     published(await runRound(fx, { boundary: "phase-2", prompt: claudePrompt, round: 1, reviewer: CLAUDE }));
 
