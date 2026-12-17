@@ -95,6 +95,11 @@ function reserve(reviews: ReviewsByBoundary, request: RoundRequest, previous: Re
     return {
       refused: `${named(previous)} is still open at round ${previous.current.round}. Finish it before starting review ${reviewNumber}.`,
     };
+  // Superseding forgets the review, and with it the only record of a pane still to close.
+  if (previous?.pane)
+    return {
+      refused: `${named(previous)} is clean, but its reviewer's pane ${previous.pane.pane} is still open. Retry round ${previous.current.round} of it to close the pane before starting review ${reviewNumber}.`,
+    };
   const taken = Object.values(reviews).find(
     (review) =>
       review &&
