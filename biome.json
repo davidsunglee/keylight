@@ -283,12 +283,8 @@
                     "message": "The task record lends its write path to the step progress module only."
                   },
                   {
-                    "group": [
-                      "../plugin/**",
-                      "../../plugin/**",
-                      "!../plugin/skills/review-loop/scripts/harness/rex-env"
-                    ],
-                    "message": "The Rex adapter shares the Rex variable names as plain data only."
+                    "group": ["../plugin/**", "../../plugin/**", "!../plugin/skills/review-loop/scripts/harness"],
+                    "message": "The Rex adapter reaches pane operations through the shared harness entrance only."
                   }
                 ]
               }
@@ -311,10 +307,6 @@
                     "message": "Only the command tables and the viewer process reach the viewer."
                   },
                   {
-                    "group": ["./harness"],
-                    "message": "Only the runner, its hook handling, task seeding, reopening a session, the wait and the status reach a harness."
-                  },
-                  {
                     "group": ["./step-progress/**", "../step-progress/**", "./harness/**", "../harness/**"],
                     "message": "Reach step progress and harnesses through their entrances only."
                   },
@@ -324,8 +316,13 @@
                     "message": "The task record lends its write path to the step progress module only."
                   },
                   {
-                    "group": ["../plugin/**", "../../plugin/**", "!../plugin/skills/review-loop/scripts/round-command"],
-                    "message": "Only the workflow review command drives a round, through the round command's entrance."
+                    "group": [
+                      "../plugin/**",
+                      "../../plugin/**",
+                      "!../plugin/skills/review-loop/scripts/round-command",
+                      "!../plugin/skills/review-loop/scripts/contracts"
+                    ],
+                    "message": "Only the workflow review command drives a round, through the round command's entrance, with the review contracts as plain data."
                   }
                 ]
               }
@@ -553,8 +550,17 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!./contracts", "!./findings-format", "!./harness", "!./review-paths", "!node:*"],
-                    "message": "The reviewer session runs harnesses through the shared harness entrance and never decides the lifecycle or touches a store."
+                    "group": [
+                      "**",
+                      "!./contracts",
+                      "!./findings-format",
+                      "!./harness",
+                      "!./review-paths",
+                      "!./native-review",
+                      "!./codex-review-policy",
+                      "!node:*"
+                    ],
+                    "message": "The reviewer session runs harnesses through the shared harness entrance, with the native submission and Codex policy checks, and never decides a round."
                   }
                 ]
               }
@@ -663,6 +669,66 @@
                   {
                     "group": ["**", "!./contracts", "!bun:sqlite", "!node:fs", "!node:path"],
                     "message": "The standalone store keeps plain contracts under its own lock."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/native-review.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./contracts", "!./findings-format", "!./harness", "!./review-paths", "!node:*"],
+                    "message": "Native submission reads hooks through the shared harness entrance and keeps plain observations; it never decides a round."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/codex-review-policy.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!node:*"],
+                    "message": "The Codex reviewer policy asks Codex itself and depends on nothing else."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugin/skills/review-loop/scripts/review-hook.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./native-review"],
+                    "message": "The reviewer hook entry records through native submission only."
                   }
                 ]
               }

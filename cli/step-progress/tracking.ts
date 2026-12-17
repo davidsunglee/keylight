@@ -3,6 +3,7 @@
 // its reports to Rex and its harness; each pass here reads the record and the
 // log, derives the step's state, caches it and says what the runner does next.
 
+import type { ReviewsByBoundary } from "../../plugin/skills/review-loop/scripts/contracts";
 import type { StepContext } from "./context";
 import { deriveStepState, type StepDerivation } from "./derive";
 import { recordedStep, type StepSession, type StepState, type StoredProgress } from "./stored";
@@ -16,8 +17,14 @@ export const PASS_INTERVAL_MS = 250;
 
 type Foreground = NonNullable<StepDerivation["foreground"]>;
 
-/** What the runner does next, with the state it reports and the live launch whose prompt reached its pane. */
-export type RunnerAction = { state: StepState; foreground?: Foreground } & (
+/** The reviews the open occurrence started, as the pass read them, for the runner to drive. */
+interface OpenReviews {
+  occurrence: string;
+  byBoundary: ReviewsByBoundary;
+}
+
+/** What the runner does next, with the state it reports, the live launch whose prompt reached its pane and the reviews it drives. */
+export type RunnerAction = { state: StepState; foreground?: Foreground; reviews?: OpenReviews } & (
   | { do: "wait" }
   | { do: "submit-tell"; token: StepToken; live: LiveTell }
   | { do: "conclude"; token: StepToken }
@@ -85,7 +92,12 @@ export function track(ctx: StepContext, { sessionRunning }: { sessionRunning: bo
   const token = captureStepToken(ctx.name, current, ctx.record.runner, log);
   if (derived.session && !current?.session?.id) recordSession(ctx, derived.session, current?.occurrence);
   if (!sameState(current?.state, derived.state)) recordDerivedState(ctx, derived.state, token);
-  const base = { state: derived.state, ...(derived.foreground && { foreground: derived.foreground }) };
+  const reviews = current?.status === "open" && current.occurrence && current.reviews;
+  const base = {
+    state: derived.state,
+    ...(derived.foreground && { foreground: derived.foreground }),
+    ...(reviews && { reviews: { occurrence: current.occurrence!, byBoundary: reviews } }),
+  };
   const queued = current?.queuedTell && !current.activeAttempt;
   if (queued && sessionRunning) return { ...base, do: "submit-tell", token, live: liveTell(ctx, current, derived) };
   if (derived.state.is === "problem") return { ...base, do: "stop", problem: derived.state.problem };

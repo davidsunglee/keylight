@@ -7,8 +7,8 @@ import { describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import type { ReviewAct, ReviewerLaunch } from "../cli/test/fakes/reviewer";
-import { reviewerPolicy } from "../cli/test/review-scenario";
+import type { ReviewerLaunch } from "../cli/test/fakes/reviewer";
+import { published, readLines, reviewRepo } from "../cli/test/review-fixture";
 import { git, tempDir } from "../cli/test/support";
 import type { ReviewerSettings, ReviewStore, ReviewsByBoundary } from "../plugin/skills/review-loop/scripts/contracts";
 import { driveRound, type RoundOutcome } from "../plugin/skills/review-loop/scripts/drive-round";
@@ -31,89 +31,24 @@ import {
   checkoutRoot,
   resolveBase,
   reviewerChoiceProblem,
-  reviewerMode,
   reviewerSession,
 } from "../plugin/skills/review-loop/scripts/reviewer-session";
 import { standaloneStore } from "../plugin/skills/review-loop/scripts/standalone-store";
 
 const SKILL = join(import.meta.dir, "..", "plugin", "skills", "review-loop");
-const FAKE = join(import.meta.dir, "..", "cli", "test", "fakes", "reviewer.ts");
 const CODEX: ReviewerSettings = { harness: "codex", model: "gpt-6.1-sol", effort: "high" };
 const CLAUDE: ReviewerSettings = { harness: "claude", model: "sonnet", effort: "medium" };
 
-type Plan = { claude?: ReviewAct[]; codex?: ReviewAct[]; startup?: string };
-
-function commit(checkout: string, file: string, content: string, message: string) {
-  writeFileSync(join(checkout, file), content);
-  git(checkout, "add", file);
-  git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", message);
-}
-
-/**
- * A repository with one change to review, a task folder for its reviews, a
- * copy of the skill, and scripted reviewers first on PATH.
- */
+/** A review repository with a copy of the skill. */
 function reviewFixture() {
-  const root = tempDir();
-  const at = (...parts: string[]) => join(root.path, ...parts);
-  const checkout = at("checkout");
-  mkdirSync(checkout);
-  git(checkout, "init", "-q", "-b", "main");
-  commit(checkout, "sample.txt", "upper bound: 10\n", "sample");
-  const base = git(checkout, "rev-parse", "HEAD");
-  commit(checkout, "sample.txt", "upper bound: 10\nrequired: 11\n", "require 11");
-  const skill = at("installed", "review-loop");
+  const repo = reviewRepo();
+  const skill = repo.at("installed", "review-loop");
   cpSync(SKILL, skill, { recursive: true });
-  const bin = at("bin");
-  mkdirSync(bin);
-  for (const program of ["claude", "codex"])
-    writeFileSync(join(bin, program), `#!/bin/sh\nexec bun "${FAKE}" ${program} "$@"\n`, { mode: 0o755 });
-  const policy = reviewerPolicy(root.path);
-  const fake = at("fake");
-  mkdirSync(join(fake, "cues"), { recursive: true });
-  const { claudeReviewSkill } = policy;
-  const inherited = Object.entries(process.env).filter(([key]) => !/^(KEYLIGHT_|REX_|CLAUDE|CODEX_)/.test(key));
-  const env: Record<string, string> = {
-    ...(Object.fromEntries(inherited) as Record<string, string>),
-    ...policy.env,
-    PATH: [policy.bin, bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
-    FAKE_REVIEWER_DIR: fake,
-    CODEX_HOME: at("codex-home"),
-    XDG_STATE_HOME: at("state"),
-  };
-  const reviews = at("task", "reviews");
-  mkdirSync(reviews, { recursive: true });
   return {
-    root,
-    at,
-    checkout,
-    base,
+    ...repo,
     skill,
-    claudeReviewSkill,
-    reviews,
-    env,
-    plan(plan: Plan) {
-      writeFileSync(join(fake, "plan.json"), JSON.stringify(plan));
-    },
-    launches(): ReviewerLaunch[] {
-      const file = join(fake, "launches.jsonl");
-      return existsSync(file)
-        ? readFileSync(file, "utf8")
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line))
-        : [];
-    },
-    cue(name: string) {
-      writeFileSync(join(fake, "cues", name), "");
-    },
-    prompt(name: string, front = `base: ${base}`) {
-      const path = join(reviews, name);
-      writeFileSync(path, `---\n${front}\n---\n\n# Review\n`);
-      return path;
-    },
-    commit: (file: string, content: string, message: string) => commit(checkout, file, content, message),
-    [Symbol.dispose]: () => root[Symbol.dispose](),
+    launches: () => readLines<ReviewerLaunch>(join(repo.fake, "launches.jsonl")),
+    [Symbol.dispose]: () => repo.root[Symbol.dispose](),
   };
 }
 
@@ -145,11 +80,6 @@ async function runRound(fx: Fixture, asked: Asked): Promise<RoundOutcome | { ref
   });
   if ("refused" in decision) return decision;
   return driveRound(decision.review, { lifecycle, session: reviewerSession(fx.checkout, fx.env), owner: process.pid });
-}
-
-function published(outcome: RoundOutcome | { refused: string }): string {
-  if (!("published" in outcome)) throw new Error(`expected a published round: ${JSON.stringify(outcome)}`);
-  return outcome.published;
 }
 
 /** Round 1 of review 1 of phase-1, requested with a known id. */
@@ -701,9 +631,9 @@ describe("review rules", () => {
     expect(reviewerChoiceProblem(CLAUDE)).toBeUndefined();
   });
 
-  test("a review inside Rex reports that it needs a native reviewer pane", () => {
-    expect(reviewerMode({ REX_BLOCK: "pane" })).toMatchObject({ problem: expect.stringContaining("outside Rex") });
-    expect(reviewerMode({})).toBe("headless");
+  test("a caller in a Rex pane gets a native reviewer, and one outside Rex a headless one", () => {
+    expect(reviewerSession("/checkout", {}, { pane: "block:1" }).mode).toBe("native");
+    expect(reviewerSession("/checkout", {}).mode).toBe("headless");
   });
 
   test("a suggested prompt takes the next number in the folder, reserving nothing", () => {
@@ -882,13 +812,8 @@ describe("the round command from a copied skill", () => {
     expect(fx.launches()).toEqual([]);
   });
 
-  test("refuses inside Rex until a native reviewer pane exists", async () => {
+  test("prints its usage", async () => {
     using fx = reviewFixture();
-    const args = ["--boundary", "phase-1", "--prompt", fx.prompt("01-review-prompt-phase-1.md"), "--round", "1"];
-    expect(await run(fx, args, { REX_BLOCK: "pane" })).toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining("outside Rex"),
-    });
     expect(await run(fx, ["--help"])).toMatchObject({ code: 0, stdout: expect.stringContaining("--next-prompt") });
   });
 

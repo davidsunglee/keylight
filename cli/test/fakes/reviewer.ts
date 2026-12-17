@@ -1,13 +1,16 @@
-// Stands in for `claude` and `codex` as headless reviewers when a review test
-// puts a directory of wrappers first on PATH. Each review launch is recorded,
-// then answers as the test's plan says for its program.
+// Stands in for `claude` and `codex` as reviewers when a review test puts a
+// directory of wrappers first on PATH. Each review launch is recorded, then
+// answers as the test's plan says for its program: headless as one process,
+// or native, launched with a hook target, as fakes/native-reviewer.ts does.
 //
 //   $FAKE_REVIEWER_DIR/launches.jsonl    one ReviewerLaunch per line, appended
-//   $FAKE_REVIEWER_DIR/plan.json         { claude?: ReviewAct[], codex?: ReviewAct[], startup?: string }
+//   $FAKE_REVIEWER_DIR/plan.json         { claude?: ReviewAct[], codex?: ReviewAct[], startup?: string, ... }
 //   $FAKE_REVIEWER_DIR/cues/<name>       written by the test to let a waiting reviewer answer
 //
 // Codex's startup report and configuration requests are answered as the
-// launcher's preflight expects, from `startup` when the plan gives one. Each
+// launcher's preflight expects: the startup report from `startup` when the
+// plan gives one, and the configuration with the plan's MCP servers and hooks
+// enabled unless the launch's overrides turn them off. Each
 // conversation is filed where the real harness keeps it, under CODEX_HOME or
 // CLAUDE_CONFIG_DIR, and resuming one that is not there fails as the real
 // harness does.
@@ -15,21 +18,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { answer, conversationFile, type ReviewAct } from "./review-answers";
 
-export interface ReviewAct {
-  /** Answers with one should-fix finding, or none. */
-  verdict?: "clean" | "findings";
-  /** Answers with exactly these bytes instead. */
-  findings?: string;
-  exit?: number;
-  stderr?: string;
-  /** Answers only once the test writes cues/<name>. */
-  awaitCue?: string;
-  /** Files no conversation, as a harness that lost it. */
-  forget?: boolean;
-  /** Reports this conversation instead of the one launched or resumed. */
-  conversation?: string;
-}
+export type { ReviewAct };
 
 export interface ReviewerLaunch {
   program: string;
@@ -45,14 +36,64 @@ const dir = process.env.FAKE_REVIEWER_DIR as string;
 mkdirSync(dir, { recursive: true });
 const planFile = join(dir, "plan.json");
 const plan = existsSync(planFile)
-  ? (JSON.parse(readFileSync(planFile, "utf8")) as { startup?: string } & Record<string, ReviewAct[]>)
+  ? (JSON.parse(readFileSync(planFile, "utf8")) as {
+      startup?: string;
+      inheritedHooks?: string[];
+      mcpServers?: string[];
+      stubbornServers?: boolean;
+    } & Record<string, ReviewAct[]>)
   : {};
 
+/** The value each `-c key=value` override in the arguments sets, by key, as written. */
+function overrides(args: string[]): Map<string, string> {
+  const set = new Map<string, string>();
+  for (const [i, arg] of args.entries())
+    if (arg === "-c") {
+      const [key = "", ...value] = (args[i + 1] ?? "").split("=");
+      set.set(key, value.join("="));
+    }
+  return set;
+}
+
+/** The hooks the overrides give the session, as Codex lists them. */
+function sessionHooks(set: Map<string, string>) {
+  return [...set.keys()]
+    .filter((key) => key.startsWith("hooks.") && key !== "hooks.state")
+    .map((key) => ({ key: `/<session-flags>/config.toml:${key.slice(6)}:0:0`, source: "sessionFlags", enabled: true }));
+}
+
 async function answerConfig() {
+  const set = overrides(argv);
+  const unquote = (value: string | undefined) => value?.replace(/^"|"$/g, "");
+  const disabled = set.get("hooks.state") ?? "";
+  const inherited = (plan.inheritedHooks ?? []).map((key) => ({
+    key,
+    source: "project",
+    enabled: !disabled.includes(JSON.stringify(key)),
+  }));
+  const turnedOff = (name: string) =>
+    argv.some(
+      (arg) =>
+        arg.includes(`${JSON.stringify(name)}={enabled=false}`) ||
+        (arg.startsWith(`mcp_servers.${JSON.stringify(name)}=`) && arg.includes("enabled=false")),
+    );
+  const servers = Object.fromEntries(
+    (plan.mcpServers ?? []).map((name) => [name, { enabled: plan.stubbornServers ? true : !turnedOff(name) }]),
+  );
   for await (const line of createInterface({ input: process.stdin })) {
     const request = JSON.parse(line);
-    if (request.id === 1) console.log(JSON.stringify({ id: 1, result: {} }));
-    if (request.id === 2) console.log(JSON.stringify({ id: 2, result: { config: { mcp_servers: {} } } }));
+    const reply = (result: unknown) => console.log(JSON.stringify({ id: request.id, result }));
+    if (request.method === "initialize") reply({});
+    if (request.method === "config/read")
+      reply({
+        config: {
+          mcp_servers: servers,
+          approval_policy: unquote(set.get("approval_policy")),
+          default_permissions: unquote(set.get("default_permissions")),
+          notify: set.get("notify") === "[]" ? [] : ["sh"],
+        },
+      });
+    if (request.method === "hooks/list") reply({ data: [{ hooks: [...sessionHooks(set), ...inherited] }] });
   }
 }
 
@@ -61,41 +102,27 @@ const valueAfter = (flag: string) => {
   return at === -1 ? undefined : argv[at + 1];
 };
 
-function answer(act: ReviewAct): string {
-  if (act.findings !== undefined) return act.findings;
-  const finding = {
-    id: "S1",
-    severity: "should-fix",
-    file: "sample.txt",
-    line: 1,
-    sibling_sites: [],
-    finding: "The bound is one short of the requirement.",
-    requires_design_decision: false,
-  };
-  const findings = act.verdict === "clean" ? [] : [finding];
-  return JSON.stringify({
-    verdict: act.verdict ?? "findings",
-    summary: `Standards: ${findings.length}. Spec: 0.`,
-    standards: findings,
-    spec: [],
-  });
-}
-
 async function awaitCue(name: string | undefined) {
   while (name && !existsSync(join(dir, "cues", name))) await Bun.sleep(20);
 }
 
-function conversationFile(id: string) {
-  return program === "codex"
-    ? join(process.env.CODEX_HOME as string, "sessions", "2026", "12", "16", `rollout-2026-12-16T00-00-00-${id}.jsonl`)
-    : join(process.env.CLAUDE_CONFIG_DIR as string, "projects", "-fake", `${id}.jsonl`);
-}
-
 function fileConversation(id: string, act: ReviewAct) {
   if (act.forget) return;
-  const file = conversationFile(id);
+  const file = conversationFile(program, id);
   mkdirSync(join(file, ".."), { recursive: true });
   appendFileSync(file, `${JSON.stringify({ prompt: argv.at(program === "codex" ? -1 : 1) })}\n`);
+}
+
+if (program === "codex" && argv[0] === "queue") {
+  const thread = valueAfter("--thread");
+  appendFileSync(join(process.env.CODEX_HOME as string, `queue-${thread}`), `${valueAfter("--message")}\n`);
+  process.exit(0);
+}
+
+if (process.env.KEYLIGHT_REVIEWER_HOOK) {
+  const { runNative } = await import("./native-reviewer");
+  await runNative(program, argv, dir);
+  process.exit(0);
 }
 
 if (program === "codex" && argv[0] === "app-server") {
@@ -112,7 +139,7 @@ writeFileSync(planFile, JSON.stringify(plan));
 
 const resumed = program === "codex" ? argv[argv.indexOf("resume") + 1] : valueAfter("--resume");
 const isResume = program === "codex" ? argv.includes("resume") : resumed !== undefined;
-if (isResume && !existsSync(conversationFile(resumed as string))) {
+if (isResume && !existsSync(conversationFile(program, resumed as string))) {
   console.error(`No conversation found with id ${resumed}`);
   process.exit(1);
 }

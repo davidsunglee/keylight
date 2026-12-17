@@ -1,5 +1,8 @@
+import { type HookPayload, text } from "../../plugin/skills/review-loop/scripts/harness";
 import type { StillRunning, TurnHook } from "../step-progress";
 import type { Harness, HookKind } from "./session";
+
+export { type HookPayload, text };
 /**
  * The hooks a supervised session runs, by the event each harness fires. The
  * command text is the same for every launch: the task and step come from the
@@ -30,21 +33,6 @@ export const hookKinds: HookKind[] = [
 
 export const isHookKind = (kind: string): kind is HookKind => hookKinds.includes(kind as HookKind);
 
-/** The parts of a hook payload either harness sends that keylight reads. */
-export interface HookPayload {
-  session_id?: unknown;
-  prompt?: unknown;
-  prompt_id?: unknown;
-  turn_id?: unknown;
-  outcome?: unknown;
-  background_tasks?: unknown;
-  agent_id?: unknown;
-  tool_name?: unknown;
-  tool_input?: unknown;
-  notification_type?: unknown;
-  stop_hook_active?: unknown;
-}
-
 /**
  * The busy top-level turn a hook fired in, named by `turn`, from the hook
  * that carries context after a tool call and from a Stop no hook has already
@@ -61,8 +49,6 @@ export function turnHookOf(
   if (hook === "stop" && payload.stop_hook_active === true) return undefined;
   return { hook, session, turn, capacity };
 }
-
-export const text = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
 
 /** Both harnesses name the session in the payload's `session_id`; for Codex it is the thread id. */
 const sessionOf = (payload: HookPayload) => {

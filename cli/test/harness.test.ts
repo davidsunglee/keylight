@@ -455,7 +455,7 @@ const CHOICES: Record<string, string> = {
  */
 function helpListing(command: string, options: string[]): string {
   const lines = options.flatMap((option) => [
-    `  ${option.padEnd(30)}What it does`,
+    `  ${option.padEnd(30)}  What it does`,
     ...(CHOICES[option] ? [`${" ".repeat(32)}${CHOICES[option]}`] : []),
   ]);
   return [
@@ -498,6 +498,9 @@ const CODEX_OPTIONS = [
   "    --json",
   "    --output-schema <FILE>",
   "-o, --output-last-message <FILE>",
+  "    --disable <FEATURE>",
+  "    --dangerously-bypass-hook-trust",
+  "-C, --cd <DIR>",
 ];
 
 async function checkHarness(): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -541,7 +544,10 @@ describe.serial("check:harness", () => {
       "ok    claude reviewer, resumed: -p --output-format --json-schema --resume --model --effort --restricted --strict-mcp-config --tools --permission-mode --permission-prompts --settings --add-dir dontAsk  (`claude --help`)",
     );
     expect(result.stdout).toContain("ok    codex reviewer: --json -m -c --output-schema -o  (`codex exec --help`)");
-    expect(result.stdout.trim().split("\n")).toHaveLength(31);
+    expect(result.stdout).toContain(
+      "ok    codex native reviewer, resumed: -m -c --disable --dangerously-bypass-hook-trust -C  (`codex resume --help`)",
+    );
+    expect(result.stdout.trim().split("\n")).toHaveLength(35);
     expect(harness.launches()).toEqual([]);
   });
 

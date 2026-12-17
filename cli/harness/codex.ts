@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { codexModelArgs } from "../../plugin/skills/review-loop/scripts/harness";
+import { codexHookArgs, codexModelArgs } from "../../plugin/skills/review-loop/scripts/harness";
 import { nativeProgramStatus } from "../rex";
 import type { TellReceipt } from "../step-progress";
 import { HOOK_EVENTS, HOOK_KINDS, type HookPayload, hookCommand, hookReader, text, turnHookOf } from "./hooks";
@@ -23,13 +23,11 @@ const readCodexHook = hookReader(
   () => ({ background: 0 }),
 );
 
-/** Hooks as `-c` overrides, one per event in a fixed order: Codex keys its trust by event and position. */
-function codexHooks(): string[] {
-  return HOOK_KINDS.flatMap((kind) => [
-    "-c",
-    `hooks.${HOOK_EVENTS[kind]}=[{hooks=[{type="command",command="${hookCommand(kind)}",timeout=${HOOK_TIMEOUT_S}}]}]`,
-  ]);
-}
+const codexHooks = () =>
+  codexHookArgs(
+    HOOK_KINDS.map((kind) => [HOOK_EVENTS[kind], hookCommand(kind)]),
+    HOOK_TIMEOUT_S,
+  );
 
 const APPROVE_FOR_ME = "--approve-for-me";
 

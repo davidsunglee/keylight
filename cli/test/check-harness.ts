@@ -4,10 +4,16 @@
 // is still one the installed CLI lists in its help, and so is each permission
 // mode keylight picks itself. The commands come from cli/harness/, the code
 // the runner launches with, for each mode keylight uses, with every option
-// keylight itself can emit set, and from the review-loop runtime's reviewer
-// command. No session starts.
+// keylight itself can emit set, and from the review-loop runtime's headless
+// and native reviewer commands. No session starts.
 
-import { reviewerCommand } from "../../plugin/skills/review-loop/scripts/reviewer-session";
+import { codexHookArgs } from "../../plugin/skills/review-loop/scripts/harness";
+import { nativeHooks } from "../../plugin/skills/review-loop/scripts/native-review";
+import {
+  nativeClaudeCommand,
+  nativeCodexArgv,
+  reviewerCommand,
+} from "../../plugin/skills/review-loop/scripts/reviewer-session";
 import { HARNESSES, linearCommand, namingCommand, type SessionRequest } from "../harness";
 import { queueCommand } from "../harness/codex";
 import { reopenedSession } from "../reopen";
@@ -63,6 +69,25 @@ function reviewerArgv(harness: LaunchSettings["harness"], resumed: boolean): str
   return harness === "codex" ? ["codex", "exec", ...argv.slice(3)] : argv;
 }
 
+/**
+ * A native reviewer's command, opening in a pane. Codex's policy arguments are
+ * the overrides and features it verifies through the app server, given here in
+ * their form without asking it.
+ */
+function nativeReviewerArgv(harness: LaunchSettings["harness"], resumed: boolean): string[] {
+  const review = {
+    reviewer: { harness, ...LAUNCH },
+    prompt: "/TASK/reviews/01-review-prompt-BOUNDARY.md",
+  } as Parameters<typeof nativeClaudeCommand>[0];
+  const conversation = resumed ? { resume: SESSION } : harness === "claude" ? { start: SESSION } : undefined;
+  if (harness === "claude") {
+    const target = { harness, launchId: "L", writable: "/W", captures: "/C", destination: { file: "/E" } } as const;
+    return nativeClaudeCommand(review, target, conversation, MESSAGE, "/CLAUDE/skills/code-review").argv;
+  }
+  const policy = ["-c", 'approval_policy="never"', "--disable", "apps", ...codexHookArgs(nativeHooks("codex"), 30)];
+  return nativeCodexArgv("/CHECKOUT", review, policy, conversation, MESSAGE);
+}
+
 const COMMANDS: Command[] = [
   { mode: "claude naming", argv: namingCommand(MESSAGE) },
   {
@@ -103,6 +128,11 @@ const COMMANDS: Command[] = [
     ...[false, true].map((resumed) => ({
       mode: `${harness} reviewer${resumed ? ", resumed" : ""}`,
       argv: reviewerArgv(harness, resumed),
+      ...(harness === "claude" && { picked: { flag: "--permission-mode", value: "dontAsk" } }),
+    })),
+    ...[false, true].map((resumed) => ({
+      mode: `${harness} native reviewer${resumed ? ", resumed" : ""}`,
+      argv: nativeReviewerArgv(harness, resumed),
       ...(harness === "claude" && { picked: { flag: "--permission-mode", value: "dontAsk" } }),
     })),
     {

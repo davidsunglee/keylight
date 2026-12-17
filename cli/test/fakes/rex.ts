@@ -8,6 +8,8 @@
 //                                     and one per liveness query
 //   $FAKE_REX_DIR/panes/<n>.pid       the pane's host, removed when its command exits
 //   $FAKE_REX_DIR/panes/<n>.log       what the pane's terminal showed
+//   $FAKE_REX_DIR/panes/<n>.input     what `rex send` and `rex send-key` typed, passed on to the terminal
+//   $FAKE_REX_DIR/closed              every pane `rex block close` closed, one per line
 //   $FAKE_REX_DIR/hosts               every host started, one pid per line
 //   $FAKE_REX_DIR/down                while present, every command fails as with the server unreachable
 
@@ -137,6 +139,14 @@ async function host(pane: string, command: string[]) {
     env: { ...process.env, REX_BLOCK: pane },
     terminal: { cols: 120, rows: 40, data: (_terminal, data) => appendFileSync(log, data) },
   });
+  const input = log.replace(/\.log$/, ".input");
+  let typed = 0;
+  const typing = setInterval(() => {
+    if (!existsSync(input)) return;
+    const text = readFileSync(input, "utf8");
+    if (text.length > typed) child.terminal?.write(text.slice(typed));
+    typed = text.length;
+  }, 20);
   process.on("SIGTERM", () => {
     for (const group of [-child.pid, -process.pid]) {
       try {
@@ -147,6 +157,7 @@ async function host(pane: string, command: string[]) {
     }
   });
   await child.exited;
+  clearInterval(typing);
   rmSync(pidFile(pane), { force: true });
   process.exit(0);
 }
@@ -190,6 +201,23 @@ else if (command === "block" && args[0] === "call" && args.at(-1) === "program_s
     process.exit(3);
   }
   console.log(JSON.stringify({ last_exit: null }));
+} else if (command === "send" || command === "send-key") {
+  const pane = option(args, "-b");
+  if (!alive(pane)) {
+    process.stderr.write(`Error: block target "${pane}" not found\n`);
+    process.exit(3);
+  }
+  const text = command === "send" ? (args.at(-1) ?? "") : args.at(-1) === "enter" ? "\r" : "";
+  appendFileSync(join(panes, `${pane.replace("block:fake-", "")}.input`), text);
+} else if (command === "block" && args[0] === "close") {
+  const pane = args[1] ?? "";
+  appendFileSync(join(dir, "closed"), `${pane}\n`);
+  if (!alive(pane)) {
+    process.stderr.write(`Error: block target "${pane}" not found\n`);
+    process.exit(3);
+  }
+  process.kill(Number(readFileSync(pidFile(pane), "utf8")), "SIGTERM");
+  for (let waited = 0; alive(pane) && waited < 100; waited++) Bun.sleepSync(20);
 } else {
   process.stderr.write(`fake rex: unsupported command: ${process.argv.slice(2).join(" ")}\n`);
   process.exit(2);

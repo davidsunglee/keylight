@@ -1,14 +1,52 @@
 // Runs the reviewer for one round: checks the checkout and the reviewer's
 // restrictions, decides which conversation it continues, and launches the
-// harness with nothing to write to. Provider flags come from the shared
-// harness; what the reviewer may do is decided here.
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+// harness. Headless, it runs a process per round with nothing to write to; in
+// Rex, a pane below the caller that can write only its findings and is kept
+// through remediation. Provider flags come from the shared harness; what the
+// reviewer may do is decided here.
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Review, ReviewerLaunch, ReviewerSettings } from "./contracts";
+import { nativeCodexArgs } from "./codex-review-policy";
+import type { Review, ReviewerLaunch, ReviewerMode, ReviewerSettings } from "./contracts";
 import { FINDINGS_SCHEMA } from "./findings-format";
-import { type Conversation, conversationId, HEADLESS, type HeadlessRun, processAlive, startProcess } from "./harness";
+import {
+  type Conversation,
+  claudeConversationArgs,
+  claudeHookSettings,
+  claudeModelArgs,
+  closePane,
+  codexHookArgs,
+  codexModelArgs,
+  conversationId,
+  HEADLESS,
+  type HeadlessRun,
+  openPane,
+  paneRunning,
+  processAlive,
+  REX_SESSION_VARS,
+  startProcess,
+  typeLine,
+} from "./harness";
+import {
+  capturedFindings,
+  capturesOf,
+  HOOK_TARGET_VAR,
+  type HookTarget,
+  localObservations,
+  nativeHooks,
+  nativeProgress,
+  openCodexHome,
+  openWritable,
+  type ReviewObservations,
+  retireNativeReview,
+  retireWritable,
+  submissionInstructions,
+  writablePath,
+} from "./native-review";
 import { reviewPaths } from "./review-paths";
+
+export type { Conversation };
 
 type Env = Record<string, string | undefined>;
 
@@ -16,6 +54,12 @@ const SKILL = join(import.meta.dir, "..");
 
 /** Built-in tools only: Bash for the read-only Git and file commands Claude Code approves itself. */
 const CLAUDE_TOOLS = "Read,Glob,Grep,Agent,Bash";
+/** A native reviewer also writes its findings, in its private directory alone. */
+const CLAUDE_NATIVE_TOOLS = `${CLAUDE_TOOLS},Write`;
+
+const CODEX_HOOK_TIMEOUT_S = 30;
+/** How often a native reviewer's pane is asked about while its hooks report nothing new. */
+const PANE_CHECK_MS = 2000;
 
 /**
  * Where each platform keeps Claude Code's machine-level managed settings, which
@@ -81,15 +125,8 @@ export function resolveBase(checkout: string, prompt: string, env: Env): { commi
   };
 }
 
-/** How the reviewer runs where this command runs. */
-export function reviewerMode(env: Env): "headless" | { problem: string } {
-  if (env.REX_BLOCK)
-    return {
-      problem:
-        "A review inside Rex runs its reviewer in a pane of its own, which this version cannot open yet. Run the review outside Rex.",
-    };
-  return "headless";
-}
+/** How the reviewer runs for a caller in `pane`: in a pane of its own below the caller's in Rex, headless outside it. */
+const reviewerMode = (pane: string | undefined): ReviewerMode => (pane ? "native" : "headless");
 
 /** Why the reviewer settings cannot launch, before anything starts. */
 export function reviewerChoiceProblem({ harness, model, effort }: ReviewerSettings): string | undefined {
@@ -224,8 +261,111 @@ export function reviewerCommand(
   ];
 }
 
-export function reviewerSession(checkout: string, env: Env) {
+/**
+ * A native Claude Code reviewer: restricted, its own tools only, writing in
+ * its private directory alone. Exported for `bun run check:harness`.
+ * @public
+ */
+export function nativeClaudeCommand(
+  review: Review,
+  target: HookTarget,
+  conversation: Conversation | undefined,
+  line: string,
+  reviewSkill: string,
+): { argv: string[] } {
+  const settings = {
+    // A folder granted through settings raises no trust prompt; Write permits nothing, so the grant is an Edit rule.
+    permissions: {
+      allow: [`Edit(/${target.writable}/**)`],
+      additionalDirectories: [target.writable, SKILL, reviewSkill, dirname(dirname(review.prompt))],
+    },
+    hooks: claudeHookSettings(nativeHooks("claude")),
+  };
+  return {
+    argv: [
+      "claude",
+      line,
+      ...(conversation ? claudeConversationArgs(conversation) : []),
+      ...claudeModelArgs(review.reviewer),
+      "--restricted",
+      "--strict-mcp-config",
+      "--tools",
+      CLAUDE_NATIVE_TOOLS,
+      "--permission-mode",
+      "dontAsk",
+      "--settings",
+      JSON.stringify(settings),
+    ],
+  };
+}
+
+/** A native Codex reviewer in its review's own Codex home, its policy verified by Codex before each start or resume. */
+async function nativeCodexCommand(
+  checkout: string,
+  review: Review,
+  target: HookTarget,
+  env: Env,
+  conversation: Conversation | undefined,
+  line: string,
+): Promise<{ argv: string[] } | { problem: string }> {
+  const hooks = codexHookArgs(nativeHooks("codex"), CODEX_HOOK_TIMEOUT_S);
+  const policy = await nativeCodexArgs({
+    checkout,
+    home: env.CODEX_HOME!,
+    env,
+    writable: target.writable,
+    launchId: target.launchId,
+    hooks,
+  });
+  if ("problem" in policy) return policy;
+  return { argv: nativeCodexArgv(checkout, review, policy.args, conversation, line) };
+}
+
+/**
+ * A native Codex reviewer's command, given its verified policy arguments.
+ * Exported for `bun run check:harness`.
+ * @public
+ */
+export function nativeCodexArgv(
+  checkout: string,
+  review: Pick<Review, "reviewer">,
+  policyArgs: string[],
+  conversation: Conversation | undefined,
+  line: string,
+): string[] {
+  const resume = conversation && "resume" in conversation ? conversation.resume : undefined;
+  return [
+    "codex",
+    ...(resume ? ["resume"] : []),
+    ...codexModelArgs(review.reviewer),
+    ...policyArgs,
+    // The hooks are the launch's own, given as flags, which no one else could have changed.
+    "--dangerously-bypass-hook-trust",
+    "-C",
+    checkout,
+    ...(resume ? [resume] : []),
+    line,
+  ];
+}
+
+/** Where a native reviewer opens and keeps its observations. */
+export interface NativeHost {
+  /** The caller's pane, below which a native reviewer opens; none outside Rex. */
+  pane?: string;
+  observations?: ReviewObservations;
+}
+
+/** A round's reviewer for the native harness: started or told the round, then followed through its hooks. */
+export type NativeFollow =
+  | { findings: string; conversation: string }
+  | { waiting: string; conversation?: string }
+  | { gone: string };
+
+export function reviewerSession(checkout: string, env: Env, host: NativeHost = {}) {
   const reviewerEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !CALLER_VARS.test(name)));
+  const mode = reviewerMode(host.pane);
+  const observations = host.observations ?? localObservations;
+  const paneChecks = new Map<string, { at: number; running: boolean | { problem: string } }>();
 
   /** Restricted mode loads no user skills, so a Claude reviewer reads the code-review skill from its folder. */
   const claudeReviewSkill = join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills", "code-review");
@@ -272,7 +412,72 @@ export function reviewerSession(checkout: string, env: Env) {
     return { problem: `${problem}\nLog: ${log}`, ...(kept && { conversation: owned }) };
   }
 
+  /** Whether the pane runs, asked of Rex at most every PANE_CHECK_MS. */
+  function paneState(pane: string) {
+    const known = paneChecks.get(pane);
+    if (known && Date.now() - known.at < PANE_CHECK_MS) return known.running;
+    const running = paneRunning(pane);
+    paneChecks.set(pane, { at: Date.now(), running });
+    return running;
+  }
+
+  const codexEnv = (review: Review) =>
+    review.reviewer.harness === "codex"
+      ? { ...reviewerEnv, CODEX_HOME: openCodexHome(review, checkout, env) }
+      : reviewerEnv;
+
+  /** The command a native reviewer's pane runs, with the hooks that report its own agent's writes and turns. */
+  async function nativeCommand(
+    review: Review,
+    target: HookTarget,
+    conversation: Conversation | undefined,
+    line: string,
+  ): Promise<{ argv: string[] } | { problem: string }> {
+    const sessionEnv = codexEnv(review);
+    const argv =
+      review.reviewer.harness === "claude"
+        ? nativeClaudeCommand(review, target, conversation, line, claudeReviewSkill)
+        : await nativeCodexCommand(checkout, review, target, sessionEnv, conversation, line);
+    if ("problem" in argv) return argv;
+    const passed = {
+      PATH: sessionEnv.PATH,
+      CLAUDE_CONFIG_DIR: sessionEnv.CLAUDE_CONFIG_DIR,
+      CODEX_HOME: review.reviewer.harness === "codex" ? sessionEnv.CODEX_HOME : undefined,
+      [HOOK_TARGET_VAR]: JSON.stringify(target),
+    };
+    const assignments = Object.entries(passed).flatMap(([name, value]) => (value ? [`${name}=${value}`] : []));
+    // A Rex pane starts from the login environment, which names the pane itself, and may name the caller's session.
+    const unset = [...REX_SESSION_VARS, ...Object.keys(env).filter((name) => CALLER_VARS.test(name))];
+    return { argv: ["env", ...[...new Set(unset)].flatMap((name) => ["-u", name]), ...assignments, ...argv.argv] };
+  }
+
+  /** Writes the round's instructions where the reviewer can read them, and the one line that points it there. */
+  function roundLine(review: Review, writable: string): string {
+    const round = reviewPaths(review).round(review.current.round);
+    mkdirSync(round.dir, { recursive: true });
+    const file = join(round.dir, `prompt-${review.current.requestId}.md`);
+    const method = reviewMethod(review.reviewer.harness);
+    const instructions = submissionInstructions(writable, review.current.requestId, FINDINGS_SCHEMA);
+    writeFileSync(file, `${roundPrompt(review, method)}\n\n${instructions}\n`);
+    return `Read ${file} and follow it. It is round ${review.current.round} of review ${review.reviewNumber}.`;
+  }
+
+  /** Tells a reviewer kept open in its pane about the next round, as its harness takes a new message. */
+  function tellRound(review: Review, pane: string, line: string): string | undefined {
+    if (review.reviewer.harness === "claude") return typeLine(pane, line);
+    const queued = Bun.spawnSync(["codex", "queue", "--thread", review.conversation ?? "", "--message", line], {
+      env: codexEnv(review),
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    if (queued.exitCode !== 0)
+      return queued.stderr.toString().trim() || `codex queue exited with status ${queued.exitCode}`;
+  }
+
   return {
+    mode,
+
     /** Why the round cannot run now: a base, diff or checkout Git cannot vouch for, restrictions it cannot verify, or a missing review method. */
     preflight: (review: Review) => gitProblem(review.base) ?? reviewerProblem(review.reviewer.harness),
 
@@ -298,6 +503,98 @@ export function reviewerSession(checkout: string, env: Env) {
       if (interrupted && provider.conversationExists(interrupted, env))
         return { conversation: { resume: interrupted } };
       return provider.namesConversation ? { conversation: { start: crypto.randomUUID() } } : {};
+    },
+
+    /** The review's pane, when its reviewer is still open there to take the next round. */
+    reusablePane(review: Review): { launchId: string; pane: string } | { problem: string } | undefined {
+      const kept = review.pane;
+      if (!kept || !review.conversation || !writablePath(kept.launchId).some(existsSync)) return undefined;
+      const running = paneState(kept.pane);
+      if (typeof running === "object")
+        return { problem: `Rex cannot say whether the reviewer's pane ${kept.pane} runs: ${running.problem}` };
+      return running ? kept : undefined;
+    },
+
+    /**
+     * Opens the round's native reviewer in a pane below the caller's, or
+     * tells the one kept open in `reuse` about the round. Returns without
+     * waiting; `follow` sees the round through.
+     */
+    async start(
+      review: Review,
+      launch: { launchId: string; conversation?: Conversation; reuse?: string },
+    ): Promise<{ pane: string; conversation?: string } | { problem: string }> {
+      const { launchId, reuse } = launch;
+      if (reuse) {
+        const writable = writablePath(launchId).find(existsSync)!;
+        const problem = tellRound(review, reuse, roundLine(review, writable));
+        if (problem) return { problem: `The reviewer in pane ${reuse} could not be told about the round: ${problem}` };
+        return { pane: reuse, conversation: review.conversation };
+      }
+      const writable = openWritable(launchId, [checkout, dirname(dirname(review.prompt))]);
+      if (!writable)
+        return {
+          problem: "No folder outside the checkout and the review could hold the reviewer's private directory.",
+        };
+      const target: HookTarget = {
+        harness: review.reviewer.harness,
+        launchId,
+        writable,
+        captures: capturesOf(review, launchId),
+        destination: observations.destination(review),
+      };
+      const command = await nativeCommand(review, target, launch.conversation, roundLine(review, writable));
+      const opened =
+        "problem" in command
+          ? command
+          : openPane(host.pane!, {
+              side: "below",
+              cwd: checkout,
+              label: `review ${review.reviewNumber} · ${review.boundary}`,
+              focus: false,
+              command: command.argv,
+            });
+      if ("problem" in opened) {
+        retireWritable(launchId);
+        return {
+          problem: "argv" in command ? `Rex could not open the reviewer's pane: ${opened.problem}` : opened.problem,
+        };
+      }
+      return { pane: opened.pane, ...(launch.conversation && { conversation: conversationId(launch.conversation) }) };
+    },
+
+    /** Where the native reviewer's work on the round stands, from what its hooks reported and whether its pane runs. */
+    follow(review: Review, launch: ReviewerLaunch): NativeFollow {
+      const { launchId, pane } = launch;
+      const request = review.current.requestId;
+      const progress = nativeProgress(observations.read(review), {
+        launchId,
+        request,
+        conversation: launch.conversation,
+      });
+      if ("submitted" in progress) {
+        const findings = capturedFindings(review, launchId, progress.submitted.sha256);
+        if (findings) return { findings, conversation: progress.conversation };
+        return {
+          gone: `The findings the reviewer submitted for round ${review.current.round} are no longer where they were kept.`,
+        };
+      }
+      const running = paneState(pane!);
+      if (running === false)
+        return {
+          gone: `The reviewer's pane closed before it submitted findings for round ${review.current.round}. Retry the round to resume its conversation.`,
+        };
+      if (running !== true)
+        return { waiting: `Rex cannot say whether the reviewer's pane ${pane} runs: ${running.problem}` };
+      return progress;
+    },
+
+    /** Closes the reviewer's pane and retires its launch; a clean review also takes its Codex home and captures. */
+    close(review: Review, launchId: string, pane: string | undefined, clean: boolean) {
+      if (pane) closePane(pane);
+      paneChecks.delete(pane ?? "");
+      retireWritable(launchId);
+      if (clean) retireNativeReview(review, env);
     },
 
     async run(review: Review, plan: LaunchPlan): Promise<SessionOutcome> {

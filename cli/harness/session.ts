@@ -75,7 +75,7 @@ export type HookKind =
   | "tell-start"
   | "tell-end";
 
-type TellReadiness = "idle" | "working" | "permission" | "question" | "unknown" | "unavailable";
+type HarnessTellReadiness = "idle" | "working" | "permission" | "question" | "unknown" | "unavailable";
 
 export interface Harness {
   prepare(request: SessionRequest): PreparedSession;
@@ -101,7 +101,7 @@ export interface Harness {
     pane: string,
     foregroundActivityAt?: string,
     target?: TellTarget,
-  ): TellReadiness | Promise<TellReadiness>;
+  ): HarnessTellReadiness | Promise<HarnessTellReadiness>;
   submitTell(target: TellTarget, attempt: { ref: string; message: string }): TellReceipt | Promise<TellReceipt>;
   /** The busy top-level turn a hook fired in, when that hook can carry mid-turn tells into it. */
   turnHook(kind: HookKind, payload: unknown): TurnHook | undefined;

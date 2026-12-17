@@ -4,15 +4,28 @@
 // clean. Reviewer launches answer from the fake reviewer's plan.
 
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lendSnapshot } from "../record";
+import { lendSnapshot, TaskRecord } from "../record";
+import { reviewDriver } from "../review";
+import { loadSettings } from "../settings";
+import { taskSteps } from "../step-progress";
 import type { StoredProgress } from "../step-progress/stored";
 import type { Launch, Move } from "./fakes/harness";
 import type { ReviewerLaunch } from "./fakes/reviewer";
 import { askForRound, commit, REVIEW_SKILL, reviewScenario, writePrompt } from "./review-scenario";
 import { readRecord, valueAfter, writeRecord } from "./run-support";
-import { atTerminal, git, keylight, scopedEnv, spawnKeylight } from "./support";
+import {
+  appendEvent,
+  atTerminal,
+  eventually,
+  fakeRex,
+  git,
+  keylight,
+  pipedStdin,
+  scopedEnv,
+  spawnKeylight,
+} from "./support";
 
 const STEP = "implement-outline";
 const PROMPT = "01-review-prompt-implementation.md";
@@ -135,7 +148,7 @@ describe.serial("a manual implementation with a workflow review", () => {
  * worktree at the checkout, the environment of that step's live session, and
  * a commit to review.
  */
-function openImplementation(config = "", profile?: string) {
+function openImplementation(config = "", profile?: string, context: Record<string, unknown> = {}) {
   const fx = reviewScenario(config);
   const base = git(fx.repo.checkout, "rev-parse", "HEAD");
   writeRecord(
@@ -152,11 +165,14 @@ function openImplementation(config = "", profile?: string) {
     KEYLIGHT_TASK: "demo",
     KEYLIGHT_TASK_FOLDER: folder,
     KEYLIGHT_STEP: STEP,
-    KEYLIGHT_REVIEW_CONTEXT: JSON.stringify({ occurrence }),
+    KEYLIGHT_REVIEW_CONTEXT: JSON.stringify({ occurrence, ...context }),
     REX_SERVER: undefined,
     REX_BLOCK: undefined,
     REX_SESSION: undefined,
+    // A native reviewer's private directory goes under the temporary folder, which the fixture removes.
+    TMPDIR: join(fx.repo.outside, "tmp"),
   };
+  mkdirSync(session.TMPDIR, { recursive: true });
   const env = scopedEnv(session);
   Bun.spawnSync(["sh", "-c", commit("feature.txt", "first", "add the feature")], { cwd: fx.repo.checkout });
   const prompt = (name = PROMPT) => {
@@ -174,6 +190,7 @@ function openImplementation(config = "", profile?: string) {
   };
   return {
     ...fx,
+    folder,
     occurrence,
     prompt,
     round,
@@ -404,4 +421,145 @@ describe.serial("keylight step review", () => {
     );
     expect(run.stdout.toString().trim()).toBe(join(fx.repo.outside, "reviews", PROMPT));
   });
+});
+
+const CALLER = "block:caller";
+
+describe.serial("a workflow review in Rex", () => {
+  /** The observations a review's reviewer reported, from the review's own log in the task. */
+  const reviewLog = (folder: string) => {
+    const file = join(folder, ".keylight-events", "reviews", "01-implementation.jsonl");
+    return existsSync(file)
+      ? readFileSync(file, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+      : [];
+  };
+
+  test("opens the reviewer below the session, whose hooks report to the review's own log, and closes it once clean", async () => {
+    using fx = openImplementation("", undefined, { pane: CALLER });
+    using rex = fakeRex(fx.repo.home);
+    fx.harness.review({ codex: [{ verdict: "findings" }, { verdict: "clean" }] });
+    const prompt = fx.prompt();
+
+    expect(await fx.round(prompt, 1)).toMatchObject({ code: 0 });
+    const [split] = rex.splits();
+    expect(split).toMatchObject({ anchor: CALLER, side: "below", focus: "false" });
+    const launchId = storedReviews(fx.repo).implementation?.pane?.launchId;
+    expect(reviewLog(fx.folder).map(({ event, launch }) => [event, launch])).toEqual([
+      ["prompt", launchId],
+      ["submission", launchId],
+      ["turn-end", launchId],
+    ]);
+    const stepLog = join(fx.folder, ".keylight-events", `${STEP}.jsonl`);
+    expect(existsSync(stepLog) ? readFileSync(stepLog, "utf8") : "").not.toContain("submission");
+
+    Bun.spawnSync(["sh", "-c", commit("feature.txt", "fixed", "fix the finding")], { cwd: fx.repo.checkout });
+    expect(await fx.round(prompt, 2)).toMatchObject({ code: 0 });
+    expect(fx.evidence()).toBe("clean");
+    expect(rex.splits()).toHaveLength(1);
+    await eventually(() => !rex.alive(split!.pane!), "the reviewer's pane to close");
+    expect(storedReviews(fx.repo).implementation?.pane).toBeUndefined();
+  }, 30000);
+
+  test("keylight step event review logs only what a recorded launch observed", async () => {
+    using fx = openImplementation("", undefined, { pane: CALLER });
+    using _rex = fakeRex(fx.repo.home);
+    fx.harness.review({ codex: [{ verdict: "findings" }] });
+    expect(await fx.round(fx.prompt(), 1)).toMatchObject({ code: 0 });
+    const launch = storedReviews(fx.repo).implementation?.pane?.launchId;
+    const report = async (observation: Record<string, unknown>) => {
+      using _stdin = pipedStdin(JSON.stringify({ folder: fx.folder, step: STEP, observation }));
+      return await keylight("step", "event", "review");
+    };
+    const before = reviewLog(fx.folder).length;
+
+    expect(await report({ launch, session: "s", turn: "t", event: "interrupt" })).toEqual({
+      code: 0,
+      stdout: "",
+      stderr: "",
+    });
+    expect(await report({ launch: "forged", session: "s", turn: "t", event: "interrupt" })).toMatchObject({ code: 0 });
+    expect(
+      reviewLog(fx.folder)
+        .slice(before)
+        .map(({ launch: by }) => by),
+    ).toEqual([launch]);
+    using _stdin = pipedStdin("not json");
+    expect((await keylight("step", "event", "review")).code).not.toBe(0);
+  }, 30000);
+
+  test("under supervision the command reserves the round and the runner drives it, for the step's live launch only", async () => {
+    using fx = openImplementation("", undefined, { pane: CALLER, supervised: true });
+    using rex = fakeRex(fx.repo.home);
+    fx.harness.review({ codex: [{ verdict: "clean" }] });
+    const prompt = fx.prompt();
+    appendEvent(fx.folder, STEP, { event: "launch", occurrence: fx.occurrence, launch: "L1", prompted: true });
+
+    expect((await fx.round(prompt, 1)).stderr).toContain("is not the live launch of");
+    using _launch = scopedEnv({ KEYLIGHT_STEP_LAUNCH: "L1" });
+    const waiting = fx.round(prompt, 1);
+    await eventually(() => storedReviews(fx.repo).implementation?.current.round === 1, "the round to be reserved");
+    expect(rex.splits()).toEqual([]);
+
+    const step = taskSteps(TaskRecord.open(fx.folder)!, {
+      task: "demo",
+      settings: loadSettings(fx.repo.configDir),
+    }).step(STEP);
+    const drive = reviewDriver(step, CALLER, process.env);
+    // A runner pass: the tracking snapshot names the open occurrence's reviews, which the driver takes.
+    const pass = () => {
+      const { reviews } = step.track({ sessionRunning: true });
+      if (reviews) drive(reviews.occurrence, reviews.byBoundary);
+      return reviews;
+    };
+    expect(pass()).toMatchObject({
+      occurrence: fx.occurrence,
+      byBoundary: { implementation: { current: { round: 1 } } },
+    });
+    let done = false;
+    void waiting.then(() => {
+      done = true;
+    });
+    while (!done) {
+      pass();
+      await Bun.sleep(100);
+    }
+    expect(await waiting).toMatchObject({ code: 0 });
+    expect(rex.splits()).toEqual([expect.objectContaining({ anchor: CALLER })]);
+    await eventually(() => {
+      pass();
+      return storedReviews(fx.repo).implementation?.pane === undefined;
+    }, "the runner to close the clean reviewer's pane");
+  }, 30000);
+
+  test("under supervision a round the runner cannot start reports why to the waiting command, and one with no pane is refused", async () => {
+    using fx = openImplementation("", undefined, { pane: CALLER, supervised: true });
+    using rex = fakeRex(fx.repo.home);
+    const prompt = fx.prompt();
+    appendEvent(fx.folder, STEP, { event: "launch", occurrence: fx.occurrence, launch: "L1", prompted: true });
+    using _launch = scopedEnv({ KEYLIGHT_STEP_LAUNCH: "L1" });
+    rex.down(true);
+    const step = taskSteps(TaskRecord.open(fx.folder)!, {
+      task: "demo",
+      settings: loadSettings(fx.repo.configDir),
+    }).step(STEP);
+    const drive = reviewDriver(step, CALLER, process.env);
+    const waiting = fx.round(prompt, 1);
+    let done = false;
+    void waiting.then(() => {
+      done = true;
+    });
+    while (!done) {
+      drive(fx.occurrence, storedReviews(fx.repo));
+      await Bun.sleep(100);
+    }
+    expect(await waiting).toMatchObject({ code: 1, stderr: expect.stringContaining("Rex could not open") });
+
+    using _unplaced = scopedEnv({
+      KEYLIGHT_REVIEW_CONTEXT: JSON.stringify({ occurrence: fx.occurrence, supervised: true }),
+    });
+    expect((await fx.round(prompt, 1)).stderr).toContain("runs its reviewer in a Rex pane");
+  }, 30000);
 });

@@ -2,7 +2,15 @@
 // review. Each decision is synchronous and reads only the reviews its store
 // hands it, so a host commits it inside its own lock and runs Git, harness and
 // file work outside.
-import type { Decision, Review, ReviewerSettings, ReviewStore, ReviewsByBoundary, StagedFindings } from "./contracts";
+import type {
+  Decision,
+  Review,
+  ReviewerMode,
+  ReviewerSettings,
+  ReviewStore,
+  ReviewsByBoundary,
+  StagedFindings,
+} from "./contracts";
 
 export interface RoundRequest {
   reviewNumber: number;
@@ -27,11 +35,13 @@ export interface LaunchClaim {
   requestId: string;
   launchId: string;
   owner: number;
+  /** Headless unless given. */
+  mode?: ReviewerMode;
   /** A launch the caller found gone, which this one takes over from. */
   replacing?: string;
 }
 
-interface LaunchRef {
+export interface LaunchRef {
   boundary: string;
   reviewNumber: number;
   launchId: string;
@@ -118,7 +128,11 @@ function continueReview(review: Review, request: RoundRequest): Decision {
   }
   if (request.replacementContext)
     return { refused: `The reviewer's conversation for ${named(review)} is not lost. Retry without a replacement.` };
-  if (request.round === current.round) return { review };
+  if (request.round === current.round) {
+    // Asking again is the caller's answer to the last launch's problem.
+    if (!current.launch) delete current.problem;
+    return { review };
+  }
   if (request.round !== current.round + 1)
     return {
       refused: `${named(review)} is at round ${current.round}. Retry round ${current.round} or request round ${current.round + 1}.`,
@@ -159,7 +173,11 @@ function claimLaunch(reviews: ReviewsByBoundary, claim: LaunchClaim): Decision {
   if (current.accepted) return { refused: `Round ${current.round} of ${named(review)} is already accepted.` };
   if (current.launch && current.launch.launchId !== claim.replacing)
     return { refused: `Another reviewer is already working on round ${current.round} of ${named(review)}.` };
+  const mode = claim.mode ?? "headless";
+  if (review.mode && review.mode !== mode)
+    return { refused: `${named(review)} runs its reviewer ${review.mode}, where its conversation is kept.` };
   current.launch = { launchId: claim.launchId, owner: claim.owner };
+  review.mode = mode;
   delete current.problem;
   return { review };
 }
@@ -170,11 +188,42 @@ function launchOf(reviews: ReviewsByBoundary, { boundary, reviewNumber, launchId
     return { review, launch: review.current.launch };
 }
 
-function recordProcess(reviews: ReviewsByBoundary, ref: LaunchRef, started: { pid: number; conversation?: string }) {
+/** What a launch reports once it runs: its process, or the pane a native reviewer runs in, and its conversation. */
+export interface Started {
+  pid?: number;
+  pane?: string;
+  conversation?: string;
+}
+
+function recordProcess(reviews: ReviewsByBoundary, ref: LaunchRef, started: Started) {
   const owned = launchOf(reviews, ref);
   if (!owned) return;
-  owned.launch.process = started.pid;
+  if (started.pid !== undefined) owned.launch.process = started.pid;
+  if (started.pane) {
+    owned.launch.pane = started.pane;
+    owned.review.pane = { launchId: ref.launchId, pane: started.pane };
+  }
   if (started.conversation) owned.launch.conversation = started.conversation;
+}
+
+/** Records why the current request could not launch, for whoever waits on it. */
+function noteProblem(
+  reviews: ReviewsByBoundary,
+  {
+    boundary,
+    reviewNumber,
+    requestId,
+    problem,
+  }: { boundary: string; reviewNumber: number; requestId: string; problem: string },
+) {
+  const current = reviews[boundary]?.reviewNumber === reviewNumber ? reviews[boundary]?.current : undefined;
+  if (current?.requestId === requestId && !current.launch && !current.accepted) current.problem = problem;
+}
+
+/** Forgets the review's open pane, once it is closed or found gone. */
+function retirePane(reviews: ReviewsByBoundary, { boundary, reviewNumber, launchId }: LaunchRef) {
+  const review = reviews[boundary];
+  if (review?.reviewNumber === reviewNumber && review.pane?.launchId === launchId) delete review.pane;
 }
 
 function releaseLaunch(reviews: ReviewsByBoundary, end: LaunchEnd) {
@@ -220,8 +269,10 @@ export function reviewLifecycle(store: ReviewStore) {
   return {
     requestRound: (request: RoundRequest) => store.change((reviews) => requestRound(reviews, request)),
     claimLaunch: (claim: LaunchClaim) => store.change((reviews) => claimLaunch(reviews, claim)),
-    recordProcess: (ref: LaunchRef, started: { pid: number; conversation?: string }) =>
+    recordProcess: (ref: LaunchRef, started: Started) =>
       store.change((reviews) => recordProcess(reviews, ref, started)),
+    retirePane: (ref: LaunchRef) => store.change((reviews) => retirePane(reviews, ref)),
+    noteProblem: (noted: Parameters<typeof noteProblem>[1]) => store.change((reviews) => noteProblem(reviews, noted)),
     releaseLaunch: (end: LaunchEnd) => store.change((reviews) => releaseLaunch(reviews, end)),
     acceptRound: (acceptance: Acceptance) => store.change((reviews) => acceptRound(reviews, acceptance)),
   };

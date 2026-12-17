@@ -12,6 +12,9 @@ export interface ReviewerSettings {
 
 export type Verdict = "clean" | "findings";
 
+/** Where a reviewer runs: in a Rex pane of its own, or as a process per round outside Rex. */
+export type ReviewerMode = "native" | "headless";
+
 /** Validated findings kept outside the reviewer's reach, identified by the request they answer. */
 export interface StagedFindings {
   reviewNumber: number;
@@ -29,6 +32,8 @@ export interface ReviewerLaunch {
   process?: number;
   /** The conversation it continues, or starts under an id chosen beforehand, once its process has started. */
   conversation?: string;
+  /** The Rex pane a native reviewer runs in. */
+  pane?: string;
 }
 
 /**
@@ -56,10 +61,23 @@ export interface Review {
   base: string;
   reviewer: ReviewerSettings;
   conversation?: string;
+  /** How its reviewer runs, fixed at its first launch: a conversation resumes only where it started. */
+  mode?: ReviewerMode;
+  /** A native reviewer kept open between rounds, and the launch that opened it. */
+  pane?: { launchId: string; pane: string };
   current: ReviewRound;
   /** The numbers of the earlier reviews of this boundary, which no other boundary may take. */
   superseded?: number[];
 }
+
+/** What a native reviewer's own agent did, as its hooks reported it. Nothing here holds the reviewer's words. */
+export type ReviewerObservation = { launch: string; session: string; turn: string } & (
+  | { event: "prompt" }
+  /** A top-level write of the findings file for `request`, captured as the bytes digested by `sha256`. */
+  | { event: "submission"; request: string; sha256: string }
+  | { event: "turn-end"; background: number }
+  | { event: "interrupt" }
+);
 
 /** The current review of each boundary. */
 export type ReviewsByBoundary = Partial<Record<string, Review>>;

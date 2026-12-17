@@ -11,6 +11,7 @@ export {
 } from "./log";
 export { acknowledgeAttempt, passToTurn, type TurnHook } from "./mid-turn";
 export type { StepCondition } from "./questions";
+export { logReviewObservation } from "./reviews";
 export { type AnswerOutcome, openedStep, type RecordedSession, type StepState } from "./stored";
 export { type TaskStep, type TaskSteps, taskSteps } from "./task-steps";
 export { type LiveTell, matchSubmission } from "./tell-transitions";

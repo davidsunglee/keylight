@@ -204,10 +204,15 @@ ${nextLine("keylight step tell --help")}`,
       summary: "append to the step's event log (run by its session's hooks)",
       args: "<kind>",
       maxArgs: 1,
-      details: ["Reads the harness's hook payload on standard input."],
+      details: [
+        "Reads the harness's hook payload on standard input.",
+        "Kind review takes a workflow reviewer's observation, which goes to its review's own log.",
+      ],
       run: async ({ positionals }) => {
-        const { recordHook } = await import("../hooks");
-        const result = recordHook(positionals[0] ?? "", await Bun.stdin.text(), process.env);
+        const { recordHook, recordReviewObservation } = await import("../hooks");
+        const [kind = ""] = positionals;
+        const stdin = await Bun.stdin.text();
+        const result = kind === "review" ? recordReviewObservation(stdin) : recordHook(kind, stdin, process.env);
         if (typeof result === "string") throw new TaskError(result);
         if (result) console.log(result.output);
         return 0;
