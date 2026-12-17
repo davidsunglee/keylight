@@ -58,7 +58,7 @@ function reviewerArgv(harness: Launch["harness"], resumed: boolean): string[] {
   const argv = reviewerCommand(
     "/CHECKOUT",
     { reviewer: { harness, ...LAUNCH }, prompt: "/TASK/reviews/01-review-prompt-BOUNDARY.md" },
-    { prompt: MESSAGE, conversation, output: "/OUTPUT" },
+    { prompt: MESSAGE, conversation, output: "/OUTPUT", reviewSkill: "/CLAUDE/skills/code-review" },
   );
   return harness === "codex" ? ["codex", "exec", ...argv.slice(3)] : argv;
 }

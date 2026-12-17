@@ -145,6 +145,8 @@ esac
         "read-only",
         "-c",
         'approval_policy="never"',
+        "-c",
+        "notify=[]",
         "--ignore-rules",
         "--disable",
         "apps",

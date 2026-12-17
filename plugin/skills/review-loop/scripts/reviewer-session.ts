@@ -3,6 +3,7 @@
 // harness with nothing to write to. Provider flags come from the shared
 // harness; what the reviewer may do is decided here.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Review, ReviewerLaunch, ReviewerSettings } from "./contracts";
 import { FINDINGS_SCHEMA } from "./findings-format";
@@ -115,14 +116,14 @@ function recurrence(ledger: string): string {
 }
 
 /** What the reviewer is told for the current round. */
-function roundPrompt(review: Review): string {
+function roundPrompt(review: Review, method: string): string {
   const { round, replacement } = review.current;
   const threshold = `Read and apply the finding threshold at ${join(SKILL, "FINDING-QUALITY.md")}.`;
   const frame =
     "Every finding names a line this change introduced or modified, or a review-prompt requirement it left unmet.";
   if (round === 1 || replacement) {
     const opening = [
-      "Run the code-review skill.",
+      method,
       threshold,
       `Base commit: ${review.base}`,
       `Review prompt: ${review.prompt}`,
@@ -191,9 +192,14 @@ function tail(log: string): string {
 export function reviewerCommand(
   checkout: string,
   review: Pick<Review, "reviewer" | "prompt">,
-  turn: { prompt: string; conversation?: Conversation; output: string },
+  turn: { prompt: string; conversation?: Conversation; output: string; reviewSkill: string },
 ): string[] {
-  const args = HEADLESS[review.reviewer.harness].args({ ...turn, choice: review.reviewer, schema: FINDINGS_SCHEMA });
+  const { reviewSkill, ...headless } = turn;
+  const args = HEADLESS[review.reviewer.harness].args({
+    ...headless,
+    choice: review.reviewer,
+    schema: FINDINGS_SCHEMA,
+  });
   if (review.reviewer.harness === "codex") return ["sh", join(import.meta.dir, "reviewer.sh"), checkout, ...args];
   return [
     ...HEADLESS.claude.program,
@@ -208,9 +214,11 @@ export function reviewerCommand(
     "none",
     "--settings",
     JSON.stringify({ disableAllHooks: true }),
-    // Read access for the finding threshold and for the prompt and the documents it names.
+    // Read access for the finding threshold, the code-review skill, and the prompt and the documents it names.
     "--add-dir",
     SKILL,
+    "--add-dir",
+    reviewSkill,
     "--add-dir",
     dirname(dirname(review.prompt)),
   ];
@@ -219,7 +227,16 @@ export function reviewerCommand(
 export function reviewerSession(checkout: string, env: Env) {
   const reviewerEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !CALLER_VARS.test(name)));
 
-  function isolationProblem(harness: ReviewerSettings["harness"]): string | undefined {
+  /** Restricted mode loads no user skills, so a Claude reviewer reads the code-review skill from its folder. */
+  const claudeReviewSkill = join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills", "code-review");
+
+  function reviewMethod(harness: ReviewerSettings["harness"]): string {
+    return harness === "claude"
+      ? `Read ${join(claudeReviewSkill, "SKILL.md")} and follow it as the code-review skill.`
+      : "Run the code-review skill.";
+  }
+
+  function reviewerProblem(harness: ReviewerSettings["harness"]): string | undefined {
     if (!Bun.which(harness, { PATH: env.PATH ?? "" })) return `\`${harness}\` is not on PATH.`;
     if (harness === "codex") return; // reviewer.sh verifies Codex's effective policy at every launch.
     const managed = CLAUDE_MANAGED[process.platform];
@@ -232,6 +249,8 @@ export function reviewerSession(checkout: string, env: Env) {
       stderr: "pipe",
     });
     if (check.exitCode !== 0) return check.stderr.toString().trim();
+    if (!existsSync(join(claudeReviewSkill, "SKILL.md")))
+      return `A Claude reviewer needs the code-review skill in ${claudeReviewSkill}. Install it there, or use a Codex reviewer.`;
   }
 
   function gitProblem(base: string): string | undefined {
@@ -254,8 +273,8 @@ export function reviewerSession(checkout: string, env: Env) {
   }
 
   return {
-    /** Why the round cannot run now: a base, diff or checkout Git cannot vouch for, or restrictions it cannot verify. */
-    preflight: (review: Review) => gitProblem(review.base) ?? isolationProblem(review.reviewer.harness),
+    /** Why the round cannot run now: a base, diff or checkout Git cannot vouch for, restrictions it cannot verify, or a missing review method. */
+    preflight: (review: Review) => gitProblem(review.base) ?? reviewerProblem(review.reviewer.harness),
 
     /** Whether a recorded launch is still working, has ended, or has a harness process nobody follows. */
     launchState(launch: ReviewerLaunch): "running" | "gone" | "unknown" {
@@ -288,7 +307,8 @@ export function reviewerSession(checkout: string, env: Env) {
       const log = round.log(plan.launchId);
       const output = round.output(review.current.requestId);
       const argv = reviewerCommand(checkout, review, {
-        prompt: roundPrompt(review),
+        prompt: roundPrompt(review, reviewMethod(review.reviewer.harness)),
+        reviewSkill: claudeReviewSkill,
         conversation: plan.conversation,
         output,
       });
