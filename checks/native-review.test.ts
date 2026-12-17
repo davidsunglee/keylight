@@ -5,9 +5,9 @@
 // round command runs them; one case runs the command from a copied skill.
 
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Split } from "../cli/test/fakes/rex";
+import type { QueryAct, Split, SplitAct } from "../cli/test/fakes/rex";
 import { published, readLines, reviewRepo } from "../cli/test/review-fixture";
 import { scopedEnv, tempDir } from "../cli/test/support";
 import { headlessPolicy, nativeCodexArgs } from "../plugin/skills/review-loop/scripts/codex-review-policy";
@@ -79,6 +79,12 @@ function nativeFixture() {
 }
 
 type Fixture = ReturnType<typeof nativeFixture>;
+
+/** What the fake Rex does at each split and each liveness query, in order. */
+function rexPlan(fx: Fixture, plan: { split?: SplitAct[]; query?: QueryAct[] }) {
+  mkdirSync(fx.at("rex"), { recursive: true });
+  writeFileSync(fx.at("rex", "plan.json"), JSON.stringify(plan));
+}
 
 /** Requests round `round` and drives it from `pane` until it is published or stops, as the round command does. */
 async function nativeRound(
@@ -215,6 +221,32 @@ describe("a native reviewer", () => {
     });
   });
 
+  test("a submission counts only through its own turn, or the background turns that continue it", () => {
+    const launch = { launchId: "L", request: "R1", conversation: "S" };
+    const on = (turn: string) => ({ launch: "L", session: "S", turn });
+    const wrote = (turn: string, sha256: string) => ({
+      ...on(turn),
+      event: "submission" as const,
+      request: "R1",
+      sha256,
+    });
+    const ended = (turn: string, background = 0) => ({ ...on(turn), event: "turn-end" as const, background });
+    const prompted = (turn: string) => ({ ...on(turn), event: "prompt" as const });
+    // Claude Code reports no interrupt: the next turn begins without a Stop for the submission's.
+    expect(nativeProgress([wrote("T1", "x"), prompted("T2"), ended("T2")], launch)).toMatchObject({
+      waiting: expect.stringContaining("interrupted"),
+    });
+    expect(
+      nativeProgress(
+        [wrote("T1", "x"), ended("T1", 1), prompted("T2"), ended("T2", 1), prompted("T3"), ended("T3")],
+        launch,
+      ),
+    ).toMatchObject({ submitted: { sha256: "x" } });
+    expect(nativeProgress([wrote("T1", "x"), prompted("T2"), wrote("T2", "y"), ended("T2")], launch)).toMatchObject({
+      submitted: { sha256: "y" },
+    });
+  });
+
   test("a hook keeps only its own agent's write of a findings file in the launch's directory, as the bytes landed", () => {
     using root = tempDir();
     const writable = join(root.path, "writable");
@@ -283,6 +315,55 @@ describe("a native reviewer", () => {
     const resumed = fx.launches()[1]!.argv;
     expect(resumed[resumed.indexOf("--resume") + 1]).toBe(conversation);
     expect(fx.splits()).toHaveLength(2);
+  }, 30000);
+
+  test("a Codex pane that exits before the driver first follows it keeps its conversation, which the retry resumes from the review's home", async () => {
+    using fx = nativeFixture();
+    fx.plan({ codex: [{ silent: true, exit: 0 }, { verdict: "clean" }] });
+    // The split returns only after the reviewer has begun its conversation and exited.
+    rexPlan(fx, { split: [{ returnAfterMs: 3000 }] });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    expect(await nativeRound(fx, prompt, 1, CODEX)).toMatchObject({
+      problem: expect.stringContaining("closed before it submitted"),
+    });
+    const conversation = reviewOf(prompt).conversation!;
+    expect(conversation).toBeDefined();
+    published(await nativeRound(fx, prompt, 1, CODEX));
+    const resumed = fx.launches()[1]!.argv;
+    expect([resumed[0], resumed.at(-2)]).toEqual(["resume", conversation]);
+  }, 30000);
+
+  test("a clean review whose pane Rex cannot close keeps it and its directory until a retry closes them, and is not superseded first", async () => {
+    using fx = nativeFixture();
+    fx.plan({ claude: [{ verdict: "clean", awaitCue: "answer" }] });
+    // Rex goes down once the driver has seen the pane run, and the reviewer then answers.
+    rexPlan(fx, { query: [{ run: `touch '${fx.at("rex", "down")}' '${join(fx.fake, "cues", "answer")}'` }] });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    expect(await nativeRound(fx, prompt, 1, CLAUDE)).toMatchObject({
+      problem: expect.stringContaining("Rex could not close the reviewer's pane"),
+    });
+    const { pane } = reviewOf(prompt);
+    expect(pane).toBeDefined();
+    expect(writablePath(pane!.launchId).some(existsSync)).toBe(true);
+
+    const newer = fx.prompt("02-review-prompt-phase-1.md");
+    const superseding = reviewLifecycle(standaloneStore(dirname(newer))).requestRound({
+      reviewNumber: 2,
+      boundary: "phase-1",
+      prompt: newer,
+      round: 1,
+      requestId: crypto.randomUUID(),
+      reviewer: CLAUDE,
+      explicit: {},
+      base: resolveBase(fx.checkout, newer, fx.env),
+    });
+    expect(superseding).toMatchObject({ refused: expect.stringContaining(`pane ${pane!.pane} is still open`) });
+
+    rmSync(fx.at("rex", "down"));
+    published(await nativeRound(fx, prompt, 1, CLAUDE));
+    expect(fx.closed()).toEqual([pane!.pane]);
+    expect(reviewOf(prompt).pane).toBeUndefined();
+    expect(writablePath(pane!.launchId).some(existsSync)).toBe(false);
   }, 30000);
 
   test("a checkout with Codex command rules, or a review begun outside Rex, is refused with nothing changed", async () => {

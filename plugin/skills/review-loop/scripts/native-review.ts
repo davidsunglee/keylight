@@ -106,7 +106,7 @@ const findingsPath = (writable: string, request: string) => join(writable, findi
  * checkout and carries nothing else of theirs. Kept while the review is open,
  * since its rounds resume the conversation from it.
  */
-function codexHome(review: Review, env: Env): string {
+export function codexHome(review: Review, env: Env): string {
   const state = env.XDG_STATE_HOME || join(homedir(), ".local", "state");
   const id = createHash("sha256").update(reviewPaths(review).dir).digest("hex").slice(0, 16);
   return join(state, "keylight-review", "codex-homes", id);
@@ -184,37 +184,59 @@ export function deliver(destination: HookDestination, observation: ReviewerObser
   });
 }
 
-const finishesTurn = (observation: ReviewerObservation) =>
-  observation.event === "turn-end" && observation.background === 0;
-
 export type NativeProgress =
   | { submitted: { sha256: string }; conversation: string }
   | { waiting: string; conversation?: string };
 
+/** The submission that counts so far, and the turn whose end can finish it. */
+interface SubmissionLink {
+  sha256: string;
+  turn: string;
+  /** The turn ended with background work, which the next turn picks up. */
+  continued: boolean;
+  broken: boolean;
+}
+
+/** The link after one more observation of the session, or "finished" once a linked turn ends with nothing left running. */
+function followLink(link: SubmissionLink, observation: ReviewerObservation): SubmissionLink | "finished" {
+  if (link.broken) return link;
+  let current = link;
+  if (observation.turn !== link.turn) {
+    if (!link.continued) return { ...link, broken: true };
+    current = { ...link, turn: observation.turn, continued: false };
+  }
+  if (observation.event === "interrupt") return { ...current, broken: true };
+  if (observation.event !== "turn-end") return current;
+  return observation.background === 0 ? "finished" : { ...current, continued: true };
+}
+
 /**
  * Where the launch's work on `request` stands. The session is the one the
  * launch was given, or, for a new Codex conversation, the first its own agent
- * reported. The last top-level submission for the request counts once a
- * top-level turn of that session ends after it with nothing left running,
- * which may be a later turn the harness started to finish background work.
+ * reported. The last top-level submission for the request counts once its
+ * turn ends with nothing left running, or once a later turn ends so, when
+ * each turn before it ended with background work that the next one picked
+ * up. Claude Code reports no interrupt: a turn that begins while the
+ * submission's turn has not ended breaks the link just as Codex's does.
  */
 export function nativeProgress(
   observations: ReviewerObservation[],
   { launchId, request, conversation }: { launchId: string; request: string; conversation?: string },
 ): NativeProgress {
   const session = conversation ?? observations.find((observation) => observation.launch === launchId)?.session;
-  let submitted: { sha256: string } | undefined;
-  let interrupted = false;
+  let link: SubmissionLink | undefined;
   const ours = observations.filter((observation) => observation.launch === launchId && observation.session === session);
   for (const observation of ours) {
-    if (observation.event === "submission" && observation.request === request) {
-      submitted = { sha256: observation.sha256 };
-      interrupted = false;
-    } else if (submitted && observation.event === "interrupt") interrupted = true;
-    else if (submitted && !interrupted && finishesTurn(observation)) return { submitted, conversation: session! };
+    if (observation.event === "submission" && observation.request === request)
+      link = { sha256: observation.sha256, turn: observation.turn, continued: false, broken: false };
+    else if (link) {
+      const next = followLink(link, observation);
+      if (next === "finished") return { submitted: { sha256: link.sha256 }, conversation: session! };
+      link = next;
+    }
   }
-  const waiting = interrupted
-    ? "The reviewer's turn was interrupted after it wrote its findings. Ask it to finish in its pane."
+  const waiting = link?.broken
+    ? "The reviewer's turn was interrupted after it wrote its findings. Ask it in its pane to write them again."
     : "The reviewer is working in its pane.";
   return { waiting, ...(session && { conversation: session }) };
 }

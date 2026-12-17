@@ -26,12 +26,26 @@ const refOf = ({ boundary, reviewNumber }: Review, launchId: string): LaunchRef 
 
 const WHERE = { native: "in a Rex pane", headless: "outside Rex" } as const;
 
+/**
+ * Closes the native reviewer's pane and forgets it. A pane Rex could not
+ * close stays recorded, so a later pass can close it, and the problem is
+ * returned.
+ */
+function closeKept(review: Review, work: RoundWork, kept: { launchId: string; pane?: string }, clean = false) {
+  const problem = work.session.close(review, kept.launchId, kept.pane, clean);
+  if (!problem) work.lifecycle.retirePane(refOf(review, kept.launchId));
+  return problem;
+}
+
 /** Closes a clean review's native reviewer, once its result is published. */
-function closeIfClean(review: Review, work: RoundWork, publication: Publication): Publication {
+function closeIfClean(review: Review, work: RoundWork, publication: Publication): RoundOutcome {
   const kept = review.pane;
   if (!("published" in publication) || publication.verdict !== "clean" || !kept) return publication;
-  work.session.close(review, kept.launchId, kept.pane, true);
-  work.lifecycle.retirePane(refOf(review, kept.launchId));
+  const problem = closeKept(review, work, kept, true);
+  if (problem)
+    return {
+      problem: `${problem}\nThe clean findings are published at ${publication.published}. Retry round ${review.current.round} to close the pane.`,
+    };
   return publication;
 }
 
@@ -47,12 +61,10 @@ function finish(
   const staged = stageFindings(review, run.findings);
   if ("problem" in staged) {
     // A native reviewer that answered badly is closed; retrying the round resumes its conversation.
-    if (review.pane?.launchId === launchId) {
-      work.session.close(review, launchId, review.pane.pane, false);
-      lifecycle.retirePane(ref);
-    }
-    lifecycle.releaseLaunch({ ...ref, problem: staged.problem, conversation: run.conversation });
-    return staged;
+    const unclosed = review.pane?.launchId === launchId && closeKept(review, work, review.pane);
+    const problem = unclosed ? `${staged.problem}\n${unclosed}` : staged.problem;
+    lifecycle.releaseLaunch({ ...ref, problem, conversation: run.conversation });
+    return { problem };
   }
   const accepted = lifecycle.acceptRound({
     boundary: review.boundary,
@@ -70,13 +82,11 @@ function finish(
  * new one does not run beside it.
  */
 function paneToReuse(review: Review, work: RoundWork, previous?: ReviewerLaunch) {
-  const { session, lifecycle } = work;
+  const { session } = work;
   const reusable = session.mode === "native" && !previous ? session.reusablePane(review) : undefined;
   if (reusable && "problem" in reusable) return reusable;
-  if (review.pane && !reusable) {
-    session.close(review, review.pane.launchId, review.pane.pane, false);
-    lifecycle.retirePane(refOf(review, review.pane.launchId));
-  }
+  const unclosed = review.pane && !reusable && closeKept(review, work, review.pane);
+  if (unclosed) return { problem: unclosed };
   return { reused: reusable };
 }
 
@@ -144,10 +154,10 @@ function follow(review: Review, work: RoundWork, current: ReviewerLaunch): Round
   const followed = work.session.follow(review, current);
   if ("findings" in followed) return finish(review, work, current.launchId, followed);
   if ("gone" in followed) {
-    work.session.close(review, current.launchId, undefined, false);
-    work.lifecycle.retirePane(ref);
-    work.lifecycle.releaseLaunch({ ...ref, problem: followed.gone, conversation: current.conversation });
-    return { problem: followed.gone };
+    const unclosed = closeKept(review, work, current);
+    const problem = unclosed ? `${followed.gone}\n${unclosed}` : followed.gone;
+    work.lifecycle.releaseLaunch({ ...ref, problem, conversation: followed.conversation ?? current.conversation });
+    return { problem };
   }
   if (followed.conversation && !current.conversation)
     work.lifecycle.recordProcess(ref, { conversation: followed.conversation });

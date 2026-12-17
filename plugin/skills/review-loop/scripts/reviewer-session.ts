@@ -31,6 +31,7 @@ import {
 import {
   capturedFindings,
   capturesOf,
+  codexHome,
   HOOK_TARGET_VAR,
   type HookTarget,
   localObservations,
@@ -359,7 +360,7 @@ export interface NativeHost {
 export type NativeFollow =
   | { findings: string; conversation: string }
   | { waiting: string; conversation?: string }
-  | { gone: string };
+  | { gone: string; conversation?: string };
 
 export function reviewerSession(checkout: string, env: Env, host: NativeHost = {}) {
   const reviewerEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !CALLER_VARS.test(name)));
@@ -420,6 +421,10 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     paneChecks.set(pane, { at: Date.now(), running });
     return running;
   }
+
+  /** Where the harness keeps the review's conversations: a native Codex reviewer's are in its review's own home. */
+  const conversationEnv = (review: Review) =>
+    mode === "native" && review.reviewer.harness === "codex" ? { ...env, CODEX_HOME: codexHome(review, env) } : env;
 
   const codexEnv = (review: Review) =>
     review.reviewer.harness === "codex"
@@ -495,12 +500,12 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     plan(review: Review, previous?: ReviewerLaunch): { conversation?: Conversation } | { problem: string; lost: true } {
       const provider = HEADLESS[review.reviewer.harness];
       if (review.conversation) {
-        if (provider.conversationExists(review.conversation, env))
+        if (provider.conversationExists(review.conversation, conversationEnv(review)))
           return { conversation: { resume: review.conversation } };
         return { problem: `The ${review.reviewer.harness} conversation ${review.conversation} is gone.`, lost: true };
       }
       const interrupted = previous && interruptedConversation(review, previous);
-      if (interrupted && provider.conversationExists(interrupted, env))
+      if (interrupted && provider.conversationExists(interrupted, conversationEnv(review)))
         return { conversation: { resume: interrupted } };
       return provider.namesConversation ? { conversation: { start: crypto.randomUUID() } } : {};
     },
@@ -577,22 +582,31 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
         if (findings) return { findings, conversation: progress.conversation };
         return {
           gone: `The findings the reviewer submitted for round ${review.current.round} are no longer where they were kept.`,
+          conversation: progress.conversation,
         };
       }
       const running = paneState(pane!);
       if (running === false)
         return {
           gone: `The reviewer's pane closed before it submitted findings for round ${review.current.round}. Retry the round to resume its conversation.`,
+          ...(progress.conversation && { conversation: progress.conversation }),
         };
       if (running !== true)
         return { waiting: `Rex cannot say whether the reviewer's pane ${pane} runs: ${running.problem}` };
       return progress;
     },
 
-    /** Closes the reviewer's pane and retires its launch; a clean review also takes its Codex home and captures. */
-    close(review: Review, launchId: string, pane: string | undefined, clean: boolean) {
-      if (pane) closePane(pane);
-      paneChecks.delete(pane ?? "");
+    /**
+     * Closes the reviewer's pane and retires its launch; a clean review also
+     * takes its Codex home and captures. A pane Rex could not close keeps
+     * them all, and the problem is returned.
+     */
+    close(review: Review, launchId: string, pane: string | undefined, clean: boolean): string | undefined {
+      if (pane) {
+        const problem = closePane(pane);
+        if (problem) return `Rex could not close the reviewer's pane ${pane}: ${problem}`;
+        paneChecks.delete(pane);
+      }
       retireWritable(launchId);
       if (clean) retireNativeReview(review, env);
     },
