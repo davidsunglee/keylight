@@ -125,6 +125,30 @@ describe("routing tells to two recipients", () => {
     expect(fx.tells()[0]).toMatchObject({ state: "turn ended" });
   });
 
+  test("a turn a prompt carried that another prompt replaces before it ends asks for a decision, which frees the reviewer's next tell", () => {
+    using fx = reviewedStep();
+    fx.reviewerTurn("r1");
+    fx.reviewerEnds("r1");
+    fx.tellReviewer("Focus on the parser.");
+    const review = fx.review();
+    const to = { launchId: LAUNCH, session: CONVERSATION, request: review.current.requestId };
+    const claimed = fx.reviews.steering.claim(review, to, (ref) => `Read it. It carries tell attempt ${ref}.`);
+    if (typeof claimed !== "object") throw new Error("nothing was claimed");
+    fx.reviews.steering.received(claimed.ref, { receipt: "queued" });
+    fx.reviewerHook([{ event: "prompt", turn: "r2", ref: claimed.ref, digest: digest(claimed.line) }]);
+    expect(fx.tells()[0]).toMatchObject({ state: "turn started", turn: "r2" });
+
+    // Claude Code reports no interrupt: the person stops turn r2 and types in the pane.
+    Bun.sleepSync(2);
+    fx.reviewerTurn("r3", "The person typed this.");
+    fx.reviewerEnds("r3");
+    expect(fx.tells()[0]).toMatchObject({ state: "turn end uncertain", decisionRef: `${claimed.ref}/2` });
+    expect(fx.step.decideSubmission(`${claimed.ref}/2`, "dismiss")).toContain("Dismissed");
+    fx.tellReviewer("Then the lexer.");
+    const next = fx.reviews.steering.claim(fx.review(), { ...to, request: fx.review().current.requestId }, String);
+    expect(next).toMatchObject({ words: ["Then the lexer."] });
+  });
+
   test("a reviewer's attempt goes uncertain when another prompt starts first, or its launch is replaced, leaving the session's alone", () => {
     using fx = reviewedStep();
     fx.reviewerTurn("r1");

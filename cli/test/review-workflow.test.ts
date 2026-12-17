@@ -30,6 +30,7 @@ import {
 const STEP = "implement-outline";
 const PROMPT = "01-review-prompt-implementation.md";
 const DONE = { exit: 0 } satisfies Move;
+const RUNNER = "block:runner";
 
 /** The step's reviews as its progress stores them. */
 function storedReviews(repo: Parameters<typeof readRecord>[0]) {
@@ -159,6 +160,12 @@ function openImplementation(config = "", profile?: string, context: Record<strin
       ...(profile && { profile }),
     },
   );
+  if (context.supervised) {
+    // A supervised step is opened by its runner, which the record names.
+    const record = readRecord(fx.repo);
+    record.takeRunner(RUNNER, () => null);
+    record.openStep(STEP, { harness: "claude", id: "s1" }, { pane: RUNNER });
+  }
   const occurrence = readRecord(fx.repo).step(STEP)!.occurrence!;
   const folder = fx.repo.folder("demo");
   const session = {
@@ -212,6 +219,10 @@ describe.serial("keylight step review", () => {
     expect(first).toMatchObject({ code: 0 });
     expect(first.stdout.trim()).toEndWith("round-01/findings.json");
     expect(fx.evidence()).toContain("review 1 of implementation has findings to remediate from round 1");
+    // No prompt reaches a headless reviewer between its rounds' launches.
+    expect((await keylight("step", "tell", "--reviewer", "implementation", "--", STEP, "And this.")).stderr).toContain(
+      "runs its reviewer outside Rex",
+    );
 
     expect(await fx.round(prompt, 2)).toMatchObject({ code: 0 });
     expect(fx.evidence()).toBe("clean");
@@ -454,6 +465,11 @@ describe.serial("a workflow review in Rex", () => {
     ]);
     const stepLog = join(fx.folder, ".keylight-events", `${STEP}.jsonl`);
     expect(existsSync(stepLog) ? readFileSync(stepLog, "utf8") : "").not.toContain("submission");
+    // Only a supervised runner's driver prompts an idle reviewer, so a manual round takes no tells.
+    expect((await keylight("step", "tell", "--reviewer", "implementation", "--", STEP, "And this.")).stderr).toContain(
+      "has no supervised runner",
+    );
+    expect(readRecord(fx.repo).tellHistory(STEP)).toEqual([]);
 
     Bun.spawnSync(["sh", "-c", commit("feature.txt", "fixed", "fix the finding")], { cwd: fx.repo.checkout });
     expect(await fx.round(prompt, 2)).toMatchObject({ code: 0 });

@@ -14,7 +14,7 @@ import type {
 import { reviewLifecycle } from "../../plugin/skills/review-loop/scripts/lifecycle";
 import { TaskError } from "../errors";
 import { stepCwd } from "../evidence";
-import { lendChange, processIsAlive, type TaskRecord } from "../record";
+import { lendChange, processIsAlive, type RecordedRun, type TaskRecord } from "../record";
 import type { StepContext } from "./context";
 import { appendReviewObservation, type LogRead, reviewObservationReader } from "./log";
 import { acknowledgeReviewerAttempt, openReviewerTurn, passToReviewer, type ReviewerTurnHook } from "./mid-turn";
@@ -149,8 +149,8 @@ export interface ReviewerTellRoute {
 
 /**
  * `keylight step tell --reviewer`: the current review of `boundary` a tell
- * would go to, refused once it is clean, its conversation is lost, or the
- * step is confirmed.
+ * would go to, refused once it is clean, its conversation is lost, its
+ * reviewer runs outside Rex, or the step is confirmed.
  */
 export function resolveReviewerRoute(ctx: StepContext, boundary: string): ReviewerTellRoute {
   const { name } = ctx;
@@ -175,9 +175,10 @@ export function resolveReviewerRoute(ctx: StepContext, boundary: string): Review
   };
 }
 
-/** Why the review takes no more tells: its clean verdict won, or its reviewer's conversation is gone. */
+/** Why the review takes no more tells: its clean verdict won, its reviewer's conversation is gone, or no prompt in a pane can reach its reviewer. */
 function lateTell(review: Review) {
   const named = `Review ${review.reviewNumber} of ${review.boundary}`;
+  if (review.mode === "headless") return `${named} runs its reviewer outside Rex, where no tell can reach it.`;
   if (review.current.accepted?.verdict === "clean")
     return `${named} is already clean at round ${review.current.round}, so its reviewer takes no more tells.`;
   if (review.current.lost)
@@ -195,8 +196,8 @@ function lateTell(review: Review) {
 export function acceptReviewerTell(ctx: StepContext, route: ReviewerTellRoute, words: string): string {
   const { name } = ctx;
   const id = crypto.randomUUID();
-  ctx.change((stored) => {
-    const { step, reviews, review, running } = routedReview(stored, name, route);
+  ctx.change((stored, run) => {
+    const { step, reviews, review, running } = routedReview(stored, run, name, route);
     const session = review.current.launch?.conversation ?? review.conversation;
     const busy = running && session ? openReviewerTurn(ctx.reviewObservations(review), running, session) : undefined;
     if (!review.current.accepted) {
@@ -219,11 +220,18 @@ export function acceptReviewerTell(ctx: StepContext, route: ReviewerTellRoute, w
   return id;
 }
 
-/** The step and the review `route` was read to reach, as the locked record holds them, unless either changed or the review takes no more tells. */
-function routedReview(stored: StoredProgress, name: string, route: ReviewerTellRoute) {
+/**
+ * The step and the review `route` was read to reach, as the locked record
+ * holds them, unless either changed, the review takes no more tells, or no
+ * supervised runner drives the step: only the runner's driver prompts an
+ * idle reviewer with the person's words.
+ */
+function routedReview(stored: StoredProgress, run: RecordedRun, name: string, route: ReviewerTellRoute) {
   const step = stored.steps[name];
   if (step?.status !== "open" || step.occurrence !== route.occurrence)
     throw new TaskError(`${name} changed. Check its status and try again.`);
+  if (run.openSupervisedStep() !== name || run.runner?.step !== name)
+    throw new TaskError(`${name} has no supervised runner to pass its reviewer the person's words.`);
   if (step.answer && step.answer.outcome !== "open") throw new TaskError(`${name} has already been confirmed.`);
   const reviews = stored.reviews?.[name] ?? {};
   const review = reviews[route.boundary];

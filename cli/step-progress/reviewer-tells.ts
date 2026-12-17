@@ -20,19 +20,37 @@ type ReadObservations = (review: Review) => ReviewerObservation[];
 
 /**
  * A reviewer's observations as the tell rules read a session's events. An
- * interrupt ends the turn, and a launch that no longer holds the review has
+ * interrupt ends the turn, a prompt that opens another turn while one is
+ * open loses the open one, and a launch that no longer holds the review has
  * exited for its attempts.
  */
 function asTellObservations(observations: ReviewerObservation[], attempt: TellAttempt, live: boolean) {
+  const open = new Map<string, string>();
   const events: TellObservation[] = observations.flatMap((observation): TellObservation[] => {
     const { launch, session, turn } = observation;
     const at = { at: observation.at ?? "", occurrence: attempt.occurrence, launch, session, turn };
+    const conversation = `${launch}\n${session}`;
+    const ended = () => {
+      if (open.get(conversation) === turn) open.delete(conversation);
+    };
     switch (observation.event) {
-      case "prompt":
-        return [{ ...at, event: "prompt", promptId: turn, ...(observation.ref && { ref: observation.ref }) }];
+      case "prompt": {
+        const replaced = open.get(conversation);
+        open.set(conversation, turn);
+        const prompt: TellObservation = {
+          ...at,
+          event: "prompt",
+          promptId: turn,
+          ...(observation.ref && { ref: observation.ref }),
+        };
+        // Claude Code reports no interrupt, so the open turn's end is unknown, not observed.
+        return replaced && replaced !== turn ? [{ ...at, event: "tell-gap", turn: replaced }, prompt] : [prompt];
+      }
       case "turn-end":
+        ended();
         return [{ ...at, event: "turn-end" }];
       case "interrupt":
+        ended();
         return [{ ...at, event: "tell-end", outcome: "interrupted" }];
       default:
         return [];

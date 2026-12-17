@@ -513,7 +513,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
    */
   function idle(review: Review, launch: ReviewerLaunch): boolean {
     const last = lastTurnEvent(review, launch);
-    if (!last || last.event === "tell-continue") return false;
+    if (!last) return false;
     const status = launch.pane ? reportedStatus(launch.pane, PROGRAM_APP[review.reviewer.harness]) : undefined;
     if (status?.state === "blocked") return false;
     if (last.event === "interrupt" || (last.event === "turn-end" && last.background === 0)) return true;
@@ -523,18 +523,21 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     return true;
   }
 
-  /** The launch's last observation that says where its conversation's turn stands. */
+  /**
+   * The launch's last observation that says where its conversation's turn
+   * stands. After a Stop that continued the turn, that is the turn's own
+   * later work, and nothing until there is some: at the Stop the program is
+   * ending its turn, so Rex may show it idle before the turn goes on.
+   */
   function lastTurnEvent(review: Review, launch: ReviewerLaunch) {
     const session = launch.conversation ?? review.conversation;
-    return observations
+    const ours = observations
       .read(review)
-      .findLast(
-        (each) =>
-          each.launch === launch.launchId &&
-          each.session === session &&
-          each.event !== "submission" &&
-          each.event !== "acknowledgement",
-      );
+      .filter((each) => each.launch === launch.launchId && each.session === session);
+    const at = ours.findLastIndex((each) => each.event !== "submission" && each.event !== "acknowledgement");
+    const last = ours[at];
+    if (last?.event !== "tell-continue") return last;
+    return ours.slice(at + 1).findLast((each) => each.turn === last.turn);
   }
 
   /** Tells a reviewer kept open in its pane about the next round, as its harness takes a new message. */
