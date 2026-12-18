@@ -96,6 +96,8 @@ async function nativeRound(
   /** Null for a caller outside Rex. */
   pane: string | null = CALLER,
   steering?: Steering,
+  /** Told each waiting outcome as the driver returns it. */
+  heard?: (waiting: string) => void,
 ): Promise<RoundOutcome | { refused: string }> {
   const store = standaloneStore(dirname(prompt));
   const lifecycle = reviewLifecycle(store);
@@ -114,6 +116,7 @@ async function nativeRound(
   for (let pass = 0; pass < 400; pass++) {
     const outcome = await driveRound(store.read()["phase-1"]!, { lifecycle, session, owner: process.pid, steering });
     if (!("waiting" in outcome)) return outcome;
+    heard?.(outcome.waiting);
     await Bun.sleep(50);
   }
   throw new Error("the round never finished");
@@ -337,6 +340,17 @@ describe("a native reviewer", () => {
     expect(missed([prompted("T1", "R1"), { ...on("T1"), event: "interrupt" }])).toBe(0);
   });
 
+  /** Hook observations the test keeps in memory and appends to itself. */
+  function inMemoryObservations(fx: ReturnType<typeof nativeFixture>) {
+    const logged: ReviewerObservation[] = [];
+    const observations: ReviewObservations = {
+      destination: () => ({ file: fx.at("events.jsonl") }),
+      read: () => logged,
+      record: (_review, observation) => logged.push(observation),
+    };
+    return { logged, observations };
+  }
+
   /** A native Claude reviewer in a Rex pane, whose hook observations and program status the test sets. */
   function continuedClaudeTurn(fx: ReturnType<typeof nativeFixture>) {
     const pane = "block:fake-9";
@@ -347,12 +361,7 @@ describe("a native reviewer", () => {
         fx.at("rex", "panes", "9.status"),
         JSON.stringify({ records: [{ app: "claude-code", state, updated_at: at }] }),
       );
-    const logged: ReviewerObservation[] = [];
-    const observations: ReviewObservations = {
-      destination: () => ({ file: fx.at("events.jsonl") }),
-      read: () => logged,
-      record: (_review, observation) => logged.push(observation),
-    };
+    const { logged, observations } = inMemoryObservations(fx);
     const review = {
       reviewNumber: 1,
       boundary: "phase-1",
@@ -549,6 +558,58 @@ describe("a native reviewer", () => {
     expect(remindedWhileWaiting).toBe(false);
     expect(fx.rounds()).toHaveLength(2);
   }, 30000);
+
+  test("a Claude Code pane Rex shows at the folder-trust dialog before any hook asks to trust the checkout, and the round goes on once it is answered", async () => {
+    using fx = nativeFixture();
+    fx.plan({ claude: [{ startCue: "trusted", verdict: "clean" }] });
+    const rexShows = (state: string, msg: string) => {
+      mkdirSync(fx.at("rex", "panes"), { recursive: true });
+      const record = { app: "claude-code", state, kind: "permission", msg, updated_at: new Date().toISOString() };
+      writeFileSync(fx.at("rex", "panes", "1.status"), JSON.stringify({ records: [record] }));
+    };
+    rexShows("blocked", "trust this folder");
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    const said: string[] = [];
+    const asking = `The reviewer in pane block:fake-1 is asking to trust ${fx.checkout}. The person answers it there, and the round goes on once the reviewer starts.`;
+    const outcome = await nativeRound(fx, prompt, 1, CLAUDE, CALLER, undefined, (waiting) => {
+      said.push(waiting);
+      if (waiting !== asking || existsSync(join(fx.fake, "cues", "trusted"))) return;
+      expect(reviewOf(prompt).current.launch?.askingTrust).toBe(fx.checkout);
+      // Rex keeps its last report until the harness sends another, so the dialog still shows once hooks report.
+      mkdirSync(join(fx.fake, "cues"), { recursive: true });
+      writeFileSync(join(fx.fake, "cues", "trusted"), "");
+    });
+    published(outcome);
+    expect(said).toContain(asking);
+    expect(said.slice(said.lastIndexOf(asking) + 1)).not.toContain(asking);
+    expect(fx.closed()).toEqual(["block:fake-1"]);
+  }, 30000);
+
+  test("a pane Rex shows blocked on anything but trust, or at trust once a hook has reported, is not asking to trust the checkout", () => {
+    using fx = nativeFixture();
+    const pane = "block:fake-9";
+    mkdirSync(fx.at("rex", "panes"), { recursive: true });
+    const rexShows = (msg: string) =>
+      writeFileSync(
+        fx.at("rex", "panes", "9.status"),
+        JSON.stringify({
+          records: [{ app: "claude-code", state: "blocked", msg, updated_at: new Date().toISOString() }],
+        }),
+      );
+    writeFileSync(fx.at("rex", "panes", "9.pid"), String(process.pid));
+    const { logged, observations } = inMemoryObservations(fx);
+    const review = { reviewNumber: 1, boundary: "phase-1", reviewer: CLAUDE, current: { round: 1, requestId: "R" } };
+    const launch = { launchId: "L", owner: process.pid, pane };
+    // Each check is a new session, since a session asks Rex about a pane at most every two seconds.
+    const follow = () =>
+      reviewerSession(fx.checkout, fx.env, { pane: CALLER, observations }).follow(review as Review, launch);
+    rexShows("permission needed");
+    expect(follow()).not.toHaveProperty("askingTrust");
+    rexShows("trust this folder");
+    expect(follow()).toMatchObject({ askingTrust: fx.checkout });
+    logged.push({ launch: "L", session: "S", turn: "T", event: "prompt", request: "R" });
+    expect(follow()).not.toHaveProperty("askingTrust");
+  });
 
   test("a pane closed before its findings releases the round, and the retry resumes the conversation in a new pane", async () => {
     using fx = nativeFixture();

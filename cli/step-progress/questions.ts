@@ -4,9 +4,17 @@
 // across steps, the next confirmed permission prompt.
 
 import type { Review } from "../../plugin/skills/review-loop/scripts/contracts";
+import { awaitingTrust } from "../../plugin/skills/review-loop/scripts/lifecycle";
 import type { StepContext } from "./context";
 import type { StepEvent } from "./log";
-import { canAskForAnswer, recordedSession, recordedStep, reviewBoundary, reviewStillOpen } from "./stored";
+import {
+  canAskForAnswer,
+  recordedSession,
+  recordedStep,
+  reviewBoundary,
+  reviewStillOpen,
+  type StepState,
+} from "./stored";
 import { recipientTellState } from "./tell-state";
 import { tellStatus } from "./tells";
 
@@ -42,6 +50,8 @@ export type StepCondition = { key: string } & (
   | { is: "confirmation"; deliveredAt: string }
   | { is: "permission"; request: string }
   | { is: "fresh-answer" }
+  /** A native reviewer of the step asks the person to trust its checkout, as `line` says. */
+  | { is: "reviewer-trust"; line: string }
   | { is: "held"; delivered: boolean }
   | { is: "stalled" }
   | { is: "not-started" }
@@ -55,7 +65,8 @@ export const freshAnswerKey = (step: string, tell: string | undefined) => `${ste
 /**
  * The open step's condition from the state its runner cached, or null while
  * nothing about it is for the supervisor: a delivery or stall that waits on a
- * tell or an answer check. Null for a step that is not open.
+ * tell or an answer check. A working or waiting step whose native reviewer
+ * asks to be trusted is that. Null for a step that is not open.
  */
 export function stepCondition(ctx: StepContext): StepCondition | null {
   const { name } = ctx;
@@ -70,7 +81,22 @@ export function stepCondition(ctx: StepContext): StepCondition | null {
   if (state.is === "permission") return { key: `${key}:${state.request}`, ...state };
   if (current.freshAnswer && canAsk) return { key: freshAnswerKey(name, current.lastTell), is: "fresh-answer" };
   if (state.is === "held") return { key: `${key}:${heldAt}${state.delivered ? ":delivered" : ""}`, ...state };
-  return { key, ...state };
+  return reviewerTrust(ctx, state) ?? { key, ...state };
+}
+
+/** The native reviewer of a working or waiting step whose pane asks the person to trust its checkout, by its review and round. */
+function reviewerTrust(ctx: StepContext, state: StepState): StepCondition | undefined {
+  if (state.is !== "working" && state.is !== "waiting") return undefined;
+  const { name } = ctx;
+  for (const review of Object.values(ctx.progress().reviews?.[name] ?? {})) {
+    const launch = review?.current.launch;
+    if (!review || !launch?.askingTrust || !launch.pane) continue;
+    return {
+      key: `${name}:reviewer-trust:${review.reviewNumber}:${review.current.round}`,
+      is: "reviewer-trust",
+      line: awaitingTrust(`${name}'s ${review.boundary} reviewer`, launch.pane, launch.askingTrust),
+    };
+  }
 }
 
 interface TellReviewer {
@@ -79,20 +105,27 @@ interface TellReviewer {
   closed?: true;
 }
 
+/** The checkout a review's native reviewer asks the person to trust, and the pane it asks in. */
+function trustAsked({ current: { launch } }: Review): { trust?: string; pane?: string } {
+  return launch?.askingTrust && launch.pane ? { trust: launch.askingTrust, pane: launch.pane } : {};
+}
+
 /** Where a review's current round stands, as status names it. */
 function roundState({ current }: Review) {
   if (current.accepted) return current.accepted.verdict;
   if (current.lost) return "lost";
   if (current.awaitingDecision) return "awaiting decision";
+  if (current.launch?.askingTrust) return "awaiting trust";
   if (current.launch) return "reviewing";
   return current.problem ? "stopped" : "requested";
 }
 
 /**
  * What `keylight task status` states of the step: its cached state while
- * open, a fresh answer it awaits, the current review of each boundary, and
- * its tells, each naming the reviewer it is for, which is closed once its
- * review is clean or gone.
+ * open, a fresh answer it awaits, the current review of each boundary, with
+ * the checkout and pane of a reviewer that asks to be trusted, and its
+ * tells, each naming the reviewer it is for, which is closed once its review
+ * is clean or gone.
  */
 export function stepFacts(ctx: StepContext) {
   const stored = ctx.progress();
@@ -114,6 +147,7 @@ export function stepFacts(ctx: StepContext) {
             round: review.current.round,
             state: roundState(review),
             ...(review.current.awaitingDecision && { decisionRef: review.current.awaitingDecision }),
+            ...trustAsked(review),
           },
         ]
       : [],

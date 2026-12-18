@@ -193,6 +193,12 @@ in `reviews/NN-<boundary>/`.
   nothing there. A Claude Code reviewer is told to read with one plain
   command at a time, since Claude Code refuses any call with a part it cannot
   see is read-only.
+- **A checkout new to Claude Code.** A Claude Code reviewer in Rex first asks
+  in its pane to trust a checkout Claude Code has not seen, such as a new
+  clone; worktrees of a trusted repository are covered. While Rex shows that
+  dialog and the reviewer has yet to start, the round command, `keylight task
+  wait` and `keylight task status` say the reviewer's pane is asking to trust
+  the checkout. Answer it there, and the round goes on.
 - **Telling the reviewer something.** In a supervised run, ask the
   supervisor to tell the reviewer of a boundary:
   `keylight step tell --task TASK --reviewer phase-3 -- STEP TEXT`. During a
@@ -200,7 +206,9 @@ in `reviews/NN-<boundary>/`.
   findings verdict they wait for the next round. A tell outstanding for a
   reviewer keeps the step open, as one for its session does.
 - **Where a review stands.** `keylight task status` lists each review the
-  step started, with its number, round and state.
+  step started, with its number, round and state. A round whose reviewer's
+  pane asks to trust the checkout is `awaiting trust`, with the checkout and
+  the pane.
 - **A lost reviewer.** When the reviewer's conversation is gone, the
   implementing session briefs a replacement from the prompt, the accepted
   rounds, the ledger and your decisions, and the same round goes on.

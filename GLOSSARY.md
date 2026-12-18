@@ -213,7 +213,7 @@ The point in the work a review covers, such as `phase-2` or `implementation`, na
 One numbered pass of a review: the reviewer's findings, accepted once and published as the round's `findings.json`, then the remediation they lead to. The invoking session asks for each round by number; asking again for a round returns its accepted findings, joins its reviewer or recovers it, and never starts a second reviewer.
 
 **Native reviewer**:
-A review's reviewer as an interactive session in a Rex pane below the session that asked for the review, kept open across the review's rounds and closed once it is clean. A review begun in Rex keeps one. Its hooks attribute each observation to the reviewer's own top-level turn; they do not guard against forgery by a process running as the same user.
+A review's reviewer as an interactive session in a Rex pane below the session that asked for the review, kept open across the review's rounds and closed once it is clean. A review begun in Rex keeps one. Until its first hook reports, a pane Rex shows at its harness's folder-trust dialog is _awaiting trust_ of the checkout, which the person answers in that pane. Its hooks attribute each observation to the reviewer's own top-level turn; they do not guard against forgery by a process running as the same user.
 
 **Headless reviewer**:
 A review's reviewer run as one process per round, for a review begun outside Rex.

@@ -5,7 +5,7 @@
 // pass and followed in later ones, so a pass never waits on the reviewer.
 import type { Review, ReviewerLaunch } from "./contracts";
 import { type Publication, publishFindings, stageFindings } from "./findings";
-import { awaitingDecision, type LaunchRef, lostConversation, type ReviewLifecycle } from "./lifecycle";
+import { awaitingDecision, awaitingTrust, type LaunchRef, lostConversation, type ReviewLifecycle } from "./lifecycle";
 import type { Conversation, ReviewerSession, Steered } from "./reviewer-session";
 
 /** A prompt to a native reviewer's conversation, which can carry the tells waiting for it. */
@@ -273,20 +273,25 @@ function remind(review: Review, work: RoundWork, current: ReviewerLaunch, missed
 
 /**
  * Follows a native reviewer through its pane and hooks: finishes the round on
- * its submission, releases a pane gone without one, and otherwise passes on
- * the person's steering before reminding a reviewer that missed its
+ * its submission, releases a pane gone without one, records whether its pane
+ * asks to trust the checkout, for a caller that only waits, and otherwise
+ * passes on the person's steering before reminding a reviewer that missed its
  * submission.
  */
 function follow(review: Review, work: RoundWork, current: ReviewerLaunch): RoundOutcome {
   const followed = work.session.follow(review, current);
+  const askingTrust = "waiting" in followed ? followed.askingTrust : undefined;
+  if (askingTrust !== current.askingTrust)
+    work.lifecycle.recordProcess(refOf(review, current.launchId), { askingTrust: askingTrust ?? null });
   if ("findings" in followed) return finish(review, work, current.launchId, followed);
   if ("gone" in followed)
     return releasePane(review, work, current, followed.gone, followed.conversation ?? current.conversation);
   if (followed.conversation && !current.conversation)
     work.lifecycle.recordProcess(refOf(review, current.launchId), { conversation: followed.conversation });
   const launch = { ...current, conversation: current.conversation ?? followed.conversation };
-  if (steeringDue(review, work, launch)) return { waiting: steer(review, work, launch) ?? followed.waiting };
-  return (followed.missed && remind(review, work, launch, followed.missed)) || { waiting: followed.waiting };
+  const waiting = askingTrust ? awaitingTrust("The reviewer", current.pane!, askingTrust) : followed.waiting;
+  if (steeringDue(review, work, launch)) return { waiting: steer(review, work, launch) ?? waiting };
+  return (followed.missed && remind(review, work, launch, followed.missed)) || { waiting };
 }
 
 /**
@@ -314,8 +319,9 @@ export async function driveRound(review: Review, work: RoundWork): Promise<Round
 /**
  * Where the round stands for a caller that waits while another process
  * drives it: the accepted result, published if need be, once a clean
- * reviewer's pane is closed, the lost conversation, or the person's decision
- * the reviewer's answer waits for. Anything else is still to come.
+ * reviewer's pane is closed, the lost conversation, the person's decision
+ * the reviewer's answer waits for, or the trust its pane asks for. Anything
+ * else is still to come.
  */
 export function awaitRound(review: Review): RoundOutcome {
   const { current, pane } = review;
@@ -328,5 +334,8 @@ export function awaitRound(review: Review): RoundOutcome {
   }
   if (current.lost) return { problem: lostConversation(review), lost: true };
   if (current.awaitingDecision) return { waiting: awaitingDecision(review, current.awaitingDecision) };
+  const launch = current.launch;
+  if (launch?.askingTrust && launch.pane)
+    return { waiting: awaitingTrust("The reviewer", launch.pane, launch.askingTrust) };
   return { waiting: `The implementation runner drives round ${current.round} of review ${review.reviewNumber}.` };
 }

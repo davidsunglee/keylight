@@ -79,6 +79,7 @@ export async function runNative(program: string, argv: string[], dir: string) {
     const instructions = file ? readFileSync(file, "utf8") : line;
     const target = /to (\S+findings-[\w-]+\.json),/.exec(instructions)![1]!;
     const turn = crypto.randomUUID();
+    if (act.startCue) while (!existsSync(join(dir, "cues", act.startCue))) await Bun.sleep(20);
     fire("UserPromptSubmit", { [turnKey]: turn, prompt: line });
     if (act.awaitCue) while (!existsSync(join(dir, "cues", act.awaitCue))) await Bun.sleep(20);
     if (act.child !== undefined) {

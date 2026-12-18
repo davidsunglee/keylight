@@ -210,6 +210,8 @@ export interface Started {
   conversation?: string;
   request?: string;
   reminded?: ReviewerLaunch["reminded"];
+  /** The checkout the pane asks to trust, or null once it no longer asks. */
+  askingTrust?: string | null;
 }
 
 function recordProcess(reviews: ReviewsByBoundary, ref: LaunchRef, started: Started) {
@@ -223,6 +225,8 @@ function recordProcess(reviews: ReviewsByBoundary, ref: LaunchRef, started: Star
   if (started.conversation) owned.launch.conversation = started.conversation;
   if (started.request) owned.launch.request = started.request;
   if (started.reminded) owned.launch.reminded = started.reminded;
+  if (started.askingTrust) owned.launch.askingTrust = started.askingTrust;
+  else if (started.askingTrust === null) delete owned.launch.askingTrust;
 }
 
 /** Records why the current request could not launch, for whoever waits on it. */
@@ -270,6 +274,10 @@ function reviseRequest(reviews: ReviewsByBoundary, { boundary, reviewNumber, rou
   delete review.current.awaitingDecision;
   return { review };
 }
+
+/** What a caller hears while `reviewer`'s pane asks the person to trust its checkout, as it may before the reviewer starts. */
+export const awaitingTrust = (reviewer: string, pane: string, checkout: string) =>
+  `${reviewer} in pane ${pane} is asking to trust ${checkout}. The person answers it there, and the round goes on once the reviewer starts.`;
 
 /** Why the round waits with the reviewer's answer kept: the person has yet to decide on tell attempt `ref`. */
 export const awaitingDecision = (review: Review, ref: string) =>

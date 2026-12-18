@@ -4,10 +4,12 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { awaitRound } from "../../plugin/skills/review-loop/scripts/drive-round";
 import { loadSettings } from "../settings";
 import type { LiveTellTarget, StepState } from "../step-progress";
 import { taskCondition } from "../wait";
 import { done, type RecordWithSteps, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
+import { BOUNDARY, LAUNCH, REVIEWED_STEP, reviewedStep } from "./step-progress-support";
 import { stillPending } from "./supervised-support";
 import {
   appendEvent,
@@ -151,6 +153,31 @@ describe("what a task needs", () => {
     expect(key({ is: "permission", request: "Bash·2" })).not.toBe(asking);
   });
 
+  test("a working step whose native reviewer's pane asks to trust the checkout, until the reviewer starts", () => {
+    using fx = reviewedStep();
+    const settings = loadSettings(fx.demo.configDir);
+    const condition = () => taskCondition("demo", fx.record, fx.record.resolved(settings), settings, () => true);
+    const ref = { boundary: BOUNDARY, reviewNumber: 1, launchId: LAUNCH };
+    const asking =
+      "in pane block:reviewer is asking to trust /checkout. The person answers it there, and the round goes on once the reviewer starts.";
+    expect(condition()?.key).toBe(`${REVIEWED_STEP}:working`);
+
+    fx.reviews.lifecycle.recordProcess(ref, { askingTrust: "/checkout" });
+    expect(condition()).toEqual({
+      key: `${REVIEWED_STEP}:reviewer-trust:1:1`,
+      line: `${REVIEWED_STEP}'s ${BOUNDARY} reviewer ${asking}`,
+    });
+    expect(fx.step.facts().reviews).toEqual([
+      expect.objectContaining({ state: "awaiting trust", trust: "/checkout", pane: "block:reviewer" }),
+    ]);
+    expect(awaitRound(fx.review())).toEqual({ waiting: `The reviewer ${asking}` });
+
+    fx.reviews.lifecycle.recordProcess(ref, { askingTrust: null });
+    expect(condition()?.key).toBe(`${REVIEWED_STEP}:working`);
+    expect(fx.step.facts().reviews).toEqual([expect.objectContaining({ state: "reviewing" })]);
+    expect(fx.step.facts().reviews?.[0]).not.toHaveProperty("trust");
+  });
+
   test("an open step whose pane is gone, a stop, and a hand-off under way", () => {
     using repo = tempRepo({ tasks: ["demo"] });
     writeWorkflows(repo, TWO);
@@ -252,6 +279,9 @@ describe.serial("keylight task wait", () => {
       stderr: "",
     });
     expect(readRecord(repo).supervisor).toEqual({ pane: SUPERVISOR, told: "research:working" });
+    // A step whose reviewer was reported asking to be trusted is news once it works again.
+    record.recordTold(SUPERVISOR, "research:reviewer-trust:1:1");
+    expect((await keylight("task", "wait")).stdout).toBe(`research is working in pane ${runner}.\n`);
 
     const waiting = keylight("task", "wait");
     expect(await stillPending(waiting)).toBe(true);
