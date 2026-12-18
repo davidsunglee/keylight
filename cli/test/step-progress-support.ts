@@ -159,8 +159,10 @@ export function reviewedStep() {
   startReviewer();
 
   /** What the reviewer's own hooks report, with `point` where its busy turn can take tells. */
-  const reviewerHook = (observations: Partial<ReviewerObservation>[], point?: Partial<ReviewerTurnHook>) =>
-    logReviewObservations(record, STEP, {
+  const reviewerHook = (observations: Partial<ReviewerObservation>[], point?: Partial<ReviewerTurnHook>) => {
+    // A later hook must be distinguishable from the claim it follows at millisecond precision.
+    if (observations.length) Bun.sleepSync(2);
+    return logReviewObservations(record, STEP, {
       observations: observations.map((each) => ({
         launch: LAUNCH,
         session: CONVERSATION,
@@ -177,6 +179,7 @@ export function reviewedStep() {
         } as ReviewerTurnHook,
       }),
     });
+  };
   const reviewerTurn = (turn: string, text = "Read the round.") =>
     reviewerHook([{ event: "prompt", turn, digest: digest(text) }]);
   const reviewerEnds = (turn: string) => reviewerHook([{ event: "turn-end", turn, background: 0 }]);
