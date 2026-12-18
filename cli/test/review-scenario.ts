@@ -74,7 +74,14 @@ export function reviewScenario(config = ""): ReviewScenario {
   const repo = tempRepo({ tasks: ["demo"] });
   const harness = fakeHarness();
   const policy = reviewerPolicy(repo.outside);
-  const env = scopedEnv({ ...policy.env, PATH: `${policy.bin}:${process.env.PATH}` });
+  const env = scopedEnv({
+    ...policy.env,
+    PATH: `${policy.bin}:${process.env.PATH}`,
+    // Only a scenario that supplies its own Rex pane may start a native reviewer.
+    REX_SERVER: undefined,
+    REX_BLOCK: undefined,
+    REX_SESSION: undefined,
+  });
   writeFileSync(
     join(repo.configDir, "config.yaml"),
     `defaults: { workflow: build }\nworkflows:\n  build: { description: Implement it., steps: [worktree, implement-outline] }\n${config}`,
@@ -141,9 +148,6 @@ export function openImplementation(
     KEYLIGHT_TASK_FOLDER: folder,
     KEYLIGHT_STEP: STEP,
     KEYLIGHT_REVIEW_CONTEXT: JSON.stringify({ occurrence, ...context }),
-    REX_SERVER: undefined,
-    REX_BLOCK: undefined,
-    REX_SESSION: undefined,
     // A native reviewer's private directory goes under the temporary folder, which the fixture removes.
     TMPDIR: join(fx.repo.outside, "tmp"),
   };
