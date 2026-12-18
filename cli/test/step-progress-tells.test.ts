@@ -138,7 +138,6 @@ describe("routing tells to two recipients", () => {
     expect(fx.tells()[0]).toMatchObject({ state: "turn started", turn: "r2" });
 
     // Claude Code reports no interrupt: the person stops turn r2 and types in the pane.
-    Bun.sleepSync(2);
     fx.reviewerTurn("r3", "The person typed this.");
     fx.reviewerEnds("r3");
     expect(fx.tells()[0]).toMatchObject({ state: "turn end uncertain", decisionRef: `${claimed.ref}/2` });
@@ -158,7 +157,6 @@ describe("routing tells to two recipients", () => {
     if (typeof claimed !== "object") throw new Error("nothing was claimed");
     fx.reviews.steering.received(claimed.ref, { receipt: "queued" });
     acceptTell(fx.record, fx.target, "For the session.");
-    Bun.sleepSync(2);
     fx.reviewerTurn("r2", "The person typed this.");
     expect(fx.tells()[0]).toMatchObject({ state: "uncertain", decisionRef: claimed.ref });
 
@@ -293,7 +291,6 @@ describe("a busy reviewer's tell whose turn ends before its acknowledgement", ()
     fx.reviewerTurn("r1");
     fx.tellReviewer("Say what range(0, 0) returns.");
     const ref = midTurnRef(fx.reviewerHook([], { turn: "r1" })?.message)!;
-    Bun.sleepSync(2);
     fx.reviewerHook([{ event: "interrupt", turn: "r1" }]);
     expect(fx.tells()[0]).toMatchObject({ state: "uncertain", decisionRef: ref });
     return { fx, ref };
@@ -301,7 +298,6 @@ describe("a busy reviewer's tell whose turn ends before its acknowledgement", ()
 
   /** The reviewer's next turn, as the driver's prompt to answer the round again starts it. */
   const answersAgain = (fx: ReturnType<typeof reviewedStep>, turn: string) => {
-    Bun.sleepSync(2);
     fx.reviewerTurn(turn, "Answer this round again.");
   };
 
@@ -310,7 +306,6 @@ describe("a busy reviewer's tell whose turn ends before its acknowledgement", ()
     using _fx = fx;
     const request = fx.review().current.requestId;
     answersAgain(fx, "r2");
-    Bun.sleepSync(2);
     fx.submit("r2", "clean");
     fx.reviewerEnds("r2");
 
@@ -336,7 +331,6 @@ describe("a busy reviewer's tell whose turn ends before its acknowledgement", ()
     fx.reviewerTurn("r1");
     fx.tellReviewer("Say what range(0, 0) returns.");
     const ref = midTurnRef(fx.reviewerHook([], { turn: "r1" })?.message)!;
-    Bun.sleepSync(2);
     fx.submit("r1", "clean");
     fx.reviewerEnds("r1");
     expect(fx.tells()[0]).toMatchObject({ state: "uncertain", decisionRef: ref });
@@ -344,7 +338,6 @@ describe("a busy reviewer's tell whose turn ends before its acknowledgement", ()
     expect(fx.accept("clean")).toMatchObject({ revised: true });
     const revised = fx.review().current.requestId;
     answersAgain(fx, "r2");
-    Bun.sleepSync(2);
     fx.submit("r2", "findings");
     fx.reviewerEnds("r2");
     expect(fx.accept("findings")).toMatchObject({ held: true });
@@ -375,7 +368,6 @@ describe("a busy reviewer's tell whose turn ends before its acknowledgement", ()
     });
     expect(() => fx.step.decideSubmission(ref, "dismiss")).toThrow("no outstanding decision");
 
-    Bun.sleepSync(2);
     fx.submit("r2", "clean");
     fx.reviewerEnds("r2");
     expect(fx.tells()[0]).toMatchObject({ state: "turn ended" });
@@ -400,14 +392,12 @@ describe("a busy reviewer's tell whose turn ends before its acknowledgement", ()
     using _fx = fx;
     const request = fx.review().current.requestId;
     answersAgain(fx, "r2");
-    Bun.sleepSync(2);
     fx.submit("r2", "clean");
     fx.reviewerEnds("r2");
     expect(fx.accept("clean")).toMatchObject({ held: true });
 
     answersAgain(fx, "r3");
     fx.reviewerHook([{ event: "acknowledgement", ref, turn: "r3" }]);
-    Bun.sleepSync(2);
     fx.submit("r3", "clean");
     fx.reviewerHook([{ event: "interrupt", turn: "r3" }]);
     expect(fx.accept("clean")).toMatchObject({ refused: expect.stringContaining("steered"), revised: true });
