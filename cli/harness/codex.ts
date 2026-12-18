@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   codexHookArgs,
   codexModelArgs,
@@ -94,14 +94,21 @@ function codexProfile(args: string[]): string | undefined {
   return profile;
 }
 
-/** The writable roots a Codex config file sets, or undefined when it sets none or cannot be read. */
+/**
+ * The writable roots a Codex config file sets, or undefined when it sets none or cannot be read.
+ * Codex resolves a relative root in a file against the file's folder but one in a `-c` override
+ * against the checkout, so relative roots are resolved here; both expand `~` alike.
+ */
 function writableRootsIn(file: string): string[] | undefined {
   try {
     const config = Bun.TOML.parse(readFileSync(file, "utf8")) as {
       sandbox_workspace_write?: { writable_roots?: unknown };
     };
     const roots = config.sandbox_workspace_write?.writable_roots;
-    return Array.isArray(roots) ? roots.filter((root): root is string => typeof root === "string") : undefined;
+    if (!Array.isArray(roots)) return undefined;
+    return roots
+      .filter((root): root is string => typeof root === "string")
+      .map((root) => (/^~(?:\/|$)/.test(root) ? root : resolve(dirname(file), root)));
   } catch {
     return undefined;
   }
