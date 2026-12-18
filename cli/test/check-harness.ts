@@ -5,7 +5,8 @@
 // mode keylight picks itself. The commands come from cli/harness/, the code
 // the runner launches with, for each mode keylight uses, with every option
 // keylight itself can emit set, and from the review-loop runtime's headless
-// and native reviewer commands. No session starts.
+// and native reviewer commands. A flag the help lists but the CLI is known to
+// refuse in that command fails too. No session starts.
 
 import { codexHookArgs } from "../../plugin/skills/review-loop/scripts/harness";
 import { nativeHooks } from "../../plugin/skills/review-loop/scripts/native-review";
@@ -155,6 +156,14 @@ const COMMANDS: Command[] = [
   })),
 ];
 
+/**
+ * Flags a subcommand's help lists but the CLI refuses where keylight would
+ * pass them, so the help alone cannot catch their return.
+ */
+const REFUSED: Record<string, { flag: string; why: string }[]> = {
+  "codex resume": [{ flag: "--add-dir", why: "Codex refuses before it resumes a session" }],
+};
+
 /** The program and subcommands: the words before the first flag or the message. */
 function helpCommand(argv: string[]): string[] {
   const end = argv.findIndex((arg) => arg.startsWith("-") || arg.includes(MESSAGE) || arg === SESSION);
@@ -227,10 +236,13 @@ for (const { mode, argv, picked } of COMMANDS) {
           ...(picked && !names(help.options.get(picked.flag), picked.value) ? [`${picked.flag} ${picked.value}`] : []),
         ]
       : [];
+  const refused = (REFUSED[command.join(" ")] ?? []).filter(({ flag }) => flags.includes(flag));
   const problem =
     "problem" in help
       ? help.problem
-      : missing.length && `\`${command.join(" ")} --help\` does not list ${missing.join(", ")}`;
+      : missing.length
+        ? `\`${command.join(" ")} --help\` does not list ${missing.join(", ")}`
+        : refused.map(({ flag, why }) => `passes ${flag}, which ${why}`).join("; ");
   if (!problem) {
     console.log(`ok    ${mode}: ${[...flags, ...values].join(" ")}  (\`${command.join(" ")} --help\`)`);
     continue;

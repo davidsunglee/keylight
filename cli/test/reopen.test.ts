@@ -140,8 +140,8 @@ describe.serial("keylight step reopen", () => {
       "codex",
       "resume",
       "--approve-for-me",
-      "--add-dir",
-      repo.folder("demo"),
+      "-c",
+      `sandbox_workspace_write.writable_roots=${JSON.stringify([repo.folder("demo")])}`,
       "r1",
       `${REOPENED}\n\nWhy not offsets?`,
     ]);

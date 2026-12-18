@@ -190,7 +190,9 @@ in `reviews/NN-<boundary>/`.
   review's rounds and closed once the review is clean. On a phone, swipe to
   it. Outside Rex it runs headless, one process per round, resuming the same
   conversation. Either way it can read the checkout and Git, and write
-  nothing there.
+  nothing there. A Claude Code reviewer is told to read with one plain
+  command at a time, since Claude Code refuses any call with a part it cannot
+  see is read-only.
 - **Telling the reviewer something.** In a supervised run, ask the
   supervisor to tell the reviewer of a boundary:
   `keylight step tell --task TASK --reviewer phase-3 -- STEP TEXT`. During a

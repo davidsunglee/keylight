@@ -210,7 +210,7 @@ describe("preparing a session", () => {
     ]);
     const resumed = codex.prepare(request({ harness: "codex" }, "interactive", { id: "thread-1" }));
     expect(resumed).toMatchObject({
-      argv: ["codex", "resume", "--approve-for-me", "--add-dir", "/s", "thread-1"],
+      argv: ["codex", "resume", "--approve-for-me", "-c", 'sandbox_workspace_write.writable_roots=["/s"]', "thread-1"],
       id: "thread-1",
     });
     const told = codex.prepare(request({ harness: "codex" }, "interactive", { id: "thread-1", message: "Mind it" }));
@@ -404,8 +404,8 @@ describe("preparing a supervised session", () => {
       "resume",
       "--approve-for-me",
       ...CODEX_HOOKS,
-      "--add-dir",
-      "/s",
+      "-c",
+      'sandbox_workspace_write.writable_roots=["/s"]',
       "t1",
     ]);
   });
@@ -531,7 +531,7 @@ describe.serial("check:harness", () => {
     expect(result.stdout).toContain("ok    codex headless: -m -c --approve-for-me --add-dir  (`codex exec --help`)");
     expect(result.stdout).toContain("ok    codex waking a supervisor: --thread --message  (`codex queue --help`)");
     expect(result.stdout).toContain(
-      "ok    codex reopened with a message: -m -c --approve-for-me --add-dir  (`codex resume --help`)",
+      "ok    codex reopened with a message: -m -c --approve-for-me  (`codex resume --help`)",
     );
     expect(result.stdout).toContain(
       "ok    codex supervised pr step, default permissions: --approve-for-me -c --add-dir  (`codex --help`)",

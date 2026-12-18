@@ -125,6 +125,7 @@ describe("a numbered round", () => {
     );
     expect(prompt(launch!)).toContain(`Base commit: ${fx.base}`);
     expect(prompt(launch!)).toContain(`Review prompt: ${path}`);
+    expect(prompt(launch!)).not.toContain("Bash call");
     expect(launch!.argv).not.toContain("resume");
 
     fx.commit("sample.txt", "upper bound: 11\nrequired: 11\n", "raise the bound");
@@ -158,6 +159,8 @@ describe("a numbered round", () => {
     const session = argv[argv.indexOf("--session-id") + 1]!;
     expect(argv.slice(0, 1)).toEqual(["-p"]);
     expect(argv[1]).toStartWith(`Read ${fx.claudeReviewSkill}/SKILL.md and follow it as the code-review skill.\n`);
+    const shellRule = "Read Git and files with one simple read-only command per Bash call";
+    expect(argv[1]).toContain(shellRule);
     expect(argv.slice(2, 4)).toEqual(["--output-format", "json"]);
     expect(JSON.parse(argv[argv.indexOf("--json-schema") + 1]!)).toEqual(
       JSON.parse(readFileSync(join(SKILL, "findings-schema.json"), "utf8")),
@@ -180,6 +183,8 @@ describe("a numbered round", () => {
     const resumed = fx.launches()[1]!.argv;
     expect(resumed.slice(resumed.indexOf("--resume"), resumed.indexOf("--resume") + 2)).toEqual(["--resume", session]);
     expect(resumed).not.toContain("--session-id");
+    expect(resumed[1]).toStartWith("The prior findings were remediated in:");
+    expect(resumed[1]).toContain(shellRule);
   }, 30000);
 
   test("the reviewer inherits nothing naming the caller's session or pane", async () => {
@@ -681,6 +686,27 @@ describe("headless providers", () => {
       problem: "quota",
     });
     expect(HEADLESS.codex.read(thread, " ")).toEqual({ conversation: "t", problem: "Codex wrote no final message" });
+  });
+
+  test("a Codex error that a later completed turn follows was a reconnect, and leaves the answer standing", () => {
+    const events = [
+      { type: "thread.started", thread_id: "t" },
+      { type: "turn.started" },
+      { type: "error", message: "Reconnecting... 4/5 (stream disconnected before completion: Request blocked.)" },
+      { type: "error", message: "Reconnecting... 5/5 (stream disconnected before completion: Request blocked.)" },
+      { type: "item.completed", item: { id: "item_26", type: "agent_message", text: "{}" } },
+      { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } },
+    ];
+    const log = events.map((event) => JSON.stringify(event)).join("\n");
+    expect(HEADLESS.codex.read(log, '{"verdict":"clean"}')).toEqual({
+      conversation: "t",
+      result: '{"verdict":"clean"}',
+    });
+
+    const failedAfter = `${log}\n{"type":"error","message":"stream lost"}`;
+    expect(HEADLESS.codex.read(failedAfter, "{}")).toMatchObject({ problem: "stream lost" });
+    const failedTurn = `${JSON.stringify(events[0])}\n{"type":"turn.failed","error":{"message":"quota"}}\n${JSON.stringify(events[5])}`;
+    expect(HEADLESS.codex.read(failedTurn, "{}")).toMatchObject({ problem: "quota" });
   });
 
   test("a conversation is found only where its harness keeps it, by an id that cannot widen the search", () => {
