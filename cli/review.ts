@@ -5,7 +5,7 @@
 // drives the round and this command reserves it and waits.
 
 import { join } from "node:path";
-import type { Review, ReviewerObservation, ReviewsByBoundary } from "../plugin/skills/review-loop/scripts/contracts";
+import type { Review, ReviewsByBoundary } from "../plugin/skills/review-loop/scripts/contracts";
 import { type RoundArgs, roundDriver, runRound } from "../plugin/skills/review-loop/scripts/round-command";
 import { TaskError } from "./errors";
 import { readReviewContext } from "./evidence";
@@ -54,8 +54,8 @@ type StepReviews = ReturnType<TaskStep["reviews"]>;
 /** A workflow reviewer's hooks report to the review's own log in the task, through keylight, under the task's lock. */
 const workflowObservations = (reviews: StepReviews) => ({
   destination: () => ({ command: REVIEW_EVENT_COMMAND, context: reviews.destination }),
-  read: (review: Review) => reviews.observations(review),
-  record: (review: Review, observation: ReviewerObservation) => reviews.record(review, observation),
+  read: reviews.observations,
+  record: reviews.record,
 });
 
 /** Whether the runner still has work on a review: a round to launch or follow, or a clean reviewer's pane to close. */
@@ -75,7 +75,7 @@ function needsDriving(review: Review | undefined): review is Review {
  */
 export function reviewDriver(step: TaskStep, pane: string | undefined, env: Record<string, string | undefined>) {
   const underWay = new Set<string>();
-  let bound: { occurrence: string; drive: (review: Review) => Promise<unknown>; reviews: StepReviews } | undefined;
+  let bound: { occurrence: string; drive: ReturnType<typeof roundDriver>; reviews: StepReviews } | undefined;
   return (occurrence: string, reviews: ReviewsByBoundary | undefined) => {
     const due = Object.values(reviews ?? {}).filter(needsDriving);
     if (!due.length) return;
@@ -84,7 +84,7 @@ export function reviewDriver(step: TaskStep, pane: string | undefined, env: Reco
       const host = { checkout: stepReviews.checkout, env, pane, observations: workflowObservations(stepReviews) };
       bound = {
         occurrence,
-        drive: roundDriver(host, stepReviews.lifecycle, stepReviews.steering),
+        drive: roundDriver(host, stepReviews.lifecycle, { steering: stepReviews.steering }),
         reviews: stepReviews,
       };
     }
@@ -95,16 +95,16 @@ export function reviewDriver(step: TaskStep, pane: string | undefined, env: Reco
       underWay.add(key);
       void drive(review)
         .then((outcome) => {
-          const stopped = outcome as { problem?: string; lost?: true; published?: string };
+          if ("waiting" in outcome) return;
           const { reviewNumber, boundary, current } = review;
-          if (stopped.problem && !stopped.lost)
+          if ("problem" in outcome && !("lost" in outcome))
             bindings.lifecycle.noteProblem({
               boundary,
               reviewNumber,
               requestId: current.requestId,
-              problem: stopped.problem,
+              problem: outcome.problem,
             });
-          if (stopped.published || stopped.problem) bindings.release(review);
+          bindings.release(review);
         })
         .catch((error) => console.error(`keylight: review ${review.reviewNumber} of ${review.boundary}: ${error}`))
         .finally(() => underWay.delete(key));

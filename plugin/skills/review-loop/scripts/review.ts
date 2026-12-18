@@ -101,9 +101,9 @@ async function main(argv: string[]): Promise<number> {
     console.log(USAGE);
     return 0;
   }
+  if (values["next-prompt"] === undefined && process.env[WORKFLOW_CONTEXT]) return forward(argv);
   const checkout = checkoutRoot(process.cwd(), process.env);
   if (values["next-prompt"] !== undefined) return nextPrompt(values["next-prompt"], values.folder, checkout);
-  if (process.env[WORKFLOW_CONTEXT]) return forward(argv);
   if (!checkout) return fail("Run the review from inside the Git checkout under review.", USAGE_ERROR);
   const code = await runRound(values, {
     checkout,

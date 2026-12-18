@@ -30,14 +30,10 @@ export function noteReceipt(stored: TellHistory, ref: string, receipt: TellRecei
   Object.assign(attempt, receipt);
 }
 
-export interface Tell {
+export interface Tell extends TellRecipient {
   id: string;
   at: string;
   text: string;
-  step: string;
-  occurrence: string;
-  /** The numbered review whose reviewer it is for; absent for the step's session. */
-  reviewNumber?: number;
   /** The busy turn it was accepted during, as the harness names it. Only a hook in that turn passes it on. */
   target?: string;
 }
@@ -54,7 +50,7 @@ export interface RecordedDecision {
   following?: true;
 }
 
-export interface TellAttempt extends Partial<TellReceipt> {
+export interface TellAttempt extends TellRecipient, Partial<TellReceipt> {
   ref: string;
   /** When a hook claimed it, for a mid-turn tell, or when it was claimed for a reviewer's prompt. */
   at?: string;
@@ -63,10 +59,6 @@ export interface TellAttempt extends Partial<TellReceipt> {
   /** The busy turn a mid-turn tell was passed into, which its acknowledgement must still find open, unless a reviewer acknowledges it in a later turn once this one ended. */
   target?: string;
   acknowledgedAt?: string;
-  step: string;
-  occurrence: string;
-  /** The numbered review whose reviewer it went to, in that reviewer's launch and conversation; absent for the step's session. */
-  reviewNumber?: number;
   /** The round's request the reviewer was told to answer, with its findings file. */
   request?: string;
   launch: string;
@@ -490,19 +482,22 @@ export function submissionDigest(message: string) {
 }
 
 /**
- * The tells the recipient's next attempt carries, with a fresh reference:
- * those of the earliest authorized resend, else every unclaimed one. Nothing
- * while an attempt is active or nothing waits. Marks the resend as replaced.
+ * Claims the earliest authorized resend or the unclaimed tells for one
+ * prompt. A queued batch waits while another attempt is active.
  */
-export function takeWaitingTells(stored: TellHistory, recipient: TellRecipient) {
+export function claimPrompt(stored: TellHistory, recipient: TellRecipient, launch: string, session: string) {
   const progress = recipientTellState(stored, recipient);
-  if (!progress.queuedTell || progress.activeAttempt) return;
+  if (!progress.queuedTell) return;
+  if (progress.activeAttempt) return "waiting" as const;
   const resent = unsettledAttempts(stored, recipient).find(awaitingResend);
   const authorization = resent && awaitingResend(resent);
   const waiting = resent ? attemptTells(stored, resent) : unclaimedTells(stored, recipient);
   const ref = newAttemptRef(stored, waiting);
   if (authorization) authorization.resendRef = ref;
-  return { ref, waiting };
+  const attempt: TellAttempt = { ref, ...recipient, launch, session, tells: waiting.map((tell) => tell.id) };
+  stored.tellAttempts ??= [];
+  stored.tellAttempts.push(attempt);
+  return { attempt, words: waiting.map((tell) => tell.text) };
 }
 
 /**
@@ -512,23 +507,12 @@ export function takeWaitingTells(stored: TellHistory, recipient: TellRecipient) 
  */
 export function claimWaitingTells(stored: TellHistory, target: LiveTellTarget, resume?: { after: string }) {
   const { step, occurrence, launch, session } = target;
-  const taken = takeWaitingTells(stored, { step, occurrence });
-  if (!taken) return;
-  const { ref, waiting } = taken;
-  const marked = tellMessage(
-    ref,
-    waiting.map((tell) => tell.text),
-  );
+  const claimed = claimPrompt(stored, { step, occurrence }, launch, session);
+  if (!claimed || claimed === "waiting") return;
+  const { attempt, words } = claimed;
+  const { ref } = attempt;
+  const marked = tellMessage(ref, words);
   const message = resume ? [marked, resume.after].join("\n\n") : marked;
-  stored.tellAttempts ??= [];
-  stored.tellAttempts.push({
-    ref,
-    step,
-    occurrence,
-    launch,
-    session,
-    tells: waiting.map((tell) => tell.id),
-    ...(resume && { resumeDigest: submissionDigest(message) }),
-  });
+  if (resume) attempt.resumeDigest = submissionDigest(message);
   return { ref, marked, message };
 }

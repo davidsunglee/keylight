@@ -193,6 +193,34 @@ export type SteeringObstacle = { unreached: true } | { awaiting: string };
 /** What steering stands in the way of accepting `staged`, judged in the same locked change; nothing once none does. */
 export type SteeringCheck = (review: Review, staged: StagedFindings) => SteeringObstacle | undefined;
 
+/** The person's tells claimed for a native reviewer's next prompt, and the line that gives it. */
+export interface Steered {
+  ref: string;
+  line: string;
+  words: string[];
+}
+
+/** A prompt to a native reviewer's conversation, which can carry the tells waiting for it. */
+export interface SteeringPrompt {
+  launchId: string;
+  /** The conversation the prompt reaches, by the id its hooks report. */
+  session: string;
+}
+
+/**
+ * The person's tells for a native reviewer, as a host that supervises the
+ * review keeps them: claimed under the host's lock into the prompt that
+ * carries them, the claim refused once the review moved on.
+ */
+export interface Steering {
+  /** Whether tells wait for the reviewer, as the host last read them. */
+  waiting(review: Review): boolean;
+  /** The tells waiting for the reviewer, claimed into the prompt `line` makes for them; "waiting" while an earlier attempt is unsettled. */
+  claim(review: Review, to: SteeringPrompt, line: (ref: string) => string): Steered | "waiting" | undefined;
+  /** What the harness made of the prompt that carried the claimed tells. */
+  received(ref: string, receipt: { receipt: "queued" | "failed"; problem?: string }): void;
+}
+
 /** Commits one decision about the reviews, under whatever lock its store holds. */
 export interface ReviewStore {
   change<T>(apply: (reviews: ReviewsByBoundary, steering?: SteeringCheck) => T): T;
