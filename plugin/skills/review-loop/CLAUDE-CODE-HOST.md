@@ -8,7 +8,7 @@ Run step 2's round command from the worktree through the Bash tool with `run_in_
 
 ## Dispatch the remediator
 
-Dispatch one general-purpose sub-agent with [`REMEDIATOR.md`](REMEDIATOR.md) as its brief, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes. After the brief's path, its prompt contains only:
+Dispatch one general-purpose subagent with [`REMEDIATOR.md`](REMEDIATOR.md) as its brief, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes. After the brief's path, its prompt contains only:
 
 - the absolute worktree path
 - the absolute `findings.json` path

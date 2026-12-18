@@ -12,7 +12,7 @@ The round has returned only when the shell tool reports a terminal exit. The las
 
 ## Dispatch the remediator
 
-Spawn one general-purpose write-capable sub-agent with [`REMEDIATOR.md`](REMEDIATOR.md) as its brief, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes. After the brief's path, its task contains only:
+Spawn one general-purpose write-capable subagent with [`REMEDIATOR.md`](REMEDIATOR.md) as its brief, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes. After the brief's path, its task contains only:
 
 - the absolute worktree path
 - the absolute `findings.json` path

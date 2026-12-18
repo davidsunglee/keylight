@@ -26,7 +26,7 @@ You are creating a phased implementation plan based on research findings and des
    - Read all files in the task folder except research questions documents
    - Read relevant files mentioned in the task files
 
-3. **Dispatch sub-agents for follow-up research if necessary**, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes:
+3. **Dispatch subagents for follow-up research if necessary**, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes:
 
    - **codebase-locator**: Find additional files if needed
    - **codebase-analyzer**: Deep-dive on specific implementations

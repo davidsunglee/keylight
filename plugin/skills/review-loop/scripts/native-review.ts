@@ -2,7 +2,7 @@
 // write only in a private directory of its launch. Its own hooks capture the
 // findings it writes there at the moment a top-level write lands, and the
 // round finishes once a top-level turn ends after that write with no
-// background work left. A sub-agent's write, an earlier request's file or a
+// background work left. A subagent's write, an earlier request's file or a
 // later overwrite cannot supply the result. A supervisor's tells reach it in
 // the prompts it is given, or from its hooks during a turn, and it
 // acknowledges one by writing a file there too.
@@ -304,7 +304,7 @@ export function capturedFindings(review: Review, launchId: string, sha256: strin
 export function submissionInstructions(writable: string, request: string, schema: string): string {
   return [
     `When you have your findings, write them as one JSON document matching the schema in ${schema} to ${findingsPath(writable, request)}, in a single write with your file-writing tool, then end your turn.`,
-    `Write nothing anywhere else. ${writable} is the only place you can write, and only your own write there counts, not a sub-agent's.`,
+    `Write nothing anywhere else. ${writable} is the only place you can write, and only your own write there counts, not a subagent's.`,
   ].join("\n");
 }
 

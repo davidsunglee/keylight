@@ -39,7 +39,7 @@ import {
 const dim = (text: string) => (process.stdout.isTTY ? `\x1b[2m${text}\x1b[0m` : text);
 
 /**
- * How Claude Code opens a prompt it writes itself, when a sub-agent or a
+ * How Claude Code opens a prompt it writes itself, when a subagent or a
  * background command returns. Nothing documents these, so a message they miss
  * reads as the person's for tracking the session's turn.
  */
@@ -47,7 +47,7 @@ const CLAUDE_WRITES = ["<task-notification>", "<agent-message "];
 
 const readClaudeHook = hookReader(
   (prompt) => (CLAUDE_WRITES.some((opening) => prompt.startsWith(opening)) ? "harness" : "person"),
-  // Lists each sub-agent and background command still running when the main agent's turn ends.
+  // Lists each subagent and background command still running when the main agent's turn ends.
   ({ background_tasks }) => {
     const tasks: unknown[] = Array.isArray(background_tasks) ? background_tasks : [];
     const agents = tasks.flatMap((task) => {
@@ -66,7 +66,7 @@ export function namingCommand(prompt: string): string[] {
 }
 
 /**
- * Claude Code's own settings for sub-agents. The force flag makes the model
+ * Claude Code's own settings for subagents. The force flag makes the model
  * apply even when the session names another one on a dispatch, so the profile
  * decides, not the session.
  */
@@ -201,7 +201,7 @@ function toolLine(name: string, input: Record<string, unknown>): string {
   return `  ${name}  ${String(detail).split("\n")[0]!.slice(0, 110)}`;
 }
 
-/** Prints what the session itself says and does; its sub-agents' events stay in the log. */
+/** Prints what the session itself says and does; its subagents' events stay in the log. */
 function show(event: StreamEvent) {
   if (event.type !== "assistant" || event.parent_tool_use_id) return;
   for (const block of event.message?.content ?? []) {

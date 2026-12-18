@@ -71,7 +71,7 @@ const CLAUDE_NATIVE_TOOLS = `${CLAUDE_TOOLS},Write`;
  * `git diff --output=<file>`, which writes.
  */
 const CLAUDE_SHELL_RULE =
-  "Read Git and files with one simple read-only command per Bash call, run from the checkout you start in: no `cd`, no `git -C`, and no chaining with `&&` or `;`. A call with any part that is not plainly read-only is refused whole. Give every sub-agent you start this rule.";
+  "Read Git and files with one simple read-only command per Bash call, run from the checkout you start in: no `cd`, no `git -C`, and no chaining with `&&` or `;`. A call with any part that is not plainly read-only is refused whole. Give every subagent you start this rule.";
 
 const CODEX_HOOK_TIMEOUT_S = 30;
 /** How often a native reviewer's pane is asked about while its hooks report nothing new. */
@@ -89,7 +89,7 @@ const CLAUDE_MANAGED: Partial<Record<NodeJS.Platform, string[]>> = {
 
 /**
  * Variables naming the session or pane the caller runs in, or its own effort
- * and sub-agent settings. A harness reads some of them as its own, and Claude
+ * and subagent settings. A harness reads some of them as its own, and Claude
  * Code refuses to start inside a session it detects.
  */
 const CALLER_VARS = new RegExp(

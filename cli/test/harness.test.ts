@@ -301,7 +301,7 @@ describe("preparing a session", () => {
     expect(argv.slice(1, -1)).toEqual(["--approve-for-me", "--add-dir", "/s", ...args]);
   });
 
-  test("only Claude Code takes sub-agent settings, and only then does the label name them", () => {
+  test("only Claude Code takes subagent settings, and only then does the label name them", () => {
     const subagents = { model: "haiku", effort: "low" };
     expect(HARNESSES.claude.prepare(request({ harness: "claude", subagents }, "headless"))).toMatchObject({
       env: {
@@ -309,7 +309,7 @@ describe("preparing a session", () => {
         CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
         CLAUDE_CODE_SUBAGENT_EFFORT: "low",
       },
-      label: "claude · headless · sub-agents haiku · low",
+      label: "claude · headless · subagents haiku · low",
     });
     expect(
       HARNESSES.claude.prepare(request({ harness: "claude", subagents: { effort: "max" } }, "headless")).env,

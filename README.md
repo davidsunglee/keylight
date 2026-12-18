@@ -17,7 +17,7 @@ keylight/
     ├── .claude-plugin/  .codex-plugin/   # one manifest per tool
     ├── LICENSE, NOTICE  # the skills derive from HumanLayer's Apache-2.0 plugin
     └── skills/          # workflow skills, one directory per skill
-        ├── keylight/   # shared: task-folder conventions, sub-agent briefs,
+        ├── keylight/   # shared: task-folder conventions, subagent briefs,
         │               # HTML artifact template; also the overview skill
         ├── show-me/    # visual conventions, used by other skills and on its own
         ├── create-*/   # one per document kind, each with its template and final answer
@@ -162,7 +162,7 @@ Run it in a Rex tab per task: `rex run -- keylight task run`.
 ### Reviews inside implementation
 
 Each implementation step reviews its own work with `review-loop`: a
-reviewer reviews the committed change against a review prompt, a sub-agent
+reviewer reviews the committed change against a review prompt, a subagent
 in the implementing session remediates, and the rounds repeat until the
 review is clean. A **review** is numbered by its prompt in the task folder's
 `reviews/` and covers one **boundary**, such as `implementation` or
@@ -361,8 +361,8 @@ with `--profile` when starting or continuing a task.
 | Reviewer of implementation | Codex · gpt-6.1-sol | Claude Code · Opus |
 
 Both profiles use high effort for every session. The `claude` profile also
-sets Sonnet at high effort for sub-agents in research questions and research.
-The `codex` profile runs every session in Codex. Its research sub-agents
+sets Sonnet at high effort for subagents in research questions and research.
+The `codex` profile runs every session in Codex. Its research subagents
 inherit the session's model and effort unless you override them in Codex or
 request a different assignment.
 
@@ -438,7 +438,7 @@ workflows:
   and ordered steps. A step can name any installed skill.
 - Defaults, step definitions and profile entries merge field by field.
   `args` and `subagents` each replace the whole field. `subagents` sets
-  the model and effort for sub-agents in Claude Code.
+  the model and effort for subagents in Claude Code.
 - A new profile names its `harness`. A step can select a different one.
   Keylight applies the selected harness's `harness-defaults`, then the
   profile's entry for the step. A personal step setting therefore wins
@@ -557,7 +557,7 @@ against the same file, so design and review share one source.
 | Worktree | `setup-worktree` |
 | Implementation | `implement-outline` (runs `review-loop` on the phases the outline marks for review) |
 | Implementation, direct | `implement-decisions` (from a decisions document, then runs `review-loop` on the whole) |
-| Review, inside implementation or on its own | `review-loop` (a reviewer reviews, a sub-agent fixes, until clean) |
+| Review, inside implementation or on its own | `review-loop` (a reviewer reviews, a subagent fixes, until clean) |
 | Pull request | `open-pr` |
 | The whole workflow, from one session | `run` |
 
@@ -574,13 +574,13 @@ reviewer finds `code-review` in Claude Code's own `skills` folder.
 **One definition, referenced.** Anything two skills need lives once and is
 reached by a relative link: `../keylight/TASKS.md` (task folders, document
 naming, formatting rules), `../keylight/SUBAGENTS.md` and `../keylight/agents/`
-(sub-agent briefs), `../keylight/HTML-ARTIFACTS.md` (HTML pages and their
+(subagent briefs), `../keylight/HTML-ARTIFACTS.md` (HTML pages and their
 template), `../show-me/SKILL.md` (visual conventions). An `iterate-` skill
 reuses its `create-` skill's final answer. The links resolve because the
 plugin keeps the skills as sibling directories.
 
-**Sub-agents are briefs, not named agents.** A skill dispatches a
-general-purpose sub-agent and tells it to read a brief by path. Nothing is
+**Subagents are briefs, not named agents.** A skill dispatches a
+general-purpose subagent and tells it to read a brief by path. Nothing is
 registered with Claude Code or Codex, and the same brief works in both.
 
 ### Install

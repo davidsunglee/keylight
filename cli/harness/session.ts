@@ -33,7 +33,7 @@ export interface PreparedSession {
   env: Record<string, string>;
   /** Known before launch only when Claude Code is given one or a session is resumed. Codex names its own. */
   id?: string;
-  /** How the session is launched, e.g. `claude · opus · headless · sub-agents haiku`. */
+  /** How the session is launched, e.g. `claude · opus · headless · subagents haiku`. */
   label: string;
   /** Takes no input and exits at the end of its turn (`claude -p`, `codex exec`). */
   oneShot: boolean;
@@ -132,7 +132,7 @@ export function sessionLabel({
 }: Pick<SessionRequest, "launch" | "mode" | "resume" | "supervised">): string {
   const parts = [launch.harness, launch.model, launch.effort, supervised && mode === "headless" ? "autonomous" : mode];
   if (launch.harness === "claude" && (launch.subagents?.model || launch.subagents?.effort))
-    parts.push(`sub-agents ${[launch.subagents?.model, launch.subagents?.effort].filter(Boolean).join(" · ")}`);
+    parts.push(`subagents ${[launch.subagents?.model, launch.subagents?.effort].filter(Boolean).join(" · ")}`);
   if (resume) parts.push("resuming");
   return parts.filter(Boolean).join(" · ");
 }

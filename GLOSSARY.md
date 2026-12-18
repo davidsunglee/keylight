@@ -185,7 +185,7 @@ A named point inside a step where the skill fetches a message to act on.
 A file of text a person always wants delivered, either with a step's opening message or at one of its gates.
 
 **Brief**:
-The instructions a sub-agent is told to read by path.
+The instructions a subagent is told to read by path.
 _Avoid_: agent definition
 
 ## Documents

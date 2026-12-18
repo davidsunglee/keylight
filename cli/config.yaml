@@ -117,7 +117,7 @@ steps:
 #                for every step, including pr
 #   args         extra harness arguments; Codex permission options belong in
 #                the Keylight permissions field
-#   subagents    { model, effort } for the sub-agents the session dispatches
+#   subagents    { model, effort } for the subagents the session dispatches
 #                (claude only; overrides any model the session would pick)
 #
 # A profile's reviewer reviews the work of its implementation steps, the steps

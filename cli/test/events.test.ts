@@ -168,7 +168,7 @@ describe("hook payloads recorded from live sessions", () => {
     return observed as Record<string, unknown>;
   };
 
-  test("a Claude Code prompt is the person's unless the harness wrote it for a returning sub-agent or command", () => {
+  test("a Claude Code prompt is the person's unless the harness wrote it for a returning subagent or command", () => {
     expect(read("claude", "prompt")).toEqual({
       event: "prompt",
       by: "person",
@@ -189,7 +189,7 @@ describe("hook payloads recorded from live sessions", () => {
     });
   });
 
-  test("a Claude Code turn end counts the sub-agents and background commands still running, naming the sub-agents", () => {
+  test("a Claude Code turn end counts the subagents and background commands still running, naming the subagents", () => {
     expect(read("claude", "turn-end")).toEqual({
       event: "turn-end",
       background: 0,

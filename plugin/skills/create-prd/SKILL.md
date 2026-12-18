@@ -26,7 +26,7 @@ You run the PRD as a guided conversation. You settle the **foundation** - the pr
 
 **Stay in product space.** Only ask product questions - user experience, functionality, and behavior. If you find yourself reaching for database schemas, storage locations, or implementation architecture, note it in a "Deferred to TDD" section and move on.
 
-**Get more context when you need it.** When a decision depends on how the product or codebase actually works, dispatch sub-agents before presenting options: `codebase-locator`, `codebase-analyzer`, `codebase-pattern-finder`, or `web-search-researcher`, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes. Fold any new findings back into the research artifact.
+**Get more context when you need it.** When a decision depends on how the product or codebase actually works, dispatch subagents before presenting options: `codebase-locator`, `codebase-analyzer`, `codebase-pattern-finder`, or `web-search-researcher`, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes. Fold any new findings back into the research artifact.
 
 ---
 
@@ -50,7 +50,7 @@ There is no required upstream artifact. The product context might be a detailed 
 
 ## Design system for mockups
 
-If the work touches UI/UX, your mockups should match the **user's product** - its colors, typography, spacing, and components - not this application. Check the research doc for design-system details first. If none are documented, dispatch a **codebase-analyzer** sub-agent before you build mockups:
+If the work touches UI/UX, your mockups should match the **user's product** - its colors, typography, spacing, and components - not this application. Check the research doc for design-system details first. If none are documented, dispatch a **codebase-analyzer** subagent before you build mockups:
 - What design system or component library is used for $PRODUCT_AREA?
 - Primary colors (with hex codes), typography, spacing, borders, shadows?
 - What theming system exists, if any?
