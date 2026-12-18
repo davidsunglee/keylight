@@ -20,7 +20,14 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { findingsFileName, type Review, type ReviewerObservation, tellBlocks } from "./contracts";
+import {
+  findingsFileName,
+  followSubmissions,
+  type Review,
+  type ReviewerObservation,
+  type SubmissionScope,
+  tellBlocks,
+} from "./contracts";
 import { digest } from "./findings-format";
 import {
   type NativeHarness,
@@ -259,59 +266,22 @@ export type NativeProgress =
   /** `missed` counts the turns that ended, with nothing left running, after the request's prompt arrived and without its findings. */
   | { waiting: string; conversation?: string; missed: number };
 
-/** The submission that counts so far, and the turn whose end can finish it. */
-interface SubmissionLink {
-  sha256: string;
-  turn: string;
-  /** The turn ended with background work, which the next turn picks up. */
-  continued: boolean;
-  broken: boolean;
-}
-
-/** The link after one more observation of the session, or "finished" once a linked turn ends with nothing left running. */
-function followLink(link: SubmissionLink, observation: ReviewerObservation): SubmissionLink | "finished" {
-  if (link.broken) return link;
-  let current = link;
-  if (observation.turn !== link.turn) {
-    if (!link.continued) return { ...link, broken: true };
-    current = { ...link, turn: observation.turn, continued: false };
-  }
-  if (observation.event === "interrupt") return { ...current, broken: true };
-  if (observation.event !== "turn-end") return current;
-  return observation.background === 0 ? "finished" : { ...current, continued: true };
-}
-
 /**
- * Where the launch's work on `request` stands. The session is the one the
- * launch was given, or, for a new Codex conversation, the first its own agent
- * reported. The last top-level submission for the request counts once its
- * turn ends with nothing left running, or once a later turn ends so, when
- * each turn before it ended with background work that the next one picked
- * up. Claude Code reports no interrupt: a turn that begins while the
- * submission's turn has not ended breaks the link just as Codex's does.
- * Every other turn that ends with nothing running, once the request's own
- * prompt has arrived, is missed, whoever started it.
+ * Where the launch's work on `request` stands: the submission that counts,
+ * or else how many turns it missed. Every turn that ends with nothing
+ * running, once the request's own prompt has arrived, is missed, whoever
+ * started it.
  */
-export function nativeProgress(
-  observations: ReviewerObservation[],
-  { launchId, request, conversation }: { launchId: string; request: string; conversation?: string },
-): NativeProgress {
-  const session = conversation ?? observations.find((observation) => observation.launch === launchId)?.session;
-  let link: SubmissionLink | undefined;
-  const ours = observations.filter((observation) => observation.launch === launchId && observation.session === session);
-  for (const observation of ours) {
-    if (observation.event === "submission" && observation.request === request)
-      link = { sha256: observation.sha256, turn: observation.turn, continued: false, broken: false };
-    else if (link) {
-      const next = followLink(link, observation);
-      if (next === "finished") return { submitted: { sha256: link.sha256 }, conversation: session! };
-      link = next;
-    }
-  }
-  const waiting = link?.broken
+export function nativeProgress(observations: ReviewerObservation[], scope: SubmissionScope): NativeProgress {
+  const { session, counted, broken } = followSubmissions(observations, scope);
+  if (counted) return { submitted: { sha256: counted.submission.sha256 }, conversation: session! };
+  const waiting = broken
     ? "The reviewer's turn was interrupted after it wrote its findings. Ask it in its pane to write them again."
     : "The reviewer is working in its pane.";
-  return { waiting, ...(session && { conversation: session }), missed: missedTurns(ours, request) };
+  const ours = observations.filter(
+    (observation) => observation.launch === scope.launchId && observation.session === session,
+  );
+  return { waiting, ...(session && { conversation: session }), missed: missedTurns(ours, scope.request) };
 }
 
 /** The turns that ended with nothing running once the request's own prompt arrived. */

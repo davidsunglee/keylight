@@ -1,5 +1,7 @@
 // Plain values a review's lifecycle reads and writes, shared by every store
-// that keeps them. Each is JSON as it is persisted.
+// that keeps them. Each is JSON as it is persisted. Which submission of a
+// native reviewer counts is read from them here, so the runtime and every
+// host judge the same write.
 
 export type ReviewerHarness = "claude" | "codex";
 
@@ -93,6 +95,68 @@ export type ReviewerObservation = {
   | { event: "tell-continue"; ref: string }
   | { event: "interrupt" }
 );
+
+/** The submission that counts so far, where it is in the log, and the turn whose end can finish it. */
+interface SubmissionLink {
+  index: number;
+  turn: string;
+  /** The turn ended with background work, which the next turn picks up. */
+  continued: boolean;
+  broken: boolean;
+}
+
+/** The link after one more observation of the session, or "finished" once a linked turn ends with nothing left running. */
+function followLink(link: SubmissionLink, observation: ReviewerObservation): SubmissionLink | "finished" {
+  if (link.broken) return link;
+  let current = link;
+  if (observation.turn !== link.turn) {
+    if (!link.continued) return { ...link, broken: true };
+    current = { ...link, turn: observation.turn, continued: false };
+  }
+  if (observation.event === "interrupt") return { ...current, broken: true };
+  if (observation.event !== "turn-end") return current;
+  return observation.background === 0 ? "finished" : { ...current, continued: true };
+}
+
+type Submission = Extract<ReviewerObservation, { event: "submission" }>;
+
+/** Which launch and request a native reviewer's submission answers, and the conversation it was given, if any. */
+export interface SubmissionScope {
+  launchId: string;
+  request: string;
+  conversation?: string;
+}
+
+/**
+ * The launch's submission for `request` that counts, with its place in
+ * `observations`, or whether the last one's link broke. The session is the
+ * one the launch was given, or, for a new Codex conversation, the first its
+ * own agent reported. A top-level submission for the request counts once
+ * its turn ends with nothing left running, or once a later turn ends so,
+ * when each turn before it ended with background work that the next one
+ * picked up; a later submission before then replaces it. Claude Code
+ * reports no interrupt: a turn that begins while the submission's turn has
+ * not ended breaks the link just as Codex's does.
+ */
+export function followSubmissions(
+  observations: ReviewerObservation[],
+  { launchId, request, conversation }: SubmissionScope,
+) {
+  const session = conversation ?? observations.find((observation) => observation.launch === launchId)?.session;
+  let link: SubmissionLink | undefined;
+  for (const [index, observation] of observations.entries()) {
+    if (observation.launch !== launchId || observation.session !== session) continue;
+    if (observation.event === "submission" && observation.request === request)
+      link = { index, turn: observation.turn, continued: false, broken: false };
+    else if (link) {
+      const next = followLink(link, observation);
+      if (next === "finished")
+        return { session, counted: { index: link.index, submission: observations[link.index] as Submission } };
+      link = next;
+    }
+  }
+  return { session, broken: !!link?.broken };
+}
 
 /** The file a native reviewer writes its findings for `request` to, in its launch's private directory. */
 export const findingsFileName = (request: string) => `findings-${request}.json`;

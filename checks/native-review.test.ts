@@ -215,6 +215,52 @@ describe("a native reviewer", () => {
     expect(existsSync(home)).toBe(false);
   }, 30000);
 
+  test("a kept reviewer the person is talking to takes the next round only once its turn ends", async () => {
+    using fx = nativeFixture();
+    fx.plan({ codex: [{ verdict: "findings" }, { verdict: "clean" }] });
+    const prompt = fx.prompt("01-review-prompt-phase-1.md");
+    published(await nativeRound(fx, prompt, 1, CODEX));
+    const { pane, conversation } = reviewOf(prompt);
+    const events = join(reviewPaths(reviewOf(prompt)).dir, "events.jsonl");
+    const personal = { launch: pane!.launchId, session: conversation!, turn: "person" };
+    const observe = (observation: ReviewerObservation) =>
+      writeFileSync(events, `${JSON.stringify({ at: new Date().toISOString(), ...observation })}\n`, { flag: "a" });
+    observe({ ...personal, event: "prompt" });
+
+    fx.commit("sample.txt", "upper bound: 11\nrequired: 11\n", "raise the bound");
+    const store = standaloneStore(dirname(prompt));
+    const lifecycle = reviewLifecycle(store);
+    expect(
+      lifecycle.requestRound({
+        reviewNumber: 1,
+        boundary: "phase-1",
+        prompt,
+        round: 2,
+        requestId: crypto.randomUUID(),
+        reviewer: CODEX,
+        explicit: {},
+        base: resolveBase(fx.checkout, prompt, fx.env),
+      }),
+    ).toMatchObject({ review: expect.anything() });
+    const session = reviewerSession(fx.checkout, fx.env, { pane: CALLER });
+    const pass = () => driveRound(reviewOf(prompt), { lifecycle, session, owner: process.pid });
+    expect(await pass()).toEqual({ waiting: expect.stringContaining("is busy") });
+    expect(fx.rounds()).toHaveLength(1);
+    expect(reviewOf(prompt).current.launch).toBeUndefined();
+
+    observe({ ...personal, event: "turn-end", background: 0 });
+    for (let tries = 0; tries < 200; tries++) {
+      const outcome = await pass();
+      if (!("waiting" in outcome)) {
+        published(outcome);
+        break;
+      }
+      await Bun.sleep(50);
+    }
+    expect(fx.rounds()).toHaveLength(2);
+    expect(fx.launches()).toHaveLength(1);
+  }, 30000);
+
   test("only the reviewer's own write counts, captured as it landed, once its final turn ends", async () => {
     using fx = nativeFixture();
     fx.plan({
