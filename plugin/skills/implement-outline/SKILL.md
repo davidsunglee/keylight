@@ -109,6 +109,8 @@ Mark the phase title ✅ and tick the phase in the Implementation Overview, then
 
 Run `keylight task status` first. This step's `reviews` list each review it started, by boundary, with its number, round and state; the list includes fix reviews and any review the user asked for.
 
+Settle the listed reviews before choosing a phase. A review is finished when its state is `clean`. Continue every unfinished one, whichever phase it covers, with its prompt, the file in `reviews/` numbered as the review, at its listed round, or the next once that round's findings are remediated.
+
 A phase already marked ✅ whose Review says Yes needs a `phase-N` entry there too. Without one, such as a phase reviewed before Keylight recorded reviews, it holds the step back: review it now as step 3 does, with a new prompt at the path `keylight task next review-prompt phase-N` prints, its starting commit as `base`, and the range ending at the next phase's starting commit.
 
 Then pick up at the first phase whose title has no ✅. That phase may be partly done, so work out how far it got and continue from that step:
@@ -116,7 +118,7 @@ Then pick up at the first phase whose title has no ✅. That phase may be partly
 - no starting commit under its title: it has not begun
 - unchecked automated checkboxes: the implementer did not finish, so dispatch it again
 - `git status --short` lists changes: it is implemented and not yet committed
-- otherwise it is committed. Where it gets a review, the `reviews` list shows how far that went. No `phase-N` entry means the review has not started, and it is finished when its state is `clean`. Continue an unfinished one with its prompt, the file in `reviews/` numbered as the review, at its listed round, or the next once that round's findings are remediated.
+- otherwise it is committed. Where it gets a review, the `reviews` list shows how far that went: no `phase-N` entry means the review has not started.
 
 ### Handling Issues
 
