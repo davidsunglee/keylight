@@ -106,7 +106,9 @@ export class StepContext {
   missingEvidence(step: Step, reviews: ReviewsByBoundary | undefined): string | null {
     const { folder, settings, record } = this;
     const { task } = this.owner;
-    return missingEvidence(this.name, step, { task, folder, settings, record }, stepCwd(step, record), reviews);
+    const { reviewPolicy } = this.configured();
+    const checked = { name: this.name, step, reviewPolicy };
+    return missingEvidence(checked, { task, folder, settings, record }, stepCwd(step, record), reviews);
   }
 
   /**

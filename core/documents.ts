@@ -71,9 +71,49 @@ export function nextDocumentName(names: readonly string[], kind: string, slug: s
   return `${String(Math.max(0, ...numbers) + 1).padStart(2, "0")}-${kind}-${slug}.md`;
 }
 
-export function phaseProgress(document: string): { total: number; done: number } {
+/**
+ * What a phase's `Review` section decides, by the word its text starts with:
+ * missing without such a section, and ambiguous with several, or one that
+ * starts with neither Yes nor No.
+ */
+export type PhaseReview = "yes" | "no" | "missing" | "ambiguous";
+
+export interface Phase {
+  number: number;
+  done: boolean;
+  review: PhaseReview;
+}
+
+const PHASE_HEADING = /^(#{2,4})\s+(?:✅\s*)?Phase\s+(\d+)/;
+const HEADING = /^(#{1,6})\s+(.*?)\s*$/;
+
+function reviewDecision(lines: string[]): PhaseReview {
+  const sections = lines.flatMap((line, at) => (/^#{1,6}\s+Review\s*$/i.test(line) ? [at] : []));
+  if (!sections.length) return "missing";
+  if (sections.length > 1) return "ambiguous";
+  const first = lines.slice(sections[0]! + 1).find((line) => line.trim());
+  const word = first && /^[*_]*(yes|no)\b/i.exec(first.trim())?.[1];
+  return word ? (word.toLowerCase() as "yes" | "no") : "ambiguous";
+}
+
+/** A document's phases in order, each with its number, its ✅ mark and its review decision. */
+export function phaseProgress(document: string): { total: number; done: number; phases: Phase[] } {
   // A heading shown inside a code block is an example, not a phase.
   const text = document.replace(/^(`{3,}|~{3,}).*\n[\s\S]*?^\1.*$/gm, "");
-  const headings = text.match(/^#{2,4}\s+(?:✅\s*)?Phase\s+\d+.*$/gm) ?? [];
-  return { total: headings.length, done: headings.filter((h) => h.includes("✅")).length };
+  const phases: Phase[] = [];
+  let section: { level: number; phase: Omit<Phase, "review">; lines: string[] } | undefined;
+  const close = () => {
+    if (section) phases.push({ ...section.phase, review: reviewDecision(section.lines) });
+    section = undefined;
+  };
+  for (const line of text.split("\n")) {
+    const phase = PHASE_HEADING.exec(line);
+    const heading = HEADING.exec(line);
+    if (phase || (section && heading && heading[1]!.length <= section.level)) close();
+    if (phase)
+      section = { level: phase[1]!.length, phase: { number: Number(phase[2]), done: line.includes("✅") }, lines: [] };
+    else section?.lines.push(line);
+  }
+  close();
+  return { total: phases.length, done: phases.filter((phase) => phase.done).length, phases };
 }

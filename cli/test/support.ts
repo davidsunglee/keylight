@@ -102,6 +102,18 @@ function copyRepository(to: string) {
   cpSync(template, to, { recursive: true });
 }
 
+/**
+ * A structure outline in `folder` whose phases are all marked done, each
+ * deciding against a review unless `reviewed` lists its number, so an
+ * outline implementation's evidence turns on the reviews it started.
+ */
+export function finishedOutline(folder: string, phases = 1, reviewed: number[] = []) {
+  const phase = (n: number) =>
+    `## ✅ Phase ${n}: Part ${n}\n\n#### Review\n\n${reviewed.includes(n) ? "Yes. It changes behavior." : "No. It only moves code."}\n`;
+  const body = Array.from({ length: phases }, (_, at) => phase(at + 1)).join("\n");
+  writeFileSync(join(folder, "04-structure-outline-demo.md"), `# Outline\n\n${body}`);
+}
+
 export interface StandInViewer extends Disposable {
   port: number;
   /** A sleeping child the viewer reports as its own, so `keylight viewer stop` has a process to end. */

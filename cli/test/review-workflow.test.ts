@@ -13,13 +13,23 @@ import { taskSteps } from "../step-progress";
 import type { StoredProgress } from "../step-progress/stored";
 import type { Launch, Move } from "./fakes/harness";
 import type { ReviewerLaunch } from "./fakes/reviewer";
-import { askForRound, commit, REVIEW_SKILL, reviewScenario, writePrompt } from "./review-scenario";
-import { readRecord, valueAfter, writeRecord } from "./run-support";
+import {
+  askForRound,
+  commit,
+  openImplementation,
+  PROMPT,
+  REVIEW_SKILL,
+  reviewScenario,
+  STEP,
+  writePrompt,
+} from "./review-scenario";
+import { done, readRecord, statusFacts, valueAfter, writeRecord } from "./run-support";
 import {
   appendEvent,
   atTerminal,
   eventually,
   fakeRex,
+  finishedOutline,
   git,
   keylight,
   pipedStdin,
@@ -27,10 +37,7 @@ import {
   spawnKeylight,
 } from "./support";
 
-const STEP = "implement-outline";
-const PROMPT = "01-review-prompt-implementation.md";
 const DONE = { exit: 0 } satisfies Move;
-const RUNNER = "block:runner";
 
 /** The step's reviews as its progress stores them. */
 function storedReviews(repo: Parameters<typeof readRecord>[0]) {
@@ -144,70 +151,103 @@ describe.serial("a manual implementation with a workflow review", () => {
   });
 });
 
-/**
- * Task `demo` with its implementation step open in session "s1" and its
- * worktree at the checkout, the environment of that step's live session, and
- * a commit to review.
- */
-function openImplementation(config = "", profile?: string, context: Record<string, unknown> = {}) {
-  const fx = reviewScenario(config);
-  const base = git(fx.repo.checkout, "rev-parse", "HEAD");
-  writeRecord(
-    fx.repo,
-    { worktree: {}, [STEP]: { status: "open", session: "s1" } },
-    {
-      taskWorktree: { path: fx.repo.checkout, baseCommit: base },
-      ...(profile && { profile }),
-    },
-  );
-  if (context.supervised) {
-    // A supervised step is opened by its runner, which the record names.
-    const record = readRecord(fx.repo);
-    record.takeRunner(RUNNER, () => null);
-    record.openStep(STEP, { harness: "claude", id: "s1" }, { pane: RUNNER });
-  }
-  const occurrence = readRecord(fx.repo).step(STEP)!.occurrence!;
-  const folder = fx.repo.folder("demo");
-  const session = {
-    KEYLIGHT_TASK: "demo",
-    KEYLIGHT_TASK_FOLDER: folder,
-    KEYLIGHT_STEP: STEP,
-    KEYLIGHT_REVIEW_CONTEXT: JSON.stringify({ occurrence, ...context }),
-    REX_SERVER: undefined,
-    REX_BLOCK: undefined,
-    REX_SESSION: undefined,
-    // A native reviewer's private directory goes under the temporary folder, which the fixture removes.
-    TMPDIR: join(fx.repo.outside, "tmp"),
+describe.serial("an implementation's planned reviews", () => {
+  /** Commits a change in the checkout, returning the commit it was made on. */
+  const change = (fx: { repo: { checkout: string } }, text: string) => {
+    const before = git(fx.repo.checkout, "rev-parse", "HEAD");
+    Bun.spawnSync(["sh", "-c", commit("feature.txt", text, text)], { cwd: fx.repo.checkout });
+    return before;
   };
-  mkdirSync(session.TMPDIR, { recursive: true });
-  const env = scopedEnv(session);
-  Bun.spawnSync(["sh", "-c", commit("feature.txt", "first", "add the feature")], { cwd: fx.repo.checkout });
-  const prompt = (name = PROMPT) => {
-    mkdirSync(join(folder, "reviews"), { recursive: true });
-    const path = join(folder, "reviews", name);
-    writeFileSync(path, `---\nbase: ${base}\n---\n\n# Review\n`);
-    return path;
-  };
-  const round = (path: string, n: number, ...choices: string[]) =>
-    keylight("step", "review", "--boundary", "implementation", "--prompt", path, "--round", String(n), ...choices);
-  const evidence = () => {
-    const record = readRecord(fx.repo);
-    const checked = record.progress(STEP).checkEvidence(record.step(STEP)?.occurrence);
-    return "problem" in checked ? checked.problem : "clean";
-  };
-  return {
-    ...fx,
-    folder,
-    occurrence,
-    prompt,
-    round,
-    evidence,
-    [Symbol.dispose]: () => {
-      env[Symbol.dispose]();
-      fx[Symbol.dispose]();
-    },
-  };
-}
+
+  test("a direct implementation needs its whole implementation reviewed, whatever its step is named", async () => {
+    using fx = openImplementation(`steps:\n  ${STEP}:\n    skill: kl:implement-decisions\n`);
+    fx.harness.review({ codex: [{ verdict: "clean" }] });
+    expect(fx.evidence()).toBe("the implementation has no review; review it as boundary implementation");
+
+    expect(await fx.round(fx.prompt(), 1)).toMatchObject({ code: 0 });
+    expect(fx.evidence()).toBe("clean");
+  });
+
+  test("an outline implementation needs a clean review of each phase whose Review says Yes", async () => {
+    using fx = openImplementation();
+    finishedOutline(fx.folder, 2, [2]);
+    fx.harness.review({ codex: [{ verdict: "findings" }, { verdict: "clean" }] });
+    expect(fx.evidence()).toBe("phase 2 has no review, which its Review section asks for");
+
+    const prompt = fx.prompt("01-review-prompt-phase-2.md");
+    expect(await fx.reviewRound("phase-2", prompt, 1)).toMatchObject({ code: 0 });
+    expect(fx.evidence()).toBe("review 1 of phase-2 has findings to remediate from round 1");
+    change(fx, "fixed");
+    expect(await fx.reviewRound("phase-2", prompt, 2)).toMatchObject({ code: 0 });
+    expect(fx.evidence()).toBe("clean");
+  });
+
+  test("a phase whose Review says neither Yes nor No holds the step back by its number", () => {
+    using fx = openImplementation();
+    const outline = join(fx.folder, "04-structure-outline-demo.md");
+    writeFileSync(outline, "## ✅ Phase 1: a\n\n#### Review\n\nNo.\n\n## ✅ Phase 2: b\n\n### Validation\n");
+    expect(fx.evidence()).toBe("phase 2 has no Review section saying Yes or No");
+    writeFileSync(outline, "## ✅ Phase 1: a\n\n#### Review\n\nMaybe later.\n");
+    expect(fx.evidence()).toBe("phase 1's Review does not start with a single Yes or No");
+    writeFileSync(outline, "## ✅ Phase 1: a\n\n#### Review\n\nNo.\n\n## Phase 2: b\n\n#### Review\n\nNo.\n");
+    expect(fx.evidence()).toBe("1 of 2 phases are marked done in 04-structure-outline-demo.md");
+  });
+
+  test("a phase check on a step that implements nothing counts its phases alone", () => {
+    using fx = openImplementation(`steps:\n  ${STEP}:\n    skill: kl:review-loop\n`);
+    finishedOutline(fx.folder, 1, [1]);
+    writeFileSync(join(fx.repo.checkout, "scratch.txt"), "uncommitted\n");
+    expect(fx.evidence()).toBe("clean");
+  });
+
+  test("uncommitted changes in the task worktree hold an implementation back", () => {
+    using fx = openImplementation();
+    writeFileSync(join(fx.repo.checkout, "scratch.txt"), "uncommitted\n");
+    expect(fx.evidence()).toBe(`${fx.repo.checkout} has uncommitted changes`);
+  });
+
+  test("each manual fix of a phase starts a newer review of its boundary, which the step then needs", async () => {
+    using fx = openImplementation();
+    finishedOutline(fx.folder, 1, [1]);
+    fx.harness.review({
+      codex: [{ verdict: "clean" }, { verdict: "clean" }, { verdict: "findings" }, { verdict: "clean" }],
+    });
+    expect(await fx.reviewRound("phase-1", fx.prompt("01-review-prompt-phase-1.md"), 1)).toMatchObject({ code: 0 });
+
+    const first = fx.prompt("02-review-prompt-phase-1-fix.md", change(fx, "first fix"));
+    expect(await fx.reviewRound("phase-1-fix", first, 1)).toMatchObject({ code: 0 });
+    expect(fx.evidence()).toBe("clean");
+
+    const second = fx.prompt("03-review-prompt-phase-1-fix.md", change(fx, "second fix"));
+    expect(await fx.reviewRound("phase-1-fix", second, 1)).toMatchObject({ code: 0 });
+    expect(fx.evidence()).toBe("review 3 of phase-1-fix has findings to remediate from round 1");
+    change(fx, "remediated");
+    expect(await fx.reviewRound("phase-1-fix", second, 2)).toMatchObject({ code: 0 });
+    expect(fx.evidence()).toBe("clean");
+    expect(Object.keys(storedReviews(fx.repo)).sort()).toEqual(["phase-1", "phase-1-fix"]);
+  });
+
+  test("a direct task finished with the former review step stays finished, and an unfinished one goes on to its pull request", async () => {
+    using fx = reviewScenario();
+    writeRecord(fx.repo, done("grill", "worktree", "implement-decisions", "review", "pr"), { workflow: "direct" });
+    expect((await statusFacts()).needs).toBe("demo: the direct workflow is finished.");
+
+    writeRecord(
+      fx.repo,
+      { ...done("grill", "worktree", "implement-decisions"), review: { status: "open" } },
+      {
+        workflow: "direct",
+      },
+    );
+    const unfinished = await statusFacts();
+    expect(unfinished.steps.map(({ step, status }: { step: string; status: string }) => [step, status])).toEqual([
+      ["grill", "done"],
+      ["worktree", "done"],
+      ["implement-decisions", "done"],
+      ["pr", "not started"],
+    ]);
+  });
+});
 
 describe.serial("keylight step review", () => {
   test("keeps the review in the step's progress, which then needs its clean result", async () => {

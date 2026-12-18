@@ -32,6 +32,7 @@ import {
   loadSettings,
   type ResolvedStep,
   type ResolvedWorkflow,
+  type ReviewPolicy,
   resolveWorkflow,
   type Settings,
   SKILLS_DIR,
@@ -100,10 +101,21 @@ function notesMessage(notes: string[]): string | undefined {
   return ["Notes from the user for this step, in the order given:", ...notes.map((note) => `- ${note}`)].join("\n");
 }
 
+/**
+ * What an implementation step's evidence needs of its reviews, told in its
+ * opening message because the step may be named anything and its base
+ * commit is in the task record alone.
+ */
+function reviewsPart(policy: ReviewPolicy, baseCommit: string): string {
+  const started = "every review this session starts must end clean too";
+  return policy === "direct"
+    ? `Keylight finishes this step once the implementation has a clean review under boundary implementation, from the task worktree's base commit ${baseCommit}; ${started}.`
+    : `Keylight finishes this step once every phase of the outline is marked ✅ and each phase whose Review says Yes has a clean review under boundary phase-N; ${started}.`;
+}
+
 /** A new session's opening message after the skill to run. */
 function openingParts(
-  name: string,
-  step: Step,
+  { name, step, reviewPolicy }: ResolvedStep,
   cwd: string,
   config: Config,
   values: Record<string, string>,
@@ -111,6 +123,7 @@ function openingParts(
 ): string[] {
   const parts: string[] = [];
   if (step.prompt) parts.push(fill(step.prompt.trim(), values));
+  if (reviewPolicy) parts.push(reviewsPart(reviewPolicy, values.base_commit!));
   const added = promptFile(name, cwd, config);
   if (added) parts.push(added);
   if (noted) parts.push(noted);
@@ -283,7 +296,7 @@ function sessionRequest(
   mode: RunMode,
   notes: string[],
 ): SessionRequest {
-  const { name, step } = resolved;
+  const { step } = resolved;
   const { record } = ctx;
   const noted = notesMessage(notes);
   if (resume) return mode.request({ ...target, resume: { id: resume, ...(noted && { message: noted }) } }, step);
@@ -295,7 +308,7 @@ function sessionRequest(
     base_commit: record.taskWorktree?.baseCommit ?? "<base commit>",
     skills: SKILLS_DIR,
   };
-  const parts = openingParts(name, step, existsSync(cwd) ? cwd : record.checkout, ctx.config, values, noted);
+  const parts = openingParts(resolved, existsSync(cwd) ? cwd : record.checkout, ctx.config, values, noted);
   return mode.request({ ...target, start: { skill: step.skill!, parts } }, step);
 }
 

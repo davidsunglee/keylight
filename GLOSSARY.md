@@ -62,7 +62,7 @@ A headless step as a supervised run runs it: an ordinary session that advances w
 A session step a person works in, which ends on their answer unless it sets `confirm: false`: a manual run asks for it when they quit the session, and a supervised run once its session delivers the step or they quit it.
 
 **Evidence**:
-What a step must leave behind to count as finished: its document, all its phases marked done, or its check passing. An implementation step's evidence includes its reviews' accepted findings, so a tell that revises a review's round makes earlier evidence stale.
+What a step must leave behind to count as finished: its document, all its phases marked done, or its check passing. An implementation step's evidence also includes a clean task worktree and a clean review of each boundary it plans and of each boundary its session started reviewing, checked against the findings each review accepted, so a tell that revises a review's round makes earlier evidence stale.
 _Avoid_: unmet, requirements
 
 **Profile**:
@@ -204,13 +204,13 @@ _Avoid_: description
 A document saying what one review of the implementation is aimed at; a task's review prompts are kept in its `reviews/` folder, beside the rounds of each review.
 
 **Review**:
-The reviewing of one change against one review prompt, numbered by the prompt's file name prefix. Its first round pins its base commit and reviewer; it keeps one reviewer conversation across its rounds.
+The reviewing of one change against one review prompt, numbered by the prompt's file name prefix. Its first round pins its base commit and reviewer; it keeps one reviewer conversation across its rounds, replaced only when the harness confirms it gone, from a brief the invoking session writes. A workflow review, started by the live session of an implementation step, is kept in the task record as the step's evidence; a standalone review is kept beside its prompt and counts for no step.
 
 **Boundary**:
-The point in the work a review covers, such as `phase-2` or `implementation`, named in lowercase kebab case. A newer review of the same boundary supersedes a finished one.
+The point in the work a review covers, such as `phase-2` or `implementation`, named in lowercase kebab case. A newer review of the same boundary supersedes a finished one. An implementation step plans the boundaries its skill calls for: `implementation` for `kl:implement-decisions`, and `phase-N` for each outline phase whose Review says Yes for `kl:implement-outline`.
 
 **Round**:
-One numbered pass of a review: the reviewer's findings, accepted once and published as the round's `findings.json`, then the remediation they lead to.
+One numbered pass of a review: the reviewer's findings, accepted once and published as the round's `findings.json`, then the remediation they lead to. The invoking session asks for each round by number; asking again for a round returns its accepted findings, joins its reviewer or recovers it, and never starts a second reviewer.
 
 **Native reviewer**:
 A review's reviewer as an interactive session in a Rex pane below the session that asked for the review, kept open across the review's rounds and closed once it is clean. A review begun in Rex keeps one. Its hooks attribute each observation to the reviewer's own top-level turn; they do not guard against forgery by a process running as the same user.
@@ -219,7 +219,7 @@ A review's reviewer as an interactive session in a Rex pane below the session th
 A review's reviewer run as one process per round, for a review begun outside Rex.
 
 **Phase**:
-A numbered section of a structure outline or decisions document, marked ✅ when done.
+A numbered section of a structure outline or decisions document, marked ✅ when done. An outline phase's Review section starts with Yes or No, deciding whether it gets a review.
 
 **Artifact**:
 Any file the viewer serves from the artifact root.

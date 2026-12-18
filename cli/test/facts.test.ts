@@ -64,7 +64,6 @@ describe.serial("keylight task status", () => {
       { step: "grill", status: "done", document: "03-decisions-demo.md" },
       { step: "worktree", status: "done" },
       { step: "implement-decisions", status: "open", document: "03-decisions-demo.md", phases: "1 of 2 done" },
-      { step: "review", status: "not started", launch: "claude · opus · high · headless · sub-agents low" },
       { step: "pr", status: "not started", launch: "claude · opus · high · headless · sub-agents low" },
     ]);
   });
@@ -119,14 +118,14 @@ describe.serial("keylight task status", () => {
     expect(gone.problems).toEqual(['no profile named "old". Known: claude, codex']);
     expect(gone.next).toEqual(["keylight step open", "keylight task run --profile claude"]);
 
-    writeWorkflows(repo, "profiles:\n  claude:\n    steps:\n      review: { harness: gemini }\n");
-    writeRecord(repo, done("grill", "worktree", "implement-decisions"), { workflow: "direct" });
+    writeWorkflows(repo, "profiles:\n  claude:\n    steps:\n      pr: { harness: gemini }\n");
+    writeRecord(repo, done("grill", "worktree"), { workflow: "direct" });
     const wrong = await statusFacts();
-    expect(wrong.steps.slice(3)).toEqual([
-      { step: "review", status: "not started" },
-      { step: "pr", status: "not started", launch: "claude · opus · high · headless" },
+    expect(wrong.steps.slice(2)).toEqual([
+      { step: "implement-decisions", status: "not started", launch: "claude · opus · high · interactive" },
+      { step: "pr", status: "not started" },
     ]);
-    expect(wrong.problems).toEqual(['profile "claude", step "review": harness must be claude or codex, not "gemini"']);
+    expect(wrong.problems).toEqual(['profile "claude", step "pr": harness must be claude or codex, not "gemini"']);
     expect(wrong.next).toEqual(["keylight step open"]);
 
     writeWorkflows(
@@ -134,9 +133,9 @@ describe.serial("keylight task status", () => {
       'profiles:\n  claude:\n    steps:\n      pr: { harness: codex, args: ["--sandbox=read-only"] }\n',
     );
     const conflict = await statusFacts();
-    expect(conflict.needs).toBe("Stopped before review.");
-    expect(conflict.steps.slice(3)).toEqual([
-      { step: "review", status: "not started", launch: "claude · opus · high · headless" },
+    expect(conflict.needs).toBe("Stopped before implement-decisions.");
+    expect(conflict.steps.slice(2)).toEqual([
+      { step: "implement-decisions", status: "not started", launch: "claude · opus · high · interactive" },
       { step: "pr", status: "not started" },
     ]);
     expect(conflict.problems).toEqual([

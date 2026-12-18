@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BUILT_IN_KINDS, documentParser, newestDocuments, nextDocumentName } from "../documents";
+import { BUILT_IN_KINDS, documentParser, newestDocuments, nextDocumentName, phaseProgress } from "../documents";
 
 const KINDS = BUILT_IN_KINDS.map(({ kind }) => kind);
 
@@ -41,5 +41,84 @@ describe("nextDocumentName", () => {
   test("numbered one past the highest number, whatever its kind", () => {
     expect(nextDocumentName([], "tdd", "retry")).toBe("01-tdd-retry.md");
     expect(nextDocumentName(["01-research-x.md", "07-tdd-y.md", "task.md"], "tdd", "z")).toBe("08-tdd-z.md");
+  });
+});
+
+describe("phaseProgress", () => {
+  const outline = [
+    "# Outline",
+    "",
+    "## Implementation Overview",
+    "",
+    "#### Review",
+    "",
+    "No. The overview is not a phase.",
+    "",
+    "## ✅ Phase 1: First",
+    "",
+    "### Validation",
+    "",
+    "#### Review",
+    "",
+    "Yes. It changes behavior.",
+    "",
+    "## Phase 2: Second ✅",
+    "",
+    "#### Review",
+    "",
+    "**No.** It only renames.",
+    "",
+    "```markdown",
+    "## Phase 9: An example",
+    "#### Review",
+    "Yes.",
+    "```",
+    "",
+    "## Phase 3: Third",
+    "",
+    "#### Review",
+    "",
+    "[Yes or no, and why in a few words]",
+    "",
+    "## Phase 4: Fourth",
+    "",
+    "### Validation",
+    "",
+    "## Phase 5: Fifth",
+    "",
+    "#### Review",
+    "",
+    "Yes.",
+    "",
+    "#### Review",
+    "",
+    "No.",
+    "",
+    "## Open Questions",
+    "",
+    "#### Review",
+    "",
+    "Yes. After the last phase, so no phase's.",
+    "",
+  ].join("\n");
+
+  test("each phase's number, mark and the leading Yes or No of its Review, in the same count", () => {
+    const { total, done, phases } = phaseProgress(outline);
+    expect({ total, done }).toEqual({ total: 5, done: 2 });
+    expect(phases).toEqual([
+      { number: 1, done: true, review: "yes" },
+      { number: 2, done: true, review: "no" },
+      { number: 3, done: false, review: "ambiguous" },
+      { number: 4, done: false, review: "missing" },
+      { number: 5, done: false, review: "ambiguous" },
+    ]);
+  });
+
+  test("a decisions document's deeper phases end at the next heading of their level", () => {
+    const decisions = "## Phases\n\n### ✅ Phase 1: a\n\n### Phase 2: b\n\n## Notes\n\n#### Review\n\nYes.\n";
+    expect(phaseProgress(decisions).phases).toEqual([
+      { number: 1, done: true, review: "missing" },
+      { number: 2, done: false, review: "missing" },
+    ]);
   });
 });
