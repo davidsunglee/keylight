@@ -14,7 +14,7 @@ import {
   type StagedFindings,
   type SteeringObstacle,
 } from "../../plugin/skills/review-loop/scripts/contracts";
-import { reviewLifecycle } from "../../plugin/skills/review-loop/scripts/lifecycle";
+import { reviewLifecycle, reviseRequest } from "../../plugin/skills/review-loop/scripts/lifecycle";
 import { TaskError } from "../errors";
 import { stepCwd } from "../evidence";
 import { lendChange, processIsAlive, type RecordedRun, type TaskRecord } from "../record";
@@ -62,8 +62,8 @@ export function stepReviews(ctx: StepContext, occurrence: string, caller?: Revie
   if (!reviewPolicy)
     throw new TaskError(`${name} runs ${step.skill}, which implements nothing a workflow review checks.`);
   const store: ReviewStore = {
-    change<T>(apply: Parameters<ReviewStore["change"]>[0]): T {
-      let decided: { result: T } | undefined;
+    change(apply) {
+      let result!: ReturnType<typeof apply>;
       ctx.change((stored) => {
         const open = stored.steps[name];
         if (open?.status !== "open" || open.occurrence !== occurrence) throw new TaskError(gone);
@@ -71,15 +71,13 @@ export function stepReviews(ctx: StepContext, occurrence: string, caller?: Revie
         const before = JSON.stringify([reviews, stored.tellAttempts]);
         reconcileReviewerAttempts(stored, name, (review) => ctx.reviewObservations(review));
         const session = { step: name, occurrence };
-        decided = {
-          result: apply(reviews, (review, staged) =>
-            steeringObstacle(stored, session, review, staged, ctx.reviewObservations(review)),
-          ) as T,
-        };
+        result = apply(reviews, (review, staged) =>
+          steeringObstacle(stored, session, review, staged, ctx.reviewObservations(review)),
+        );
         if (JSON.stringify([reviews, stored.tellAttempts]) === before) return false;
         stored.reviews = { ...stored.reviews, [name]: reviews };
       });
-      return decided!.result;
+      return result;
     },
   };
   const lifecycle = reviewLifecycle(store);
@@ -202,7 +200,6 @@ export interface ReviewerTellRoute {
   occurrence: string;
   boundary: string;
   reviewNumber: number;
-  round: number;
   launch?: { launchId: string; pane: string; harness: Review["reviewer"]["harness"] };
 }
 
@@ -226,7 +223,6 @@ export function resolveReviewerRoute(ctx: StepContext, boundary: string): Review
     occurrence: current.occurrence,
     boundary,
     reviewNumber: review.reviewNumber,
-    round: review.current.round,
     ...(launch?.pane &&
       !review.current.accepted && {
         launch: { launchId: launch.launchId, pane: launch.pane, harness: review.reviewer.harness },
@@ -256,14 +252,10 @@ export function acceptReviewerTell(ctx: StepContext, route: ReviewerTellRoute, w
   const { name } = ctx;
   const id = crypto.randomUUID();
   ctx.change((stored, run) => {
-    const { step, reviews, review, running } = routedReview(stored, run, name, route);
+    const { step, review, running } = routedReview(stored, run, name, route);
     const session = review.current.launch?.conversation ?? review.conversation;
     const busy = running && session ? openReviewerTurn(ctx.reviewObservations(review), running, session) : undefined;
-    if (!review.current.accepted) {
-      const revision = { ...route, round: review.current.round, requestId: crypto.randomUUID() };
-      const revised = reviewLifecycle({ change: (apply) => apply(reviews) }).reviseRequest(revision);
-      if ("refused" in revised) throw new TaskError(revised.refused);
-    }
+    reviseRequest(review);
     if (processIsAlive(step.checkingAnswer)) step.freshAnswer = true;
     stored.tells ??= [];
     stored.tells.push({
@@ -292,8 +284,7 @@ function routedReview(stored: StoredProgress, run: RecordedRun, name: string, ro
   if (run.openSupervisedStep() !== name || run.runner?.step !== name)
     throw new TaskError(`${name} has no supervised runner to pass its reviewer the person's words.`);
   if (step.answer && step.answer.outcome !== "open") throw new TaskError(`${name} has already been confirmed.`);
-  const reviews = stored.reviews?.[name] ?? {};
-  const review = reviews[route.boundary];
+  const review = stored.reviews?.[name]?.[route.boundary];
   const changed = `Review ${route.reviewNumber} of ${route.boundary} changed. Check its status and try again.`;
   if (review?.reviewNumber !== route.reviewNumber) throw new TaskError(changed);
   const late = lateTell(review);
@@ -301,7 +292,7 @@ function routedReview(stored: StoredProgress, run: RecordedRun, name: string, ro
   const launch = review.current.launch;
   const running = launch?.pane && !review.current.accepted ? launch.launchId : undefined;
   if (running !== route.launch?.launchId) throw new TaskError(changed);
-  return { step, reviews, review, running };
+  return { step, review, running };
 }
 
 /** The step's recorded review whose current launch, or kept pane, is `launch`. */

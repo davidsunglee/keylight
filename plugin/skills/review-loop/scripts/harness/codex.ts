@@ -19,7 +19,6 @@ function failure(event: Record<string, unknown>, recovered: boolean): string | u
 
 /** `codex exec --json` reports its thread as an event and writes the final message to the output file. */
 export const codexHeadless: HeadlessProvider = {
-  program: ["codex", "exec"],
   efforts: ["none", "minimal", "low", "medium", "high", "xhigh"],
   namesConversation: false,
   // Every flag stays on `exec`, ahead of `resume`, whose own option set is narrower.

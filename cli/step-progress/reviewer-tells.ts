@@ -2,17 +2,17 @@
 // claimed into the prompt the runner's driver gives the reviewer, and
 // observed through the review's own log rather than the step's.
 
-import type { Review, ReviewerObservation } from "../../plugin/skills/review-loop/scripts/contracts";
+import type { Review, ReviewerObservation, Steered, Steering } from "../../plugin/skills/review-loop/scripts/contracts";
 import type { StepContext } from "./context";
 import { now, type StoredProgress } from "./stored";
 import { recipientTellState } from "./tell-state";
 import {
+  claimPrompt,
   noteReceipt,
   observeAttempt,
   submissionDigest,
   type TellAttempt,
   type TellObservation,
-  takeWaitingTells,
 } from "./tells";
 
 /** Reads a review's observations, oldest first. */
@@ -100,65 +100,53 @@ export function reconcileReviewerAttempts(stored: StoredProgress, step: string, 
   return changed;
 }
 
-/** Where a prompt to the reviewer goes, as the driver names it. */
-interface SteeringPrompt {
-  launchId: string;
-  session: string;
-  request: string;
-}
-
 /**
  * The tells for the reviewers of the reviews the open `occurrence` started,
  * for the runner's driver: whether any wait, and their claim into the prompt
  * that carries them, refused once the review, its round's request or its
  * launch changed.
  */
-export function reviewerSteering(ctx: StepContext, occurrence: string) {
+export function reviewerSteering(ctx: StepContext, occurrence: string): Steering {
   const { name } = ctx;
   const recipient = (review: Review) => ({ step: name, occurrence, reviewNumber: review.reviewNumber });
   /** Whether the occurrence is still open and the review still on the round's request in the launch the prompt goes to. */
-  const stillPrompting = (stored: StoredProgress, review: Review, to: SteeringPrompt) => {
+  const stillPrompting = (stored: StoredProgress, review: Review, launchId: string) => {
     const open = stored.steps[name];
-    const current = stored.reviews?.[name]?.[review.boundary]?.current;
+    const active = stored.reviews?.[name]?.[review.boundary];
+    const current = active?.current;
     return (
       open?.status === "open" &&
       open.occurrence === occurrence &&
-      stored.reviews?.[name]?.[review.boundary]?.reviewNumber === review.reviewNumber &&
+      active?.reviewNumber === review.reviewNumber &&
       !current?.accepted &&
-      current?.requestId === to.request &&
-      current.launch?.launchId === to.launchId
+      current?.requestId === review.current.requestId &&
+      current.launch?.launchId === launchId
     );
   };
   return {
     waiting: (review: Review) => !!recipientTellState(ctx.progress(), recipient(review)).queuedTell,
 
-    claim(review: Review, to: SteeringPrompt, line: (ref: string) => string) {
-      let steered: { ref: string; line: string; words: string[] } | "waiting" | undefined;
+    claim(review, to, line) {
+      let steered: Steered | "waiting" | undefined;
       ctx.change((stored) => {
-        if (!stillPrompting(stored, review, to)) return false;
+        if (!stillPrompting(stored, review, to.launchId)) return false;
         const reconciled = reconcileReviewerAttempts(stored, name, (each) => ctx.reviewObservations(each));
-        const state = recipientTellState(stored, recipient(review));
-        if (state.activeAttempt) steered = state.queuedTell ? "waiting" : undefined;
-        const taken = !state.activeAttempt && takeWaitingTells(stored, recipient(review));
-        if (!taken) return reconciled;
-        const prompt = line(taken.ref);
-        stored.tellAttempts ??= [];
-        stored.tellAttempts.push({
-          ref: taken.ref,
-          ...recipient(review),
-          request: to.request,
-          launch: to.launchId,
-          session: to.session,
-          tells: taken.waiting.map((tell) => tell.id),
-          at: now(),
-          resumeDigest: submissionDigest(prompt),
-        });
-        steered = { ref: taken.ref, line: prompt, words: taken.waiting.map((tell) => tell.text) };
+        const claimed = claimPrompt(stored, recipient(review), to.launchId, to.session);
+        if (!claimed || claimed === "waiting") {
+          steered = claimed;
+          return reconciled;
+        }
+        const { attempt, words } = claimed;
+        const prompt = line(attempt.ref);
+        attempt.request = review.current.requestId;
+        attempt.at = now();
+        attempt.resumeDigest = submissionDigest(prompt);
+        steered = { ref: attempt.ref, line: prompt, words };
       });
       return steered;
     },
 
-    received(ref: string, receipt: { receipt: "queued" | "failed"; problem?: string }) {
+    received(ref, receipt) {
       ctx.change((stored) => noteReceipt(stored, ref, receipt));
     },
   };

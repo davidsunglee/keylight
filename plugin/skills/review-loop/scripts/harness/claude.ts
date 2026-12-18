@@ -21,7 +21,6 @@ export function claudeConversationArgs(conversation: Conversation): string[] {
 
 /** Print mode answers with one JSON result whose structured output follows the schema. */
 export const claudeHeadless: HeadlessProvider = {
-  program: ["claude"],
   efforts: ["low", "medium", "high", "xhigh", "max"],
   namesConversation: true,
   // The prompt comes first: a flag that takes several values would swallow it.

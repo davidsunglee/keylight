@@ -6,7 +6,6 @@
 import { describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Review } from "../../plugin/skills/review-loop/scripts/contracts";
 import { awaitRound } from "../../plugin/skills/review-loop/scripts/drive-round";
 import { digest } from "../../plugin/skills/review-loop/scripts/findings-format";
 import { acknowledgeAttempt, type LiveTellTarget, passToTurn } from "../step-progress";
@@ -33,6 +32,8 @@ function sessionAck(record: RecordWithSteps, target: LiveTellTarget, ref: string
 }
 
 const midTurnRef = (message: string | undefined) => /Keylight tell attempt ([0-9a-f]{8})/.exec(message ?? "")?.[1];
+
+const reviewer = { launchId: LAUNCH, session: CONVERSATION };
 
 describe("routing tells to two recipients", () => {
   test("each recipient claims only its own tells, in its own busy turn, behind its own unacknowledged attempt", () => {
@@ -102,18 +103,16 @@ describe("routing tells to two recipients", () => {
     using fx = reviewedStep();
     fx.reviewerTurn("r1");
     fx.reviewerEnds("r1");
+    const stale = structuredClone(fx.review());
     fx.tellReviewer("Focus on the parser.");
     const review = fx.review();
-    const to = { launchId: LAUNCH, session: CONVERSATION, request: review.current.requestId };
     expect(fx.reviews.steering.waiting(review)).toBe(true);
-    expect(fx.reviews.steering.claim(review, { ...to, request: "stale" }, (ref) => `prompt ${ref}`)).toBeUndefined();
-    const claimed = fx.reviews.steering.claim(review, to, (ref) => `Read it. It carries tell attempt ${ref}.`);
+    expect(fx.reviews.steering.claim(stale, reviewer, String)).toBeUndefined();
+    const claimed = fx.reviews.steering.claim(review, reviewer, (ref) => `Read it. It carries tell attempt ${ref}.`);
     if (typeof claimed !== "object") throw new Error("nothing was claimed");
     expect(claimed.words).toEqual(["Focus on the parser."]);
     fx.tellReviewer("Also the lexer.");
-    expect(fx.reviews.steering.claim(fx.review(), { ...to, request: fx.review().current.requestId }, String)).toBe(
-      "waiting",
-    );
+    expect(fx.reviews.steering.claim(fx.review(), reviewer, String)).toBe("waiting");
     fx.reviews.steering.received(claimed.ref, { receipt: "queued" });
 
     fx.reviewerHook([{ event: "prompt", turn: "r2", ref: claimed.ref, digest: digest("something else") }]);
@@ -132,8 +131,7 @@ describe("routing tells to two recipients", () => {
     fx.reviewerEnds("r1");
     fx.tellReviewer("Focus on the parser.");
     const review = fx.review();
-    const to = { launchId: LAUNCH, session: CONVERSATION, request: review.current.requestId };
-    const claimed = fx.reviews.steering.claim(review, to, (ref) => `Read it. It carries tell attempt ${ref}.`);
+    const claimed = fx.reviews.steering.claim(review, reviewer, (ref) => `Read it. It carries tell attempt ${ref}.`);
     if (typeof claimed !== "object") throw new Error("nothing was claimed");
     fx.reviews.steering.received(claimed.ref, { receipt: "queued" });
     fx.reviewerHook([{ event: "prompt", turn: "r2", ref: claimed.ref, digest: digest(claimed.line) }]);
@@ -146,7 +144,7 @@ describe("routing tells to two recipients", () => {
     expect(fx.tells()[0]).toMatchObject({ state: "turn end uncertain", decisionRef: `${claimed.ref}/2` });
     expect(fx.step.decideSubmission(`${claimed.ref}/2`, "dismiss")).toContain("Dismissed");
     fx.tellReviewer("Then the lexer.");
-    const next = fx.reviews.steering.claim(fx.review(), { ...to, request: fx.review().current.requestId }, String);
+    const next = fx.reviews.steering.claim(fx.review(), reviewer, String);
     expect(next).toMatchObject({ words: ["Then the lexer."] });
   });
 
@@ -156,8 +154,7 @@ describe("routing tells to two recipients", () => {
     fx.reviewerEnds("r1");
     fx.tellReviewer("One.");
     const review = fx.review();
-    const to = { launchId: LAUNCH, session: CONVERSATION, request: review.current.requestId };
-    const claimed = fx.reviews.steering.claim(review, to, (ref) => `carries ${ref}`);
+    const claimed = fx.reviews.steering.claim(review, reviewer, (ref) => `carries ${ref}`);
     if (typeof claimed !== "object") throw new Error("nothing was claimed");
     fx.reviews.steering.received(claimed.ref, { receipt: "queued" });
     acceptTell(fx.record, fx.target, "For the session.");
@@ -242,8 +239,7 @@ describe("both recipients at once", () => {
     expect(fx.step.answer("done")).toEqual({ deferred: true });
 
     const review = fx.review();
-    const to = { launchId: LAUNCH, session: CONVERSATION, request: review.current.requestId };
-    const claimed = fx.reviews.steering.claim(review, to, (ref) => `Read it. It carries tell attempt ${ref}.`);
+    const claimed = fx.reviews.steering.claim(review, reviewer, (ref) => `Read it. It carries tell attempt ${ref}.`);
     if (typeof claimed !== "object") throw new Error("nothing was claimed");
     fx.reviews.steering.received(claimed.ref, { receipt: "queued" });
     fx.reviewerHook([{ event: "prompt", turn: "r2", ref: claimed.ref, digest: digest(claimed.line) }]);
@@ -281,12 +277,11 @@ describe("a tell and a verdict racing for the same round", () => {
     fx.tellReviewer("First.");
     fx.tellReviewer("Second.");
     expect(fx.review().current.requestId).toBe(accepted);
-    const to = (review: Review) => ({ launchId: LAUNCH, session: CONVERSATION, request: review.current.requestId });
-    expect(fx.reviews.steering.claim(fx.review(), to(fx.review()), String)).toBeUndefined();
+    expect(fx.reviews.steering.claim(fx.review(), reviewer, String)).toBeUndefined();
 
     fx.request(2);
     fx.startReviewer();
-    const claimed = fx.reviews.steering.claim(fx.review(), to(fx.review()), (ref) => `round 2, ${ref}`);
+    const claimed = fx.reviews.steering.claim(fx.review(), reviewer, (ref) => `round 2, ${ref}`);
     expect(claimed).toMatchObject({ words: ["First.", "Second."] });
   });
 });
@@ -360,8 +355,7 @@ describe("a busy reviewer's tell whose turn ends before its acknowledgement", ()
     expect(fx.accept("findings")).toMatchObject({ revised: true });
     expect(fx.review().current.requestId).not.toBe(revised);
     expect(fx.review().current.awaitingDecision).toBeUndefined();
-    const to = { launchId: LAUNCH, session: CONVERSATION, request: fx.review().current.requestId };
-    expect(fx.reviews.steering.claim(fx.review(), to, String)).toMatchObject({
+    expect(fx.reviews.steering.claim(fx.review(), reviewer, String)).toMatchObject({
       words: ["Say what range(0, 0) returns."],
     });
   });

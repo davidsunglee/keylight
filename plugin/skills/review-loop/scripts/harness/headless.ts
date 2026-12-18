@@ -30,8 +30,6 @@ export interface HeadlessRun {
 }
 
 export interface HeadlessProvider {
-  /** The program and subcommand the arguments follow. */
-  program: string[];
   efforts: readonly string[];
   /** Whether a new conversation takes an id chosen before launch. */
   namesConversation: boolean;

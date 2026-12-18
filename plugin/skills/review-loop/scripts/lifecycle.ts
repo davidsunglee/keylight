@@ -63,14 +63,6 @@ export interface Acceptance {
   staged: StagedFindings;
 }
 
-/** A fresh request for the round a review is on, once steering means its reviewer must answer again. */
-export interface Revision {
-  boundary: string;
-  reviewNumber: number;
-  round: number;
-  requestId: string;
-}
-
 /** Explicit choices over a default. Choosing another harness drops the default's model and effort. */
 export function applyReviewerChoices(base: ReviewerSettings, explicit: Partial<ReviewerSettings>): ReviewerSettings {
   const settings: ReviewerSettings =
@@ -260,19 +252,11 @@ function releaseLaunch(reviews: ReviewsByBoundary, end: LaunchEnd) {
   } else if (end.conversation) review.conversation = end.conversation;
 }
 
-/**
- * Retires the round's request for a fresh one, which the reviewer is told
- * next: an answer to the old one no longer finishes the round. Refused once
- * the round is accepted, when its findings stand.
- */
-function reviseRequest(reviews: ReviewsByBoundary, { boundary, reviewNumber, round, requestId }: Revision): Decision {
-  const review = reviews[boundary];
-  if (review?.reviewNumber !== reviewNumber || review.current.round !== round)
-    return { refused: `Review ${reviewNumber} of ${boundary} is no longer at round ${round}.` };
-  if (review.current.accepted) return { refused: `Round ${round} of ${named(review)} is already accepted.` };
-  review.current.requestId = requestId;
-  delete review.current.awaitingDecision;
-  return { review };
+/** Under the store lock, steering invalidates an outstanding request. Accepted findings stand. */
+export function reviseRequest({ current }: Review) {
+  if (current.accepted) return;
+  current.requestId = crypto.randomUUID();
+  delete current.awaitingDecision;
 }
 
 /** What a caller hears while `reviewer`'s pane asks the person to trust its checkout, as it may before the reviewer starts. */
@@ -287,7 +271,6 @@ function acceptRound(
   reviews: ReviewsByBoundary,
   { boundary, launchId, conversation, staged }: Acceptance,
   steering: SteeringCheck | undefined,
-  revision: string,
 ): Decision {
   const review = reviews[boundary];
   const current = review?.current;
@@ -312,8 +295,7 @@ function acceptRound(
     return { refused: awaitingDecision(review, obstacle.awaiting), held: true };
   }
   if (obstacle) {
-    current.requestId = revision;
-    delete current.awaitingDecision;
+    reviseRequest(review);
     return {
       refused: `The person steered the reviewer of ${named(review)} after it was told round ${current.round}, so it answers again.`,
       revised: true,
@@ -338,14 +320,13 @@ export function reviewLifecycle(store: ReviewStore) {
     retirePane: (ref: LaunchRef) => store.change((reviews) => retirePane(reviews, ref)),
     noteProblem: (noted: Parameters<typeof noteProblem>[1]) => store.change((reviews) => noteProblem(reviews, noted)),
     releaseLaunch: (end: LaunchEnd) => store.change((reviews) => releaseLaunch(reviews, end)),
-    reviseRequest: (revision: Revision) => store.change((reviews) => reviseRequest(reviews, revision)),
     /**
      * Accepts the findings unless steering has yet to reach the reviewer,
      * which revises the request instead, or a tell attempt awaits the
      * person's decision, which keeps them until then.
      */
     acceptRound: (acceptance: Acceptance) =>
-      store.change((reviews, steering) => acceptRound(reviews, acceptance, steering, crypto.randomUUID())),
+      store.change((reviews, steering) => acceptRound(reviews, acceptance, steering)),
   };
 }
 

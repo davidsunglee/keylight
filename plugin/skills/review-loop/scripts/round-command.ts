@@ -6,11 +6,10 @@
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Review, ReviewerHarness, ReviewerSettings } from "./contracts";
-import { awaitRound, driveRound, type RoundOutcome, type RoundWork, type Steering } from "./drive-round";
+import { awaitRound, driveRound, type RoundOutcome, type RoundWork } from "./drive-round";
 import { applyReviewerChoices, type ReviewLifecycle } from "./lifecycle";
-import type { ReviewObservations } from "./native-review";
 import { isBoundary, reviewNumberOf } from "./review-paths";
-import { resolveBase, reviewerChoiceProblem, reviewerSession } from "./reviewer-session";
+import { type NativeHost, resolveBase, reviewerChoiceProblem, reviewerSession } from "./reviewer-session";
 
 type Env = Record<string, string | undefined>;
 
@@ -26,7 +25,7 @@ export interface RoundArgs {
 }
 
 /** Where a round runs and keeps its decisions. */
-export interface RoundHost {
+export interface RoundHost extends NativeHost {
   /** The Git checkout under review. */
   checkout: string;
   env: Env;
@@ -34,10 +33,6 @@ export interface RoundHost {
   reviewer?: ReviewerSettings;
   /** The lifecycle over the store that keeps the reviews beside `prompt`, and a fresh read of a boundary's review. */
   store(prompt: string): { lifecycle: ReviewLifecycle; read(boundary: string): Review | undefined };
-  /** The caller's Rex pane, below which a native reviewer opens; outside Rex the reviewer runs headless. */
-  pane?: string;
-  /** Where a native reviewer's hooks report, when not beside the review's rounds. */
-  observations?: ReviewObservations;
   /** False when another process drives the round and this one only waits for its result. */
   drives?: boolean;
 }
@@ -104,11 +99,10 @@ function changedWhileWaiting(review: Review, next: Review | undefined) {
 /** Drives the round, or waits for its driver, until it is published or fails. */
 async function followRound(
   review: Review,
-  work: RoundWork,
+  advance: (review: Review) => RoundOutcome | Promise<RoundOutcome>,
   read: () => Review | undefined,
-  drives: boolean,
+  signal: AbortSignal,
 ): Promise<number> {
-  const advance = drives ? (current: Review) => driveRound(current, work) : awaitRound;
   let said: string | undefined;
   for (;;) {
     const outcome = await advance(review);
@@ -120,7 +114,7 @@ async function followRound(
     if (outcome.waiting !== said) console.error(`${outcome.waiting} Waiting for it to finish.`);
     said = outcome.waiting;
     await Bun.sleep(WAIT_MS);
-    if (work.signal?.aborted) return fail("The review was interrupted while waiting.");
+    if (signal.aborted) return fail("The review was interrupted while waiting.");
     const next = read();
     const stop = changedWhileWaiting(review, next);
     if (stop) return fail(stop);
@@ -149,24 +143,21 @@ export async function runRound(args: RoundArgs, host: RoundHost): Promise<number
   const stop = interrupt.abort.bind(interrupt);
   process.on("SIGINT", stop).on("SIGTERM", stop);
   try {
-    const session = reviewerSession(host.checkout, host.env, host);
-    const work = { lifecycle, session, owner: process.pid, signal: interrupt.signal };
-    return await followRound(decision.review, work, () => read(request.boundary), host.drives ?? true);
+    const { signal } = interrupt;
+    const advance = host.drives === false ? awaitRound : roundDriver(host, lifecycle, { signal });
+    return await followRound(decision.review, advance, () => read(request.boundary), signal);
   } finally {
     process.off("SIGINT", stop).off("SIGTERM", stop);
   }
 }
 
-/**
- * One pass over a review that another process waits on, for the host that
- * drives it and keeps the person's tells for its reviewer: the reviewer
- * session is made once, so its pane checks are shared between passes.
- */
+/** Reuses the reviewer session and its pane checks across passes of the same driver. */
 export function roundDriver(
   host: Pick<RoundHost, "checkout" | "env" | "pane" | "observations">,
   lifecycle: ReviewLifecycle,
-  steering?: Steering,
+  options: Pick<RoundWork, "signal" | "steering"> = {},
 ): (review: Review) => Promise<RoundOutcome> {
   const session = reviewerSession(host.checkout, host.env, host);
-  return (review) => driveRound(review, { lifecycle, session, owner: process.pid, steering });
+  const work = { lifecycle, session, owner: process.pid, ...options };
+  return (review) => driveRound(review, work);
 }

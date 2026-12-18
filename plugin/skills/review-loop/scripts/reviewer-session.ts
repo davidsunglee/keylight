@@ -8,7 +8,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { nativeCodexArgs } from "./codex-review-policy";
-import type { Review, ReviewerLaunch, ReviewerMode, ReviewerSettings } from "./contracts";
+import type { Review, ReviewerLaunch, ReviewerMode, ReviewerSettings, Steered } from "./contracts";
 import { FINDINGS_SCHEMA } from "./findings-format";
 import {
   type Conversation,
@@ -128,13 +128,6 @@ const atTrustDialog = (status: ReturnType<typeof programStatus>) =>
 const heldFor = (status: ReturnType<typeof programStatus>, ms: number) =>
   Date.now() - Date.parse(status?.updated_at ?? "") >= ms;
 
-/** The person's tells claimed for a native reviewer's next prompt, and the line that gives it. */
-export interface Steered {
-  ref: string;
-  line: string;
-  words: string[];
-}
-
 export interface LaunchPlan {
   launchId: string;
   conversation?: Conversation;
@@ -174,9 +167,6 @@ export function resolveBase(checkout: string, prompt: string, env: Env): { commi
       : `${prompt} names no base and ${checkout} has no merge-base with main. Add base to its front matter.`,
   };
 }
-
-/** How the reviewer runs for a caller in `pane`: in a pane of its own below the caller's in Rex, headless outside it. */
-const reviewerMode = (pane: string | undefined): ReviewerMode => (pane ? "native" : "headless");
 
 /** Why the reviewer settings cannot launch, before anything starts. */
 export function reviewerChoiceProblem({ harness, model, effort }: ReviewerSettings): string | undefined {
@@ -266,7 +256,7 @@ function launchedConversation(plan: LaunchPlan, run: HeadlessRun): string | unde
 /** Why a finished launch produced no result for the round. */
 function runProblem(plan: LaunchPlan, code: number, run: HeadlessRun, log: string): string | undefined {
   if (plan.signal?.aborted) return "The review was interrupted.";
-  if (code !== 0) return `The reviewer exited with status ${code}.${tail(readFileSync(log, "utf8"))}`;
+  if (code !== 0) return `The reviewer exited with status ${code}.${tail(log)}`;
   if (run.problem || !run.result) return run.problem ?? "The reviewer returned no findings.";
   if (!launchedConversation(plan, run))
     return `The reviewer reported conversation ${run.conversation ?? "none"}, not ${plan.conversation ? conversationId(plan.conversation) : "a new one"}.`;
@@ -277,6 +267,17 @@ function tail(log: string): string {
   const lines = log.split("\n").filter((line) => line.trim() && !line.startsWith("{"));
   return lines.length ? `\n${lines.slice(-3).join("\n")}` : "";
 }
+
+const claudeRestrictions = (tools: string) => [
+  "--restricted",
+  "--strict-mcp-config",
+  "--tools",
+  tools,
+  "--permission-mode",
+  "dontAsk",
+];
+
+const reviewDirectories = (prompt: string, reviewSkill: string) => [SKILL, reviewSkill, dirname(dirname(prompt))];
 
 /**
  * The command a round's reviewer runs: Codex through reviewer.sh, which
@@ -297,25 +298,14 @@ export function reviewerCommand(
   });
   if (review.reviewer.harness === "codex") return ["sh", join(import.meta.dir, "reviewer.sh"), checkout, ...args];
   return [
-    ...HEADLESS.claude.program,
+    "claude",
     ...args,
-    "--restricted",
-    "--strict-mcp-config",
-    "--tools",
-    CLAUDE_TOOLS,
-    "--permission-mode",
-    "dontAsk",
+    ...claudeRestrictions(CLAUDE_TOOLS),
     "--permission-prompts",
     "none",
     "--settings",
     JSON.stringify({ disableAllHooks: true }),
-    // Read access for the finding threshold, the code-review skill, and the prompt and the documents it names.
-    "--add-dir",
-    SKILL,
-    "--add-dir",
-    reviewSkill,
-    "--add-dir",
-    dirname(dirname(review.prompt)),
+    ...reviewDirectories(review.prompt, reviewSkill).flatMap((dir) => ["--add-dir", dir]),
   ];
 }
 
@@ -324,59 +314,30 @@ export function reviewerCommand(
  * its private directory alone. Exported for `bun run check:harness`.
  * @public
  */
-export function nativeClaudeCommand(
-  review: Review,
-  target: HookTarget,
+export function nativeClaudeArgv(
+  review: Pick<Review, "reviewer" | "prompt">,
+  writable: string,
   conversation: Conversation | undefined,
   line: string,
   reviewSkill: string,
-): { argv: string[] } {
+): string[] {
   const settings = {
     // A folder granted through settings raises no trust prompt; Write permits nothing, so the grant is an Edit rule.
     permissions: {
-      allow: [`Edit(/${target.writable}/**)`],
-      additionalDirectories: [target.writable, SKILL, reviewSkill, dirname(dirname(review.prompt))],
+      allow: [`Edit(/${writable}/**)`],
+      additionalDirectories: [writable, ...reviewDirectories(review.prompt, reviewSkill)],
     },
     hooks: claudeHookSettings(nativeHooks("claude")),
   };
-  return {
-    argv: [
-      "claude",
-      line,
-      ...(conversation ? claudeConversationArgs(conversation) : []),
-      ...claudeModelArgs(review.reviewer),
-      "--restricted",
-      "--strict-mcp-config",
-      "--tools",
-      CLAUDE_NATIVE_TOOLS,
-      "--permission-mode",
-      "dontAsk",
-      "--settings",
-      JSON.stringify(settings),
-    ],
-  };
-}
-
-/** A native Codex reviewer in its review's own Codex home, its policy verified by Codex before each start or resume. */
-async function nativeCodexCommand(
-  checkout: string,
-  review: Review,
-  target: HookTarget,
-  env: Env,
-  conversation: Conversation | undefined,
-  line: string,
-): Promise<{ argv: string[] } | { problem: string }> {
-  const hooks = codexHookArgs(nativeHooks("codex"), CODEX_HOOK_TIMEOUT_S);
-  const policy = await nativeCodexArgs({
-    checkout,
-    home: env.CODEX_HOME!,
-    env,
-    writable: target.writable,
-    launchId: target.launchId,
-    hooks,
-  });
-  if ("problem" in policy) return policy;
-  return { argv: nativeCodexArgv(checkout, review, policy.args, conversation, line) };
+  return [
+    "claude",
+    line,
+    ...(conversation ? claudeConversationArgs(conversation) : []),
+    ...claudeModelArgs(review.reviewer),
+    ...claudeRestrictions(CLAUDE_NATIVE_TOOLS),
+    "--settings",
+    JSON.stringify(settings),
+  ];
 }
 
 /**
@@ -410,6 +371,7 @@ export function nativeCodexArgv(
 export interface NativeHost {
   /** The caller's pane, below which a native reviewer opens; none outside Rex. */
   pane?: string;
+  /** Where the hooks report, when not beside the review's rounds. */
   observations?: ReviewObservations;
 }
 
@@ -420,12 +382,27 @@ export type NativeFollow =
   | { waiting: string; conversation?: string; missed?: number; askingTrust?: string }
   | { gone: string; conversation?: string };
 
+/** Repeated passes share each Rex query for a pane until the next poll. */
+function paneCache<Args extends unknown[], T>(query: (pane: string, ...args: Args) => T) {
+  const cache = new Map<string, { at: number; value: T }>();
+  return {
+    read(pane: string, ...args: Args) {
+      const known = cache.get(pane);
+      if (known && Date.now() - known.at < PANE_CHECK_MS) return known.value;
+      const value = query(pane, ...args);
+      cache.set(pane, { at: Date.now(), value });
+      return value;
+    },
+    forget: (pane: string) => cache.delete(pane),
+  };
+}
+
 export function reviewerSession(checkout: string, env: Env, host: NativeHost = {}) {
   const reviewerEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !CALLER_VARS.test(name)));
-  const mode = reviewerMode(host.pane);
+  const mode: ReviewerMode = host.pane ? "native" : "headless";
   const observations = host.observations ?? localObservations;
-  const paneChecks = new Map<string, { at: number; running: boolean | { problem: string } }>();
-  const statusChecks = new Map<string, { at: number; status: ReturnType<typeof programStatus> }>();
+  const paneChecks = paneCache(paneRunning);
+  const statusChecks = paneCache(programStatus);
 
   /** Restricted mode loads no user skills, so a Claude reviewer reads the code-review skill from its folder. */
   const claudeReviewSkill = join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills", "code-review");
@@ -466,40 +443,20 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     if (status.out) return `${checkout} has uncommitted changes. Commit or remove them before the round.`;
   }
 
-  function outcome(review: Review, plan: LaunchPlan, code: number, run: HeadlessRun, log: string): SessionOutcome {
-    const problem = runProblem(plan, code, run, log);
+  function outcome(review: Review, plan: LaunchPlan, code: number, log: string, output: string): SessionOutcome {
+    const provider = HEADLESS[review.reviewer.harness];
+    const contents = readFileSync(log, "utf8");
+    const run = provider.read(contents, readIfPresent(output));
+    const problem = runProblem(plan, code, run, contents);
     if (!problem) return { conversation: run.conversation!, findings: run.result! };
     const owned = launchedConversation(plan, run);
-    const kept = owned && HEADLESS[review.reviewer.harness].conversationExists(owned, env);
+    const kept = owned && provider.conversationExists(owned, env);
     return { problem: `${problem}\nLog: ${log}`, ...(kept && { conversation: owned }) };
-  }
-
-  /** Whether the pane runs, asked of Rex at most every PANE_CHECK_MS. */
-  function paneState(pane: string) {
-    const known = paneChecks.get(pane);
-    if (known && Date.now() - known.at < PANE_CHECK_MS) return known.running;
-    const running = paneRunning(pane);
-    paneChecks.set(pane, { at: Date.now(), running });
-    return running;
-  }
-
-  /** What the reviewer's harness last told Rex about its program, asked at most every PANE_CHECK_MS. */
-  function reportedStatus(pane: string, app: string) {
-    const known = statusChecks.get(pane);
-    if (known && Date.now() - known.at < PANE_CHECK_MS) return known.status;
-    const status = programStatus(pane, app);
-    statusChecks.set(pane, { at: Date.now(), status });
-    return status;
   }
 
   /** Where the harness keeps the review's conversations: a native Codex reviewer's are in its review's own home. */
   const conversationEnv = (review: Review) =>
     mode === "native" && review.reviewer.harness === "codex" ? { ...env, CODEX_HOME: codexHome(review, env) } : env;
-
-  const codexEnv = (review: Review) =>
-    review.reviewer.harness === "codex"
-      ? { ...reviewerEnv, CODEX_HOME: openCodexHome(review, checkout, env) }
-      : reviewerEnv;
 
   /** The command a native reviewer's pane runs, with the hooks that report its own agent's writes and turns. */
   async function nativeCommand(
@@ -508,22 +465,33 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     conversation: Conversation | undefined,
     line: string,
   ): Promise<{ argv: string[] } | { problem: string }> {
-    const sessionEnv = codexEnv(review);
-    const argv =
-      review.reviewer.harness === "claude"
-        ? nativeClaudeCommand(review, target, conversation, line, claudeReviewSkill)
-        : await nativeCodexCommand(checkout, review, target, sessionEnv, conversation, line);
-    if ("problem" in argv) return argv;
+    let argv: string[];
+    let home: string | undefined;
+    if (target.harness === "claude") {
+      argv = nativeClaudeArgv(review, target.writable, conversation, line, claudeReviewSkill);
+    } else {
+      home = openCodexHome(review, checkout, env);
+      const policy = await nativeCodexArgs({
+        checkout,
+        home,
+        env: reviewerEnv,
+        writable: target.writable,
+        launchId: target.launchId,
+        hooks: codexHookArgs(nativeHooks("codex"), CODEX_HOOK_TIMEOUT_S),
+      });
+      if ("problem" in policy) return policy;
+      argv = nativeCodexArgv(checkout, review, policy.args, conversation, line);
+    }
     const passed = {
-      PATH: sessionEnv.PATH,
-      CLAUDE_CONFIG_DIR: sessionEnv.CLAUDE_CONFIG_DIR,
-      CODEX_HOME: review.reviewer.harness === "codex" ? sessionEnv.CODEX_HOME : undefined,
+      PATH: reviewerEnv.PATH,
+      CLAUDE_CONFIG_DIR: reviewerEnv.CLAUDE_CONFIG_DIR,
+      CODEX_HOME: home,
       [HOOK_TARGET_VAR]: JSON.stringify(target),
     };
     const assignments = Object.entries(passed).flatMap(([name, value]) => (value ? [`${name}=${value}`] : []));
     // A Rex pane starts from the login environment, which names the pane itself, and may name the caller's session.
     const unset = [...REX_SESSION_VARS, ...Object.keys(env).filter((name) => CALLER_VARS.test(name))];
-    return { argv: ["env", ...[...new Set(unset)].flatMap((name) => ["-u", name]), ...assignments, ...argv.argv] };
+    return { argv: ["env", ...[...new Set(unset)].flatMap((name) => ["-u", name]), ...assignments, ...argv] };
   }
 
   /** The prompt file of the round's current request, which the reviewer reads. */
@@ -537,6 +505,15 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     const instructions = submissionInstructions(writable, review.current.requestId, FINDINGS_SCHEMA);
     writeFileSync(file, `${[...parts, instructions].join("\n\n")}\n`);
     return steered?.line ?? promptLine(file, review);
+  }
+
+  function promptPane(
+    { launchId, pane }: Pick<ReviewerLaunch, "launchId" | "pane">,
+    line: (writable: string) => string,
+  ) {
+    const writable = writablePath(launchId).find(existsSync);
+    if (!writable || !pane) return "its private directory or pane is gone";
+    return typeLine(pane, line(writable));
   }
 
   /** The round's own instructions, with the person's words after them. */
@@ -554,7 +531,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
   function idle(review: Review, launch: ReviewerLaunch): boolean {
     const last = lastTurnEvent(review, launch);
     if (!last) return false;
-    const status = launch.pane ? reportedStatus(launch.pane, PROGRAM_APP[review.reviewer.harness]) : undefined;
+    const status = launch.pane ? statusChecks.read(launch.pane, PROGRAM_APP[review.reviewer.harness]) : undefined;
     if (status?.state === "blocked") return false;
     if (last.event === "interrupt" || (last.event === "turn-end" && last.background === 0)) return true;
     if (!quietSince(status, last.at)) return false;
@@ -596,17 +573,13 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
      * the round again.
      */
     tell(review: Review, launch: ReviewerLaunch, steered?: Steered): string | undefined {
-      const writable = writablePath(launch.launchId).find(existsSync);
-      if (!writable || !launch.pane) return "its private directory or pane is gone";
       const parts = steered ? [steeringWords(steered.ref, steered.words, true)] : [REANSWER];
-      return typeLine(launch.pane, writePrompt(review, parts, writable, steered));
+      return promptPane(launch, (writable) => writePrompt(review, parts, writable, steered));
     },
 
     /** Reminds a reviewer kept open in its pane, idle, to write its findings for the round's current request with its file-writing tool. */
     remind(review: Review, launch: ReviewerLaunch): string | undefined {
-      const writable = writablePath(launch.launchId).find(existsSync);
-      if (!writable || !launch.pane) return "its private directory or pane is gone";
-      return typeLine(launch.pane, submissionReminder(writable, review.current.requestId));
+      return promptPane(launch, (writable) => submissionReminder(writable, review.current.requestId));
     },
 
     /** Why the round cannot run now: a base, diff or checkout Git cannot vouch for, restrictions it cannot verify, or a missing review method. */
@@ -623,12 +596,12 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
      * conversation the harness no longer has is lost; an interrupted launch's
      * conversation is picked up when the harness kept it.
      */
-    plan(review: Review, previous?: ReviewerLaunch): { conversation?: Conversation } | { problem: string; lost: true } {
+    plan(review: Review, previous?: ReviewerLaunch): { conversation?: Conversation } | { problem: string } {
       const provider = HEADLESS[review.reviewer.harness];
       if (review.conversation) {
         if (provider.conversationExists(review.conversation, conversationEnv(review)))
           return { conversation: { resume: review.conversation } };
-        return { problem: `The ${review.reviewer.harness} conversation ${review.conversation} is gone.`, lost: true };
+        return { problem: `The ${review.reviewer.harness} conversation ${review.conversation} is gone.` };
       }
       const interrupted = previous && interruptedConversation(review, previous);
       if (interrupted && provider.conversationExists(interrupted, conversationEnv(review)))
@@ -646,7 +619,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       const kept = review.pane;
       if (!kept || kept.round === review.current.round) return undefined;
       if (!review.conversation || !writablePath(kept.launchId).some(existsSync)) return undefined;
-      const running = paneState(kept.pane);
+      const running = paneChecks.read(kept.pane);
       if (typeof running === "object")
         return { problem: `Rex cannot say whether the reviewer's pane ${kept.pane} runs: ${running.problem}` };
       return running ? kept : undefined;
@@ -664,8 +637,9 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       const { launchId, reuse, steered } = launch;
       const parts = roundParts(review, steered);
       if (reuse) {
-        const writable = writablePath(launchId).find(existsSync)!;
-        const problem = typeLine(reuse, writePrompt(review, parts, writable, steered));
+        const problem = promptPane({ launchId, pane: reuse }, (writable) =>
+          writePrompt(review, parts, writable, steered),
+        );
         if (problem) return { problem: `The reviewer in pane ${reuse} could not be told about the round: ${problem}` };
         return { pane: reuse, conversation: review.conversation };
       }
@@ -729,7 +703,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
           conversation: progress.conversation,
         };
       }
-      const running = paneState(pane!);
+      const running = paneChecks.read(pane!);
       if (running === false)
         return {
           gone: `The reviewer's pane closed before it submitted findings for round ${review.current.round}. Retry the round to resume its conversation.`,
@@ -738,7 +712,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       if (running !== true)
         return { waiting: `Rex cannot say whether the reviewer's pane ${pane} runs: ${running.problem}` };
       const heard = observed.some((observation) => observation.launch === launchId);
-      if (!heard && atTrustDialog(reportedStatus(pane!, PROGRAM_APP[review.reviewer.harness])))
+      if (!heard && atTrustDialog(statusChecks.read(pane!, PROGRAM_APP[review.reviewer.harness])))
         return { ...progress, askingTrust: checkout };
       return progress;
     },
@@ -752,14 +726,14 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       if (pane) {
         const problem = closePane(pane);
         if (problem) return `Rex could not close the reviewer's pane ${pane}: ${problem}`;
-        paneChecks.delete(pane);
+        paneChecks.forget(pane);
+        statusChecks.forget(pane);
       }
       retireWritable(launchId);
       if (clean) retireNativeReview(review, env);
     },
 
     async run(review: Review, plan: LaunchPlan): Promise<SessionOutcome> {
-      const provider = HEADLESS[review.reviewer.harness];
       const round = reviewPaths(review).round(review.current.round);
       mkdirSync(round.dir, { recursive: true });
       const log = round.log(plan.launchId);
@@ -786,7 +760,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       plan.started(child.pid, plan.conversation && conversationId(plan.conversation));
       plan.signal?.addEventListener("abort", () => void child.end(), { once: true });
       const code = await child.exited;
-      return outcome(review, plan, code, provider.read(readFileSync(log, "utf8"), readIfPresent(output)), log);
+      return outcome(review, plan, code, log, output);
     },
   };
 }

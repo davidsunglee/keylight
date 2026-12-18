@@ -11,8 +11,13 @@ import type { QueryAct, Split, SplitAct } from "../cli/test/fakes/rex";
 import { published, readLines, reviewRepo } from "../cli/test/review-fixture";
 import { scopedEnv, tempDir } from "../cli/test/support";
 import { headlessPolicy, nativeCodexArgs } from "../plugin/skills/review-loop/scripts/codex-review-policy";
-import type { Review, ReviewerObservation, ReviewerSettings } from "../plugin/skills/review-loop/scripts/contracts";
-import { driveRound, type RoundOutcome, type Steering } from "../plugin/skills/review-loop/scripts/drive-round";
+import type {
+  Review,
+  ReviewerObservation,
+  ReviewerSettings,
+  Steering,
+} from "../plugin/skills/review-loop/scripts/contracts";
+import { driveRound, type RoundOutcome } from "../plugin/skills/review-loop/scripts/drive-round";
 import { digest, readFindings } from "../plugin/skills/review-loop/scripts/findings-format";
 import { reviewLifecycle } from "../plugin/skills/review-loop/scripts/lifecycle";
 import {
@@ -144,6 +149,22 @@ const settingsOf = (launch: NativeLaunch) =>
   };
 
 describe("a native reviewer", () => {
+  test("a kept pane whose private directory vanished before reuse receives no prompt", async () => {
+    using fx = nativeFixture();
+    const session = reviewerSession(fx.checkout, fx.env, { pane: CALLER });
+    const review: Review = {
+      reviewNumber: 1,
+      boundary: "phase-1",
+      base: "main",
+      reviewer: CLAUDE,
+      prompt: fx.prompt("01-review-prompt-phase-1.md"),
+      current: { round: 2, requestId: "R2" },
+    };
+    const result = await session.start(review, { launchId: crypto.randomUUID(), reuse: "block:gone" });
+    expect(result).toMatchObject({ problem: expect.stringContaining("private directory or pane is gone") });
+    expect(fx.rounds()).toEqual([]);
+  });
+
   test("Claude Code opens below the caller, keeps its pane through remediation and closes it on clean", async () => {
     using fx = nativeFixture();
     fx.plan({ claude: [{ verdict: "findings" }, { verdict: "clean" }] });

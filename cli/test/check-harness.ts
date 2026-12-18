@@ -11,7 +11,7 @@
 import { codexHookArgs } from "../../plugin/skills/review-loop/scripts/harness";
 import { nativeHooks } from "../../plugin/skills/review-loop/scripts/native-review";
 import {
-  nativeClaudeCommand,
+  nativeClaudeArgv,
   nativeCodexArgv,
   reviewerCommand,
 } from "../../plugin/skills/review-loop/scripts/reviewer-session";
@@ -79,12 +79,9 @@ function nativeReviewerArgv(harness: LaunchSettings["harness"], resumed: boolean
   const review = {
     reviewer: { harness, ...LAUNCH },
     prompt: "/TASK/reviews/01-review-prompt-BOUNDARY.md",
-  } as Parameters<typeof nativeClaudeCommand>[0];
+  };
   const conversation = resumed ? { resume: SESSION } : harness === "claude" ? { start: SESSION } : undefined;
-  if (harness === "claude") {
-    const target = { harness, launchId: "L", writable: "/W", captures: "/C", destination: { file: "/E" } } as const;
-    return nativeClaudeCommand(review, target, conversation, MESSAGE, "/CLAUDE/skills/code-review").argv;
-  }
+  if (harness === "claude") return nativeClaudeArgv(review, "/W", conversation, MESSAGE, "/CLAUDE/skills/code-review");
   const policy = ["-c", 'approval_policy="never"', "--disable", "apps", ...codexHookArgs(nativeHooks("codex"), 30)];
   return nativeCodexArgv("/CHECKOUT", review, policy, conversation, MESSAGE);
 }
