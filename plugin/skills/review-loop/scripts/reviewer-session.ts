@@ -64,6 +64,14 @@ const SKILL = join(import.meta.dir, "..");
 const CLAUDE_TOOLS = "Read,Glob,Grep,Agent,Bash";
 /** A native reviewer also writes its findings, in its private directory alone. */
 const CLAUDE_NATIVE_TOOLS = `${CLAUDE_TOOLS},Write`;
+/**
+ * Claude Code approves a Bash call only when every part of it reads plainly,
+ * and it refuses `git -C`, so a reviewer that chains or redirects its reads
+ * loses them. Allow rules cannot help: a rule for `git diff` would also permit
+ * `git diff --output=<file>`, which writes.
+ */
+const CLAUDE_SHELL_RULE =
+  "Read Git and files with one simple read-only command per Bash call, run from the checkout you start in: no `cd`, no `git -C`, and no chaining with `&&` or `;`. A call with any part that is not plainly read-only is refused whole. Give every sub-agent you start this rule.";
 
 const CODEX_HOOK_TIMEOUT_S = 30;
 /** How often a native reviewer's pane is asked about while its hooks report nothing new. */
@@ -186,8 +194,14 @@ function recurrence(ledger: string): string {
   return `Raised more than once, with the rounds each was raised in: ${listed.join("; ")}. Weigh a restated claim against how long it has stood.`;
 }
 
+/** How a reviewer harness reviews: the method it follows, and any rule for its shell. */
+interface ReviewerGuide {
+  method: string;
+  shellRule?: string;
+}
+
 /** What the reviewer is told for the current round. */
-function roundPrompt(review: Review, method: string): string {
+function roundPrompt(review: Review, { method, shellRule }: ReviewerGuide): string {
   const { round, replacement } = review.current;
   const threshold = `Read and apply the finding threshold at ${join(SKILL, "FINDING-QUALITY.md")}.`;
   const frame =
@@ -195,6 +209,7 @@ function roundPrompt(review: Review, method: string): string {
   if (round === 1 || replacement) {
     const opening = [
       method,
+      shellRule,
       threshold,
       `Base commit: ${review.base}`,
       `Review prompt: ${review.prompt}`,
@@ -207,11 +222,12 @@ function roundPrompt(review: Review, method: string): string {
         `You take over round ${round} from a reviewer whose conversation was lost. The invoking session's brief:`,
         replacement,
       );
-    return opening.join("\n");
+    return opening.filter((line) => line !== undefined).join("\n");
   }
   const paths = reviewPaths(review);
   return [
     `The prior findings were remediated in: ${paths.round(round - 1).remediation}`,
+    shellRule,
     threshold,
     "This is a convergence pass. Re-verify each prior finding against the current tree, and review the remediation commits for credible regressions they introduce. For every genuinely new finding, state the new evidence that makes its trigger credible.",
     recurrence(paths.ledger),
@@ -405,10 +421,12 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
   /** Restricted mode loads no user skills, so a Claude reviewer reads the code-review skill from its folder. */
   const claudeReviewSkill = join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills", "code-review");
 
-  function reviewMethod(harness: ReviewerSettings["harness"]): string {
-    return harness === "claude"
-      ? `Read ${join(claudeReviewSkill, "SKILL.md")} and follow it as the code-review skill.`
-      : "Run the code-review skill.";
+  function reviewerGuide(harness: ReviewerSettings["harness"]): ReviewerGuide {
+    if (harness === "codex") return { method: "Run the code-review skill." };
+    return {
+      method: `Read ${join(claudeReviewSkill, "SKILL.md")} and follow it as the code-review skill.`,
+      shellRule: CLAUDE_SHELL_RULE,
+    };
   }
 
   function reviewerProblem(harness: ReviewerSettings["harness"]): string | undefined {
@@ -514,7 +532,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
 
   /** The round's own instructions, with the person's words after them. */
   function roundParts(review: Review, steered?: Steered) {
-    const opening = roundPrompt(review, reviewMethod(review.reviewer.harness));
+    const opening = roundPrompt(review, reviewerGuide(review.reviewer.harness));
     return steered ? [opening, steeringWords(steered.ref, steered.words, false)] : [opening];
   }
 
@@ -729,7 +747,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       const log = round.log(plan.launchId);
       const output = round.output(review.current.requestId);
       const argv = reviewerCommand(checkout, review, {
-        prompt: roundPrompt(review, reviewMethod(review.reviewer.harness)),
+        prompt: roundPrompt(review, reviewerGuide(review.reviewer.harness)),
         reviewSkill: claudeReviewSkill,
         conversation: plan.conversation,
         output,

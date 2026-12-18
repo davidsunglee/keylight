@@ -6,9 +6,15 @@ export function codexModelArgs({ model, effort }: ModelChoice): string[] {
   return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : [])];
 }
 
-function failure(event: Record<string, unknown>): string | undefined {
-  if (event.type === "error") return text(event.message);
+/**
+ * The failure an event reports. Codex reports a dropped stream it retries as
+ * an `error`, so an error a later completed turn follows was recovered from;
+ * a failed turn stays failed.
+ */
+function failure(event: Record<string, unknown>, recovered: boolean): string | undefined {
+  if (event.type === "error" && !recovered) return text(event.message);
   if (event.type === "turn.failed") return text((event.error as { message?: unknown } | undefined)?.message);
+  return undefined;
 }
 
 /** `codex exec --json` reports its thread as an event and writes the final message to the output file. */
@@ -30,7 +36,8 @@ export const codexHeadless: HeadlessProvider = {
   read(log, output) {
     const events = jsonLines(log);
     const conversation = text(events.find((event) => event.type === "thread.started")?.thread_id);
-    const problem = events.map(failure).findLast(Boolean);
+    const completed = events.findLastIndex((event) => event.type === "turn.completed");
+    const problem = events.map((event, i) => failure(event, i < completed)).findLast(Boolean);
     if (problem) return { conversation, problem };
     if (!output?.trim()) return { conversation, problem: "Codex wrote no final message" };
     return { conversation, result: output };

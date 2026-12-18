@@ -664,7 +664,8 @@ describe.serial("profiles", () => {
     harness.plan({ tdd: [{ write: { "03-tdd-demo.md": "" } }] });
     const resumed = await keylight("task", "run", "--until", "tdd");
     expect(resumed.code).toBe(0);
-    expect(harness.launches()[3]?.argv).toEqual(["resume", ...options, "codex-tdd"]);
+    const writableFolder = ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([folder])}`];
+    expect(harness.launches()[3]?.argv).toEqual(["resume", ...options.slice(0, -2), ...writableFolder, "codex-tdd"]);
   });
 
   test("a headless Codex session that exits nonzero is not finished", async () => {

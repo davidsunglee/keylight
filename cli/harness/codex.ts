@@ -81,13 +81,24 @@ function codexPermissionFlags({ launch, mode, supervised }: SessionRequest): str
   return ["-s", launch.permissions, ...(supervised && mode === "headless" ? ["-a", "never"] : [])];
 }
 
+/**
+ * Makes the task folder writable. `codex resume` refuses `--add-dir`, and a
+ * resumed session keeps no directory added at launch, so a resume names the
+ * folder as the sandbox's one extra writable root instead.
+ */
+function taskFolderArgs(folder: string, resumed: boolean): string[] {
+  if (!resumed) return ["--add-dir", folder];
+  return ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([folder])}`];
+}
+
 function prepareCodex(request: SessionRequest): PreparedSession {
   const { folder, launch, start, resume } = request;
   const oneShot = isOneShot(request);
-  const argv = oneShot ? ["codex", "exec"] : resume ? ["codex", "resume"] : ["codex"];
+  const resumed = !oneShot && resume !== undefined;
+  const argv = oneShot ? ["codex", "exec"] : resumed ? ["codex", "resume"] : ["codex"];
   argv.push(...codexModelArgs(launch), ...codexPermissionFlags(request), ...(request.supervised ? codexHooks() : []));
   const launchProblem = codexLaunchProblem(request);
-  argv.push("--add-dir", folder, ...(launchProblem ? [] : (launch.args ?? [])));
+  argv.push(...taskFolderArgs(folder, resumed), ...(launchProblem ? [] : (launch.args ?? [])));
   if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));
   else argv.push(resume.id, ...(resume.message ? [resume.message] : []));
   // Codex takes no sub-agent settings.
