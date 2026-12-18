@@ -10,258 +10,206 @@ import { tempDir } from "../cli/test/support";
 const root = join(import.meta.dir, "..");
 const SCRIPTS = "plugin/skills/review-loop/scripts";
 
-interface Case {
-  file: string;
-  code: string;
-  allowed: boolean;
-}
-
-const cases: Case[] = [
-  { file: `${SCRIPTS}/lifecycle.ts`, code: 'import type { Review } from "./contracts";', allowed: true },
-  { file: `${SCRIPTS}/lifecycle.ts`, code: 'import type { RoundWork } from "./drive-round";', allowed: false },
-  { file: `${SCRIPTS}/lifecycle.ts`, code: 'import { readFileSync } from "node:fs";', allowed: false },
-  { file: `${SCRIPTS}/contracts.ts`, code: 'import type { Conversation } from "./harness";', allowed: false },
-  { file: `${SCRIPTS}/drive-round.ts`, code: 'import { reviewLifecycle } from "./lifecycle";', allowed: true },
-  { file: `${SCRIPTS}/drive-round.ts`, code: 'import { publishFindings } from "./findings";', allowed: true },
-  { file: `${SCRIPTS}/drive-round.ts`, code: 'import { standaloneStore } from "./standalone-store";', allowed: false },
-  { file: `${SCRIPTS}/drive-round.ts`, code: 'import { HEADLESS } from "./harness";', allowed: false },
-  { file: `${SCRIPTS}/findings.ts`, code: 'import { digest } from "./findings-format";', allowed: true },
-  {
-    file: `${SCRIPTS}/findings.ts`,
-    code: 'import type { ReviewerSession } from "./reviewer-session";',
-    allowed: false,
+const cases: Record<string, { allow?: string[]; deny?: string[] }> = {
+  [`${SCRIPTS}/lifecycle.ts`]: {
+    allow: ['import type { Review } from "./contracts";'],
+    deny: ['import type { RoundWork } from "./drive-round";', 'import { readFileSync } from "node:fs";'],
   },
-  { file: `${SCRIPTS}/findings.ts`, code: 'import { HEADLESS } from "./harness";', allowed: false },
-  { file: `${SCRIPTS}/verify-findings.ts`, code: 'import { readFindings } from "./findings-format";', allowed: true },
-  { file: `${SCRIPTS}/verify-findings.ts`, code: 'export { publishFindings } from "./findings";', allowed: false },
-  { file: `${SCRIPTS}/reviewer-session.ts`, code: 'import { HEADLESS } from "./harness";', allowed: true },
-  {
-    file: `${SCRIPTS}/reviewer-session.ts`,
-    code: 'import { claudeHeadless } from "./harness/claude";',
-    allowed: false,
+  [`${SCRIPTS}/contracts.ts`]: {
+    deny: ['import type { Conversation } from "./harness";'],
   },
-  { file: `${SCRIPTS}/reviewer-session.ts`, code: 'import { reviewLifecycle } from "./lifecycle";', allowed: false },
-  { file: `${SCRIPTS}/review.ts`, code: 'import { standaloneStore } from "./standalone-store";', allowed: true },
-  { file: `${SCRIPTS}/round-command.ts`, code: 'import { driveRound } from "./drive-round";', allowed: true },
-  { file: `${SCRIPTS}/review.ts`, code: 'import { startProcess } from "./harness/process";', allowed: false },
-  { file: `${SCRIPTS}/review.ts`, code: 'const settings = await import("../../../../cli/settings");', allowed: false },
-  { file: `${SCRIPTS}/review.ts`, code: 'import { subagents } from "../../keylight/briefs";', allowed: false },
-  { file: `${SCRIPTS}/review.ts`, code: 'import MarkdownIt from "markdown-it";', allowed: false },
-  { file: `${SCRIPTS}/harness/codex.ts`, code: 'import { jsonLines } from "./headless";', allowed: true },
-  { file: `${SCRIPTS}/harness/codex.ts`, code: 'import type { Review } from "../contracts";', allowed: false },
-  {
-    file: `${SCRIPTS}/harness/nested/probe.ts`,
-    code: 'import { FINDINGS_SCHEMA } from "../../findings-format";',
-    allowed: false,
+  [`${SCRIPTS}/drive-round.ts`]: {
+    allow: ['import { reviewLifecycle } from "./lifecycle";', 'import { publishFindings } from "./findings";'],
+    deny: ['import { standaloneStore } from "./standalone-store";', 'import { HEADLESS } from "./harness";'],
   },
-  {
-    file: "cli/harness/claude.ts",
-    code: 'import { HEADLESS } from "../../plugin/skills/review-loop/scripts/harness";',
-    allowed: true,
+  [`${SCRIPTS}/findings.ts`]: {
+    allow: ['import { digest } from "./findings-format";'],
+    deny: ['import type { ReviewerSession } from "./reviewer-session";', 'import { HEADLESS } from "./harness";'],
   },
-  {
-    file: "cli/harness/claude.ts",
-    code: 'import { claudeHeadless } from "../../plugin/skills/review-loop/scripts/harness/claude";',
-    allowed: false,
+  [`${SCRIPTS}/verify-findings.ts`]: {
+    allow: ['import { readFindings } from "./findings-format";'],
+    deny: ['export { publishFindings } from "./findings";'],
   },
-  {
-    file: "cli/supervised.ts",
-    code: 'import { startProcess } from "../plugin/skills/review-loop/scripts/harness";',
-    allowed: false,
+  [`${SCRIPTS}/reviewer-session.ts`]: {
+    allow: [
+      'import { HEADLESS } from "./harness";',
+      'import { nativeCodexArgs } from "./codex-review-policy";',
+      'import { observeHook } from "./native-review";',
+    ],
+    deny: ['import { claudeHeadless } from "./harness/claude";', 'import { reviewLifecycle } from "./lifecycle";'],
   },
-  {
-    file: "cli/step-progress/stored.ts",
-    code: 'import type { Review } from "../../plugin/skills/review-loop/scripts/contracts";',
-    allowed: true,
+  [`${SCRIPTS}/review.ts`]: {
+    allow: ['import { standaloneStore } from "./standalone-store";'],
+    deny: [
+      'import { startProcess } from "./harness/process";',
+      'const settings = await import("../../../../cli/settings");',
+      'import { subagents } from "../../keylight/briefs";',
+      'import MarkdownIt from "markdown-it";',
+    ],
   },
-  {
-    file: "cli/step-progress/reviews.ts",
-    code: 'import { reviewLifecycle } from "../../plugin/skills/review-loop/scripts/lifecycle";',
-    allowed: true,
+  [`${SCRIPTS}/round-command.ts`]: {
+    allow: ['import { driveRound } from "./drive-round";'],
   },
-  {
-    file: "cli/step-progress/reviews.ts",
-    code: 'import { driveRound } from "../../plugin/skills/review-loop/scripts/drive-round";',
-    allowed: false,
+  [`${SCRIPTS}/harness/codex.ts`]: {
+    allow: ['import { jsonLines } from "./headless";'],
+    deny: ['import type { Review } from "../contracts";'],
   },
-  {
-    file: "cli/step-progress/reviews.ts",
-    code: 'export { reviewerSession } from "../../plugin/skills/review-loop/scripts/reviewer-session";',
-    allowed: false,
+  [`${SCRIPTS}/harness/nested/probe.ts`]: {
+    deny: [
+      'import { FINDINGS_SCHEMA } from "../../findings-format";',
+      'export { observeHook } from "../../native-review";',
+    ],
   },
-  {
-    file: "cli/step-progress/reviews.ts",
-    code: 'import { hasCleanFindings } from "../../plugin/skills/review-loop/scripts/verify-findings";',
-    allowed: false,
+  "cli/harness/claude.ts": {
+    allow: ['import { HEADLESS } from "../../plugin/skills/review-loop/scripts/harness";'],
+    deny: ['import { claudeHeadless } from "../../plugin/skills/review-loop/scripts/harness/claude";'],
   },
-  { file: "cli/step-progress/reviews.ts", code: 'const run = await import("../review");', allowed: false },
-  { file: "cli/step-progress/reviews.ts", code: 'import { splitPane } from "../rex";', allowed: false },
-  { file: "cli/step-progress/reviews.ts", code: 'import type { RunMode } from "../run";', allowed: false },
-  {
-    file: "cli/evidence.ts",
-    code: 'import { hasCleanFindings } from "../plugin/skills/review-loop/scripts/verify-findings";',
-    allowed: true,
+  "cli/supervised.ts": {
+    allow: ['import { reviewDriver } from "./review";'],
+    deny: [
+      'import { startProcess } from "../plugin/skills/review-loop/scripts/harness";',
+      'import { driveRound } from "../plugin/skills/review-loop/scripts/drive-round";',
+    ],
   },
-  {
-    file: "cli/evidence.ts",
-    code: 'import { REX_SESSION_VARS } from "../plugin/skills/review-loop/scripts/harness/rex-env";',
-    allowed: true,
+  "cli/step-progress/stored.ts": {
+    allow: ['import type { Review } from "../../plugin/skills/review-loop/scripts/contracts";'],
   },
-  {
-    file: "cli/evidence.ts",
-    code: 'import { publishFindings } from "../plugin/skills/review-loop/scripts/findings";',
-    allowed: false,
+  "cli/step-progress/reviews.ts": {
+    allow: [
+      'import { reviewLifecycle } from "../../plugin/skills/review-loop/scripts/lifecycle";',
+      'import { unclaimedTells } from "./tell-state";',
+    ],
+    deny: [
+      'import { driveRound } from "../../plugin/skills/review-loop/scripts/drive-round";',
+      'export { reviewerSession } from "../../plugin/skills/review-loop/scripts/reviewer-session";',
+      'import { hasCleanFindings } from "../../plugin/skills/review-loop/scripts/verify-findings";',
+      'const run = await import("../review");',
+      'import { splitPane } from "../rex";',
+      'import type { RunMode } from "../run";',
+    ],
   },
-  {
-    file: "cli/rex.ts",
-    code: 'import { openPane } from "../plugin/skills/review-loop/scripts/harness";',
-    allowed: true,
+  "cli/evidence.ts": {
+    allow: [
+      'import { hasCleanFindings } from "../plugin/skills/review-loop/scripts/verify-findings";',
+      'import { REX_SESSION_VARS } from "../plugin/skills/review-loop/scripts/harness/rex-env";',
+    ],
+    deny: ['import { publishFindings } from "../plugin/skills/review-loop/scripts/findings";'],
   },
-  {
-    file: "cli/rex.ts",
-    code: 'import { openPane } from "../plugin/skills/review-loop/scripts/harness/rex";',
-    allowed: false,
+  "cli/rex.ts": {
+    allow: ['import { openPane } from "../plugin/skills/review-loop/scripts/harness";'],
+    deny: [
+      'import { openPane } from "../plugin/skills/review-loop/scripts/harness/rex";',
+      'import { reviewerSession } from "../plugin/skills/review-loop/scripts/reviewer-session";',
+    ],
   },
-  {
-    file: "cli/rex.ts",
-    code: 'import { reviewerSession } from "../plugin/skills/review-loop/scripts/reviewer-session";',
-    allowed: false,
+  [`${SCRIPTS}/native-review.ts`]: {
+    allow: ['import { readTopLevelHook } from "./harness";', 'import { tellCarrier } from "./harness";'],
+    deny: ['import { readTopLevelHook } from "./harness/hooks";', 'import { reviewLifecycle } from "./lifecycle";'],
   },
-  { file: `${SCRIPTS}/native-review.ts`, code: 'import { readTopLevelHook } from "./harness";', allowed: true },
-  { file: `${SCRIPTS}/native-review.ts`, code: 'import { readTopLevelHook } from "./harness/hooks";', allowed: false },
-  { file: `${SCRIPTS}/native-review.ts`, code: 'import { reviewLifecycle } from "./lifecycle";', allowed: false },
-  { file: `${SCRIPTS}/codex-review-policy.ts`, code: 'import { HEADLESS } from "./harness";', allowed: false },
-  { file: `${SCRIPTS}/review-hook.ts`, code: 'import { observeHook } from "./native-review";', allowed: true },
-  { file: `${SCRIPTS}/review-hook.ts`, code: 'import { driveRound } from "./drive-round";', allowed: false },
-  { file: `${SCRIPTS}/review-hook.ts`, code: 'import { reviewLifecycle } from "./lifecycle";', allowed: false },
-  { file: `${SCRIPTS}/review-hook.ts`, code: 'import { standaloneStore } from "./standalone-store";', allowed: false },
-  { file: `${SCRIPTS}/native-review.ts`, code: 'import { tellCarrier } from "./harness";', allowed: true },
-  { file: `${SCRIPTS}/native-review.ts`, code: 'import { reviewLifecycle } from "./lifecycle";', allowed: false },
-  { file: "cli/step-progress/tell-state.ts", code: 'import type { TellHistory } from "./tells";', allowed: true },
-  { file: "cli/step-progress/tell-state.ts", code: 'import { appendObservation } from "./log";', allowed: false },
-  { file: "cli/step-progress/tell-state.ts", code: 'import { lendSnapshot } from "../record";', allowed: false },
-  { file: "cli/step-progress/reviews.ts", code: 'import { unclaimedTells } from "./tell-state";', allowed: true },
-  { file: "cli/hooks.ts", code: 'import { recipientTellState } from "./step-progress/tell-state";', allowed: false },
-  { file: "cli/hooks.ts", code: 'import { passToReviewer } from "./step-progress/mid-turn";', allowed: false },
-  { file: "cli/hooks.ts", code: 'import { logReviewObservations } from "./step-progress";', allowed: true },
-  {
-    file: `${SCRIPTS}/reviewer-session.ts`,
-    code: 'import { nativeCodexArgs } from "./codex-review-policy";',
-    allowed: true,
+  [`${SCRIPTS}/codex-review-policy.ts`]: {
+    deny: ['import { HEADLESS } from "./harness";'],
   },
-  { file: `${SCRIPTS}/reviewer-session.ts`, code: 'import { observeHook } from "./native-review";', allowed: true },
-  {
-    file: `${SCRIPTS}/harness/rex.ts`,
-    code: 'import { nativeCodexArgs } from "../codex-review-policy";',
-    allowed: false,
+  [`${SCRIPTS}/review-hook.ts`]: {
+    allow: ['import { observeHook } from "./native-review";'],
+    deny: [
+      'import { driveRound } from "./drive-round";',
+      'import { reviewLifecycle } from "./lifecycle";',
+      'import { standaloneStore } from "./standalone-store";',
+    ],
   },
-  {
-    file: `${SCRIPTS}/harness/nested/probe.ts`,
-    code: 'export { observeHook } from "../../native-review";',
-    allowed: false,
+  "cli/step-progress/tell-state.ts": {
+    allow: ['import type { TellHistory } from "./tells";'],
+    deny: ['import { appendObservation } from "./log";', 'import { lendSnapshot } from "../record";'],
   },
-  { file: "cli/review.ts", code: 'import { stepHarness } from "./harness";', allowed: true },
-  {
-    file: "cli/review.ts",
-    code: 'import type { Review } from "../plugin/skills/review-loop/scripts/contracts";',
-    allowed: true,
+  "cli/hooks.ts": {
+    allow: ['import { logReviewObservations } from "./step-progress";'],
+    deny: [
+      'import { recipientTellState } from "./step-progress/tell-state";',
+      'import { passToReviewer } from "./step-progress/mid-turn";',
+      'import { observeHook } from "../plugin/skills/review-loop/scripts/native-review";',
+    ],
   },
-  {
-    file: "cli/review.ts",
-    code: 'import { reviewerSession } from "../plugin/skills/review-loop/scripts/reviewer-session";',
-    allowed: false,
+  [`${SCRIPTS}/harness/rex.ts`]: {
+    deny: ['import { nativeCodexArgs } from "../codex-review-policy";'],
   },
-  { file: "cli/supervised.ts", code: 'import { reviewDriver } from "./review";', allowed: true },
-  {
-    file: "cli/supervised.ts",
-    code: 'import { driveRound } from "../plugin/skills/review-loop/scripts/drive-round";',
-    allowed: false,
+  "cli/review.ts": {
+    allow: [
+      'import { stepHarness } from "./harness";',
+      'import type { Review } from "../plugin/skills/review-loop/scripts/contracts";',
+      'import { runRound } from "../plugin/skills/review-loop/scripts/round-command";',
+    ],
+    deny: [
+      'import { reviewerSession } from "../plugin/skills/review-loop/scripts/reviewer-session";',
+      'import { driveRound } from "../plugin/skills/review-loop/scripts/drive-round";',
+      'import { stepReviews } from "./step-progress/reviews";',
+    ],
   },
-  {
-    file: "cli/hooks.ts",
-    code: 'import { observeHook } from "../plugin/skills/review-loop/scripts/native-review";',
-    allowed: false,
+  "cli/step-progress/log.ts": {
+    allow: ['import type { ReviewerObservation } from "../../plugin/skills/review-loop/scripts/contracts";'],
+    deny: [
+      'import { openPane } from "../rex";',
+      'import { recordHook } from "../hooks";',
+      'import { observeHook } from "../../plugin/skills/review-loop/scripts/native-review";',
+    ],
   },
-  { file: "cli/step-progress/log.ts", code: 'import { openPane } from "../rex";', allowed: false },
-  { file: "cli/step-progress/log.ts", code: 'import { recordHook } from "../hooks";', allowed: false },
-  {
-    file: "cli/step-progress/log.ts",
-    code: 'import type { ReviewerObservation } from "../../plugin/skills/review-loop/scripts/contracts";',
-    allowed: true,
+  "cli/run.ts": {
+    deny: ['import { runRound } from "../plugin/skills/review-loop/scripts/round-command";'],
   },
-  {
-    file: "cli/step-progress/log.ts",
-    code: 'import { observeHook } from "../../plugin/skills/review-loop/scripts/native-review";',
-    allowed: false,
+  "cli/commands/step.ts": {
+    deny: [
+      'import type { RoundArgs } from "../../plugin/skills/review-loop/scripts/round-command";',
+      'export * from "../../plugin/skills/review-loop/scripts/lifecycle";',
+    ],
   },
-  {
-    file: "cli/review.ts",
-    code: 'import { runRound } from "../plugin/skills/review-loop/scripts/round-command";',
-    allowed: true,
+  "cli/future/nested.ts": {
+    allow: ['import { taskSteps } from "../step-progress";'],
+    deny: [
+      'import type { StoredProgress } from "../step-progress/stored";',
+      'import { reviewLifecycle } from "../../plugin/skills/review-loop/scripts/lifecycle";',
+    ],
   },
-  {
-    file: "cli/review.ts",
-    code: 'import { driveRound } from "../plugin/skills/review-loop/scripts/drive-round";',
-    allowed: false,
-  },
-  { file: "cli/review.ts", code: 'import { stepReviews } from "./step-progress/reviews";', allowed: false },
-  {
-    file: "cli/run.ts",
-    code: 'import { runRound } from "../plugin/skills/review-loop/scripts/round-command";',
-    allowed: false,
-  },
-  {
-    file: "cli/commands/step.ts",
-    code: 'import type { RoundArgs } from "../../plugin/skills/review-loop/scripts/round-command";',
-    allowed: false,
-  },
-  { file: "cli/future/nested.ts", code: 'import { taskSteps } from "../step-progress";', allowed: true },
-  {
-    file: "cli/future/nested.ts",
-    code: 'import type { StoredProgress } from "../step-progress/stored";',
-    allowed: false,
-  },
-  {
-    file: "cli/commands/step.ts",
-    code: 'export * from "../../plugin/skills/review-loop/scripts/lifecycle";',
-    allowed: false,
-  },
-  {
-    file: "cli/future/nested.ts",
-    code: 'import { reviewLifecycle } from "../../plugin/skills/review-loop/scripts/lifecycle";',
-    allowed: false,
-  },
-];
+};
 
 interface Diagnostic {
   category: string;
   location: { path: string; start: { line: number } };
 }
 
-test("biome.json keeps the review-loop runtime self-contained and its consumers on their entrances", () => {
+test("biome.json keeps the review-loop runtime self-contained and its consumers on their entrances", async () => {
   using tree = tempDir();
   const config = JSON.parse(readFileSync(join(root, "biome.json"), "utf8"));
   delete config.$schema;
   config.vcs = { enabled: false };
   writeFileSync(join(tree.path, "biome.json"), JSON.stringify(config));
-  const files = Map.groupBy(cases, ({ file }) => file);
-  for (const [file, lines] of files) {
-    mkdirSync(dirname(join(tree.path, file)), { recursive: true });
-    writeFileSync(join(tree.path, file), `${lines.map(({ code }) => code).join("\n")}\n`);
+  const expected = new Set<string>();
+  for (const [file, { allow = [], deny = [] }] of Object.entries(cases)) {
+    const path = join(tree.path, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, [...allow, ...deny, ""].join("\n"));
+    for (let i = 1; i <= deny.length; i++) expected.add(`${file}:${allow.length + i}`);
   }
-  const lint = Bun.spawnSync(
-    [join(root, "node_modules", ".bin", "biome"), "lint", "--only=style/noRestrictedImports", "--reporter=json", "."],
-    { cwd: tree.path, stdout: "pipe", stderr: "pipe" },
+
+  const report = join(tree.path, "diagnostics.json");
+  const lint = Bun.spawn(
+    [
+      join(root, "node_modules", ".bin", "biome"),
+      "lint",
+      "--only=style/noRestrictedImports",
+      "--max-diagnostics=none",
+      "--reporter=json",
+      `--reporter-file=${report}`,
+      ".",
+    ],
+    { cwd: tree.path, stdout: "ignore", stderr: "pipe" },
   );
-  const { diagnostics } = JSON.parse(lint.stdout.toString()) as { diagnostics: Diagnostic[] };
+  const [code, stderr] = await Promise.all([lint.exited, new Response(lint.stderr).text()]);
+  expect(code, stderr).toBe(1);
+  expect(await Bun.file(report).exists(), stderr).toBe(true);
+  const { diagnostics } = (await Bun.file(report).json()) as { diagnostics: Diagnostic[] };
   const refused = new Set(
     diagnostics
       .filter(({ category }) => category === "lint/style/noRestrictedImports")
       .map(({ location }) => `${location.path}:${location.start.line}`),
   );
-  const verdicts = cases.map((each) => {
-    const line = files.get(each.file)!.indexOf(each) + 1;
-    return { ...each, allowed: !refused.has(`${each.file}:${line}`) };
-  });
-  expect(verdicts).toEqual(cases);
-});
+  expect(refused).toEqual(expected);
+}, 30_000);
