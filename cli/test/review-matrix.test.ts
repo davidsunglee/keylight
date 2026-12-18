@@ -244,8 +244,6 @@ function skillInvocation(c: Case): Invocation {
     ...sessionVars(c.invoker, "invoker"),
     PATH,
     REX_BLOCK: c.rex ? CALLER : undefined,
-    REX_SESSION: undefined,
-    REX_SERVER: undefined,
     KEYLIGHT_TASK: undefined,
     KEYLIGHT_TASK_FOLDER: undefined,
     KEYLIGHT_STEP: undefined,
