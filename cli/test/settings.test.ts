@@ -63,12 +63,24 @@ describe("loadSettings", () => {
     expect(load("# nothing but a comment\n")).toEqual(settings);
   });
 
+  test("the direct workflow reviews inside its implementation, and a workflow naming the former review step needs its own definition", () => {
+    const settings = load();
+    expect(settings.workflows.direct?.steps).toEqual(["grill", "worktree", "implement-decisions", "pr"]);
+    expect(settings.steps.review).toBeUndefined();
+    expect(settings.steps["implement-outline"]?.phases).toBe("structure-outline");
+    const legacy =
+      "workflows:\n  mine: { description: Mine., steps: [grill, worktree, implement-decisions, review, pr] }\n";
+    expect(problem(legacy)).toBe('<config>/config.yaml: workflow "mine" names an unknown step "review"');
+    const defined = load(`${legacy}steps:\n  review: { skill: kl:review-loop, mode: headless, in: worktree }\n`);
+    expect(defined.workflows.mine?.steps).toContain("review");
+  });
+
   test("the user's file adds and replaces settings, one step field and one profile entry at a time", () => {
     const settings = load(
       [
         "defaults: { workflow: mine, profile: fast }",
         "workflows:",
-        "  mine: { description: Mine., steps: [tdd, review] }",
+        "  mine: { description: Mine., steps: [tdd, pr] }",
         "  direct:",
         "    description: Only the grilling.",
         "    steps: [grill]",
@@ -86,7 +98,7 @@ describe("loadSettings", () => {
     );
     expect(settings.defaults.workflow).toBe("mine");
     expect(settings.defaults.profile).toBe("fast");
-    expect(settings.workflows.mine).toEqual({ description: "Mine.", steps: ["tdd", "review"] });
+    expect(settings.workflows.mine).toEqual({ description: "Mine.", steps: ["tdd", "pr"] });
     expect(settings.workflows.direct).toEqual({ description: "Only the grilling.", steps: ["grill"] });
     expect(settings.workflows.design?.steps).toHaveLength(7);
     expect(settings.steps.tdd).toEqual({
@@ -374,7 +386,6 @@ describe("resolveWorkflow", () => {
       grill: fable,
       worktree: undefined,
       "implement-decisions": claude,
-      review: claude,
       pr: claude,
     });
   });
@@ -397,7 +408,6 @@ describe("resolveWorkflow", () => {
       grill: astra,
       worktree: undefined,
       "implement-decisions": sol,
-      review: sol,
       pr: sol,
     });
   });
@@ -408,7 +418,6 @@ describe("resolveWorkflow", () => {
       "grill",
       "worktree",
       "implement-decisions",
-      "review",
       "pr",
     ]);
     expect(() => resolveWorkflow(settings, "nope", "claude")).toThrow(
@@ -455,7 +464,7 @@ describe("resolveWorkflow", () => {
     const resolved = resolveWorkflow(load(), "direct", "nope");
     const unknown = 'no profile named "nope". Known: claude, codex';
     expect(resolved.unknownProfile).toBe(unknown);
-    expect(resolved.steps.map((s) => s.problem)).toEqual([unknown, undefined, unknown, unknown, unknown]);
+    expect(resolved.steps.map((s) => s.problem)).toEqual([unknown, undefined, unknown, unknown]);
     expect(resolved.steps.every((s) => s.launch === undefined)).toBe(true);
   });
 

@@ -40,6 +40,16 @@ For each phase whose heading has no ✅, in order:
 
 Done when every phase heading carries ✅ and `git status --short` is empty.
 
+## 4. Review the implementation
+
+The whole implementation gets one review, under boundary `implementation`, measured from the task worktree's base commit that the opening message names. Keylight finishes the step only once that review, and every other review this session started, is clean.
+
+1. Run `keylight task status`. When this step lists an `implementation` review, continue it: its prompt is the file in the task folder's `reviews/` numbered as the review, and its next round is the listed round, or the one after a round whose findings are already remediated.
+2. Otherwise write its prompt to the path `keylight task next review-prompt implementation` prints, following [`../review-loop/REVIEW-PROMPT.md`](../review-loop/REVIEW-PROMPT.md): the decisions document and `task.md` are its spec, and the base commit is its `base`.
+3. Run the loop in [`../review-loop/SKILL.md`](../review-loop/SKILL.md) on the worktree, with that prompt and boundary `implementation`.
+
+Done when the review ended clean and `git status --short` is empty, or one of the loop's gates has put its question to the user.
+
 ## When you cannot proceed
 
 A decision contradicts the code or another decision, or a check still fails after you have found its cause and tried to fix it.
@@ -55,7 +65,7 @@ Respond with exactly this, filling in the document's link from `keylight viewer 
 ```markdown
 ### Status
 
-- [Implementation complete: N phases committed | Blocked in Phase N: one line on why]
+- [Implementation complete: N phases committed, reviewed clean in N rounds | Blocked in Phase N: one line on why | Review stopped at round N: one line on the question for the user]
 
 ---
 

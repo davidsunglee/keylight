@@ -1,10 +1,10 @@
 # Invoking the loop from Claude Code
 
-Host branch for [`SKILL.md`](SKILL.md). Use these mechanics for the reviewer process and remediator dispatch; the main skill owns the loop's semantics and gates.
+Host branch for [`SKILL.md`](SKILL.md). Use these mechanics for the round command and remediator dispatch; the main skill owns the loop's semantics and gates.
 
-## Run the reviewer
+## Run the round
 
-Run step 2's reviewer command with `</dev/null >"$ROUND/codex.log" 2>&1` appended through the Bash tool with `run_in_background: true`. Record the returned background task id and wait for that task's terminal exit notification. Then apply step 2's completion criterion in the main skill.
+Run step 2's round command from the worktree through the Bash tool with `run_in_background: true`. Record the returned background task id and wait for that task's terminal exit notification: a round takes upwards of ten minutes, and in Rex the reviewer works in its own pane meanwhile. The last line of the task's output is the accepted findings path; its exit status is step 2's. Then apply step 2's completion criterion in the main skill.
 
 ## Dispatch the remediator
 

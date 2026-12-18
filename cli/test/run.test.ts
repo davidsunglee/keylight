@@ -19,7 +19,17 @@ import {
   writeRecord,
   writeWorkflows,
 } from "./run-support";
-import { atTerminal, claudeGrant, FIXTURES, fakeHarness, git, keylight, scopedEnv, tempRepo } from "./support";
+import {
+  atTerminal,
+  claudeGrant,
+  FIXTURES,
+  fakeHarness,
+  finishedOutline,
+  git,
+  keylight,
+  scopedEnv,
+  tempRepo,
+} from "./support";
 
 const SKILLS = join(import.meta.dir, "../../plugin/skills");
 const HEADLESS = join(FIXTURES, "claude-headless.jsonl");
@@ -27,6 +37,8 @@ const SUBAGENT = join(FIXTURES, "claude-subagent.jsonl");
 const MODEL_ERROR = join(FIXTURES, "claude-model-error.jsonl");
 const UNATTENDED =
   "Nobody is watching this session. Finish the skill without asking questions; where it tells you to wait for the user, stop and say why.";
+const OUTLINE_REVIEWS =
+  "Keylight finishes this step once every phase of the outline is marked ✅ and each phase whose Review says Yes has a clean review under boundary phase-N; every review this session starts must end clean too.";
 const DESIGN = ["research-questions", "research", "tdd", "structure-outline", "worktree", "implement-outline", "pr"];
 
 describe.serial("keylight task run", () => {
@@ -267,7 +279,7 @@ describe.serial("keylight task run", () => {
         "",
         "▸ implement-outline  claude · opus · high · interactive",
         "  in <task worktree>",
-        `  claude /kl:implement-outline --session-id ${result.stdout.match(/--session-id ([\w-]+)/)?.[1]} --settings ${grant} --model opus --effort high --name 'demo · implement-outline'`,
+        `  claude '/kl:implement-outline\n\n${OUTLINE_REVIEWS}' --session-id ${result.stdout.match(/--session-id ([\w-]+)/)?.[1]} --settings ${grant} --model opus --effort high --name 'demo · implement-outline'`,
         "",
         "▸ pr  claude · opus · high · headless",
         "  in <task worktree>",
@@ -298,6 +310,7 @@ describe.serial("keylight task run", () => {
     expect(harness.launches()).toEqual([]);
 
     writeRecord(repo, done("research-questions", "research", "tdd", "structure-outline"));
+    finishedOutline(repo.folder("demo"));
     harness.plan({ pr: [{ replay: HEADLESS, write: { "05-pr-description-demo.md": "" } }] });
     using _terminal = atTerminal([""]);
     const result = await keylight("task", "run");

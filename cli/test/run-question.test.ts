@@ -217,7 +217,11 @@ describe.serial("a note for the next step", () => {
     });
 
     readRecord(repo).openStep("implement-outline", { harness: "claude" }, { taken: ["Run the review on every phase"] });
-    expect(await stepFacts()).toEqual({ step: "implement-outline", status: "open" });
+    expect(await stepFacts()).toEqual({
+      step: "implement-outline",
+      status: "open",
+      document: "04-structure-outline-demo.md",
+    });
   });
 
   test("an empty note returns to the question, and input that ends there leaves the step open", async () => {

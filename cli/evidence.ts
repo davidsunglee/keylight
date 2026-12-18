@@ -3,15 +3,15 @@
 // `keylight step deliver` checks the same evidence earlier, for the session
 // that delivered.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { phaseProgress } from "../core/documents";
+import { type Phase, phaseProgress } from "../core/documents";
 import type { ReviewsByBoundary } from "../plugin/skills/review-loop/scripts/contracts";
 import { REX_SESSION_VARS } from "../plugin/skills/review-loop/scripts/harness/rex-env";
 import { hasCleanFindings } from "../plugin/skills/review-loop/scripts/verify-findings";
 import { documentsIn } from "./documents";
 import type { TaskRecord } from "./record";
-import type { Settings, Step } from "./settings";
+import type { ReviewPolicy, Settings, Step } from "./settings";
 
 export interface EvidenceContext {
   task: string;
@@ -102,14 +102,80 @@ function reviewsProblem(reviews: ReviewsByBoundary): string | null {
   return null;
 }
 
+/** The phases document a step's evidence reads: its own, or the outline an outline implementation works from. */
+function phasesKind(step: Step, policy: ReviewPolicy | undefined): string | undefined {
+  return step.phases ?? (policy === "outline" ? "structure-outline" : undefined);
+}
+
+/** A document's phases, once every one is marked done, or why they are not. */
+function finishedPhases(kind: string, find: ReturnType<typeof documentsIn>, folder: string): Phase[] | string {
+  const doc = find(kind);
+  if (!doc) return `there is no ${kind} document`;
+  const { total, done, phases } = phaseProgress(readFileSync(join(folder, doc), "utf8"));
+  if (!total) return `${doc} has no phases`;
+  if (done < total) return `${done} of ${total} phases are marked done in ${doc}`;
+  return phases;
+}
+
+/**
+ * The boundaries an implementation must have reviewed whether or not its
+ * session started their reviews: the whole implementation for a direct one,
+ * and each phase whose Review says Yes for an outline one. A phase that says
+ * neither leaves its review undecided, which is the problem returned.
+ */
+function plannedBoundaries(policy: ReviewPolicy, phases: Phase[] | undefined): string[] | string {
+  if (policy === "direct") return ["implementation"];
+  const planned: string[] = [];
+  for (const { number, review } of phases ?? []) {
+    if (review === "missing") return `phase ${number} has no Review section saying Yes or No`;
+    if (review === "ambiguous") return `phase ${number}'s Review does not start with a single Yes or No`;
+    if (review === "yes") planned.push(`phase-${number}`);
+  }
+  return planned;
+}
+
+/** Why the task worktree at `cwd` is not clean, including when Git cannot say. */
+function dirtyWorktree(cwd: string): string | null {
+  if (!existsSync(cwd)) return `there is no task worktree at ${cwd}`;
+  const status = Bun.spawnSync(["git", "status", "--porcelain"], { cwd, stdout: "pipe", stderr: "pipe" });
+  if (status.exitCode !== 0) return `git status failed in ${cwd}: ${status.stderr.toString().trim()}`;
+  return status.stdout.length ? `${cwd} has uncommitted changes` : null;
+}
+
+/** The evidence an implementation step's reviews give: every planned review started, and every started one clean. */
+function implementationProblem(
+  policy: ReviewPolicy,
+  phases: Phase[] | undefined,
+  reviews: ReviewsByBoundary,
+  cwd: string,
+): string | null {
+  const planned = plannedBoundaries(policy, phases);
+  if (typeof planned === "string") return planned;
+  const dirty = dirtyWorktree(cwd);
+  if (dirty) return dirty;
+  const unreviewed = planned.find((boundary) => !Object.hasOwn(reviews, boundary));
+  if (unreviewed)
+    return policy === "direct"
+      ? "the implementation has no review; review it as boundary implementation"
+      : `phase ${unreviewed.slice("phase-".length)} has no review, which its Review section asks for`;
+  return reviewsProblem(reviews);
+}
+
+/** What a step should have left behind, as the evidence check sees it. */
+export interface EvidenceStep {
+  name: string;
+  step: Step;
+  /** How the step's work is reviewed, for a step that implements. */
+  reviewPolicy?: ReviewPolicy;
+}
+
 /**
  * What step `name` should have left behind, with `reviews` the reviews it
  * started as one read of its progress saw them. Returns the problem, or null
  * when it is all there.
  */
 export function missingEvidence(
-  name: string,
-  step: Step,
+  { name, step, reviewPolicy }: EvidenceStep,
   ctx: EvidenceContext,
   cwd: string,
   reviews: ReviewsByBoundary = {},
@@ -118,13 +184,9 @@ export function missingEvidence(
   if (step.produces && !find(step.produces)) {
     return `no ${step.produces} document was written to the task folder`;
   }
-  if (step.phases) {
-    const doc = find(step.phases);
-    if (!doc) return `there is no ${step.phases} document`;
-    const { total, done } = phaseProgress(readFileSync(join(ctx.folder, doc), "utf8"));
-    if (!total) return `${doc} has no phases`;
-    if (done < total) return `${done} of ${total} phases are marked done in ${doc}`;
-  }
+  const kind = phasesKind(step, reviewPolicy);
+  const phases = kind ? finishedPhases(kind, find, ctx.folder) : undefined;
+  if (typeof phases === "string") return phases;
   if (step.check) {
     const result = Bun.spawnSync(["sh", "-c", step.check], {
       cwd,
@@ -135,7 +197,7 @@ export function missingEvidence(
     if (result.exitCode !== 0)
       return `its check did not pass${result.stderr.length ? `: ${result.stderr.toString().trim().split("\n").at(-1)}` : ""}`;
   }
-  return reviewsProblem(reviews);
+  return reviewPolicy ? implementationProblem(reviewPolicy, phases, reviews, cwd) : reviewsProblem(reviews);
 }
 
 /** Where a step's session and its check run: the task worktree for a step that runs there, else the checkout. */

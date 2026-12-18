@@ -10,7 +10,7 @@ Four workflows string the steps together, and `keylight task run` takes a task t
 
 - **design** (the default): research questions → research → technical design → structure outline → worktree → implementation → pull request
 - **product**: the same, with product requirements before the technical design
-- **direct**: grilling → worktree → implementation from the decisions → review → pull request
+- **direct**: grilling → worktree → implementation from the decisions → pull request
 - **research**: research questions → research, ending at the research document
 
 | Step | Skill | Produces |
@@ -21,9 +21,9 @@ Four workflows string the steps together, and `keylight task run` takes a task t
 | Technical design | `kl:create-tdd` | How to build it, settled through an interview |
 | Structure outline | `kl:create-structure-outline` | The work as thin, verifiable phases |
 | Worktree | `kl:setup-worktree` | An isolated checkout linked to the task |
-| Implementation | `kl:implement-outline` | The code, one phase at a time |
-| Implementation, direct | `kl:implement-decisions` | The code, straight from a decisions document |
-| Review | `kl:review-loop` | Review findings settled round by round until clean |
+| Implementation | `kl:implement-outline` | The code, one phase at a time, each phase the outline marks reviewed |
+| Implementation, direct | `kl:implement-decisions` | The code, straight from a decisions document, reviewed as a whole |
+| Review, inside implementation or on its own | `kl:review-loop` | Review findings settled round by round until clean |
 | Pull request | `kl:open-pr` | The PR description |
 
 Each document has an `iterate-` skill (`kl:iterate-tdd`, `kl:iterate-research`, …) that revises it in place. `kl:show-me` explains anything visually along the way.

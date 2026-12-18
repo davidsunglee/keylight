@@ -111,7 +111,7 @@ describe.serial("keylight workflow list", () => {
       );
     const after = ["tdd", "structure-outline", "worktree", "implement-outline", "pr"];
     const expected = {
-      direct: ["grill", "worktree", "implement-decisions", "review", "pr"],
+      direct: ["grill", "worktree", "implement-decisions", "pr"],
       design: after,
       product: ["prd", ...after],
       research: [],
@@ -276,7 +276,7 @@ profiles:
       `
 defaults: { workflow: direct }
 workflows:
-  direct: { description: Just review., steps: [review] }
+  direct: { description: Just grilling., steps: [grill] }
 steps:
   research: { mode: headless }
 profiles:

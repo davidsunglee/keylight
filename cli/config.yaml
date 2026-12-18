@@ -11,7 +11,7 @@ defaults:
 workflows:
   direct:
     description: A change with a few clear options, settled in one discussion. Skips research and design.
-    steps: [grill, worktree, implement-decisions, review, pr]
+    steps: [grill, worktree, implement-decisions, pr]
   design:
     description: A change whose behaviour is settled and whose approach is open. Research, then a technical design.
     steps: [research-questions, research, tdd, structure-outline, worktree, implement-outline, pr]
@@ -39,6 +39,13 @@ workflows:
 #             are filled in
 #   confirm   false: when an interactive session ends, count the step as
 #             finished and continue without asking
+#
+# A step running kl:implement-outline or kl:implement-decisions also needs its
+# reviews, whatever the step is named: a clean task worktree, a clean review
+# of each outline phase whose Review says Yes, or of the whole implementation
+# for kl:implement-decisions, and a clean result for every other review its
+# session started. Settings that still name the former `review` step in a
+# workflow must remove it, or define it themselves.
 steps:
   research-questions:
     title: the research questions
@@ -84,6 +91,7 @@ steps:
     skill: kl:implement-outline
     mode: interactive
     in: worktree
+    phases: structure-outline
     confirm: false
   implement-decisions:
     title: the implementation
@@ -92,23 +100,6 @@ steps:
     in: worktree
     phases: decisions
     confirm: false
-  review:
-    title: the review
-    skill: kl:review-loop
-    mode: headless
-    in: worktree
-    prompt: |
-      Review the implementation of task {{ task }}.
-
-      - Worktree: {{ task_worktree }}
-      - Fixed point: {{ base_commit }}
-      - Spec: the decisions document and task.md in {{ folder }}
-      - Standards: CODING_STANDARDS.md at the repository root, when it exists
-      - Artifact directory: {{ folder }}
-      - Boundary: implementation
-    check: >-
-      jq -e '.verdict == "clean"'
-      "$(ls -d "$KEYLIGHT_TASK_FOLDER"/reviews/implementation/round-* | sort | tail -1)/findings.json"
   pr:
     title: the pull request
     skill: kl:open-pr

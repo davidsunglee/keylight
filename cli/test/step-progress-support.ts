@@ -15,7 +15,7 @@ type ReviewerTurnHook = NonNullable<ReviewerReport["point"]>;
 
 import { answer } from "./fakes/review-answers";
 import { type RecordWithSteps, withSteps } from "./run-support";
-import { tempDir } from "./support";
+import { finishedOutline, git, tempDir } from "./support";
 
 const WORKFLOW = [
   "defaults: { workflow: two }",
@@ -45,8 +45,8 @@ const indent = (lines: string[]) => lines.join("\n        ");
 /**
  * A task "demo" in a fresh folder whose research step's check waits at a
  * marker and whose tdd step's check wants a revision file, with both
- * documents written. A marked implementation runs in the checkout and its
- * check waits at the marker too.
+ * documents written. Its implementation runs in the clean checkout, with
+ * its outline done, and a marked one's check waits at the marker too.
  */
 export function task({ markedImplementation = false } = {}) {
   const dir = tempDir();
@@ -60,14 +60,16 @@ export function task({ markedImplementation = false } = {}) {
       `${WORKFLOW}steps:`,
       `  research:\n    check: |\n        ${indent(MARKED_CHECK)}`,
       `  tdd:\n    check: |\n        ${indent(REVISION_CHECK)}`,
-      markedImplementation
-        ? `  implement-outline:\n    in: checkout\n    check: |\n        ${indent(MARKED_CHECK)}`
-        : "",
+      `  implement-outline:\n    in: checkout${markedImplementation ? `\n    check: |\n        ${indent(MARKED_CHECK)}` : ""}`,
       "",
     ].join("\n"),
   );
   writeFileSync(join(folder, "02-research-demo.md"), "# Research\n");
   writeFileSync(join(folder, "03-tdd-demo.md"), "# TDD\n");
+  finishedOutline(folder);
+  // The implementation runs in a clean checkout, beside the task's files.
+  git(dir.path, "init", "-q");
+  writeFileSync(join(dir.path, ".git", "info", "exclude"), "/task/\n/config/\n");
   const settings = loadSettings(configDir);
   TaskRecord.create(folder, { workflow: "two", profile: "claude", checkout: dir.path }, settings);
   /** Another instance of the task's record, as a second process opens it. */

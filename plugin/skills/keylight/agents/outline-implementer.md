@@ -49,7 +49,7 @@ After implementing the phase:
 1. Run all automated verification commands listed in the Validation section
 2. Fix any issues before marking checkboxes complete
 3. Update the outline
-4. When your prompt says the phase gets a review, write the review prompt to the path that `keylight task next review-prompt phase-[N]-<slug>` prints. Follow the `REVIEW-PROMPT.md` your prompt points to. In the front matter, put the phase's starting commit as `base` and leave `head` empty: whoever dispatched you commits the phase and fills it in.
+4. When your prompt says the phase or your fix gets a review, write the review prompt to the path that `keylight task next review-prompt <slug>` prints, with the slug your prompt names: `phase-[N]`, or `phase-[N]-fix` for a fix. Follow the `REVIEW-PROMPT.md` your prompt points to. In the front matter, put the starting commit your prompt gives as `base` and leave `head` empty: whoever dispatched you commits the work and fills it in.
    Ask the reviewer to trace the changed behavior across phase boundaries. Where do parallel paths implement the same logic, duplicate state or data structures, repeat work or leave obsolete code behind? Distinguish true duplication from independent decisions and checks that serve different purposes.
 5. Report back:
    ```

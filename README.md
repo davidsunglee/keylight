@@ -90,7 +90,7 @@ order.
 | --- | --- |
 | `design` (default) | research-questions → research → tdd → structure-outline → worktree → implement-outline → pr |
 | `product` | the same, with `prd` before `tdd` |
-| `direct` | grill → worktree → implement-decisions → review → pr |
+| `direct` | grill → worktree → implement-decisions → pr |
 | `research` | research-questions → research, and no branch or pull request |
 
 ```sh
@@ -120,7 +120,7 @@ finish count as done. Only documents from before the worktree step can be
 carried, and the earlier task is left as it was.
 
 - **Headless steps** run unattended and the next step starts when they end:
-  research questions, research, review and pull request. Messages and tool
+  research questions, research and pull request. Messages and tool
   calls are shown as they happen.
 - **Interactive steps** are ordinary sessions. When you quit one, the runner
   asks whether the step is complete:
@@ -151,11 +151,68 @@ carried, and the earlier task is left as it was.
   reaches one session, and `keylight task status` lists them until then.
 - **A step is finished when its evidence is there**: its document exists, or
   every phase heading in the decisions document carries ✅, or its `check`
-  command passes. Otherwise the runner stops and says what is missing.
+  command passes. An implementation step also needs its
+  [reviews](#reviews-inside-implementation). Otherwise the runner stops and
+  says what is missing.
 - **The worktree step is a code step**: keylight creates the task worktree
   itself, without a session. `keylight task worktree` runs it by hand.
 
 Run it in a Rex tab per task: `rex run -- keylight task run`.
+
+### Reviews inside implementation
+
+Each implementation step reviews its own work with `review-loop`: a
+reviewer reviews the committed change against a review prompt, a sub-agent
+in the implementing session remediates, and the rounds repeat until the
+review is clean. A **review** is numbered by its prompt in the task folder's
+`reviews/` and covers one **boundary**, such as `implementation` or
+`phase-3`; its rounds, findings and remediation notes sit beside the prompt
+in `reviews/NN-<boundary>/`.
+
+- **What the step needs.** `implement-decisions` reviews the whole
+  implementation from the task worktree's base commit, as boundary
+  `implementation`. `implement-outline` reviews each phase whose `#### Review`
+  in the outline starts with Yes, as `phase-N`, and every phase must say Yes
+  or No there. Either step can start further reviews, such as `phase-3-fix`
+  after a fix the person found at a manual check, and every review it starts
+  counts. The step is finished only with each of those reviews clean, its
+  findings published as accepted, every phase marked ✅ and the task worktree
+  clean. A review run outside the workflow, or a findings file left in the
+  folder, counts for nothing. A step running either skill under another name
+  needs the same reviews.
+- **Who reviews.** A profile's `reviewer` names the reviewer's harness,
+  model and effort, and a step can name its own; see
+  [Workflows, steps and profiles](#workflows-steps-and-profiles). The person
+  can choose another for one review when asking for it. The first round pins
+  the reviewer and base commit for the whole review.
+- **Where it runs.** Inside Rex the reviewer is an ordinary Claude Code or
+  Codex session in a pane below the implementing session's, kept across the
+  review's rounds and closed once the review is clean. On a phone, swipe to
+  it. Outside Rex it runs headless, one process per round, resuming the same
+  conversation. Either way it can read the checkout and Git, and write
+  nothing there.
+- **Telling the reviewer something.** In a supervised run, ask the
+  supervisor to tell the reviewer of a boundary:
+  `keylight step tell --task TASK --reviewer phase-3 -- STEP TEXT`. During a
+  round the reviewer answers the round again with your words; after a
+  findings verdict they wait for the next round. A tell outstanding for a
+  reviewer keeps the step open, as one for its session does.
+- **Where a review stands.** `keylight task status` lists each review the
+  step started, with its number, round and state.
+- **A lost reviewer.** When the reviewer's conversation is gone, the
+  implementing session briefs a replacement from the prompt, the accepted
+  rounds, the ledger and your decisions, and the same round goes on.
+  Anything less, such as a closed pane or a runner replaced mid-round,
+  resumes the same conversation.
+- **Without Keylight.** `review-loop` also runs on its own, from any Git
+  checkout, with only the installed plugin: Codex reviews unless you choose
+  another reviewer, and its files go to the folder you name, or to a folder
+  outside the checkout.
+
+The built-in `direct` workflow used to end in a separate `review` step.
+Settings of your own that name `review` in a workflow must remove it or
+define the step themselves, and `keylight step reopen review` on an older
+task needs that definition.
 
 ### A supervised run in Rex panes
 
@@ -288,6 +345,7 @@ with `--profile` when starting or continuing a task.
 | Grilling, product requirements and technical design | Claude Code · Fable | gpt-6.3-astra |
 | Structure outline | Codex · gpt-6.2-sol | gpt-6.2-sol |
 | Other session steps | Claude Code · Opus | gpt-6.2-sol |
+| Reviewer of implementation | Codex · gpt-6.1-sol | Claude Code · Opus |
 
 Both profiles use high effort for every session. The `claude` profile also
 sets Sonnet at high effort for sub-agents in research questions and research.
@@ -300,7 +358,8 @@ request a different assignment.
 Run `keylight workflow show` to see the default workflow under the default
 profile. Try `keylight workflow show --profile codex` to compare the same
 steps under Codex. Each session step shows the launch settings Keylight
-would supply. A code step such as `worktree` has no launch. For an existing
+would supply, and an implementation step its reviewer. A code step such as
+`worktree` has no launch. For an existing
 task's progress and saved choices, use `keylight task status`.
 
 `keylight profile show` prints the default profile's definition, including
@@ -374,6 +433,13 @@ workflows:
 - When a step changes harness, it drops inherited settings for that step
   and uses the new harness defaults plus any fields in the new step entry.
   For example, switching `claude`'s `tdd` to Codex selects Sol and drops Fable.
+- `reviewer: { harness, model, effort }` on a profile or a step chooses who
+  reviews an implementation step. Each field comes from the step's reviewer,
+  then the profile's, then the profile's `harness-defaults` for the
+  reviewer's harness. A reviewer that changes harness keeps none of the
+  model and effort it would inherit, and changing the implementing harness
+  leaves the reviewer as it was. In Rex a profile of your own must name a
+  reviewer harness for its implementation steps.
 
 #### Choosing a profile for one task
 
@@ -463,7 +529,7 @@ With no task linked, the page goes to `<root>/<repo>/scratch/`.
 
 `create-tdd` and `implement-decisions` read `CODING_STANDARDS.md` at the
 repository root. In a TDD session its design principles are the **lenses**
-every recommendation is judged through. The review step measures the change
+every recommendation is judged through. Each review measures the change
 against the same file, so design and review share one source.
 
 ## Skills
@@ -477,8 +543,8 @@ against the same file, so design and review share one source.
 | Structure outline | `create-structure-outline` |
 | Worktree | `setup-worktree` |
 | Implementation | `implement-outline` (runs `review-loop` on the phases the outline marks for review) |
-| Implementation, direct | `implement-decisions` (from a decisions document) |
-| Review | `review-loop` (Codex reviews, a sub-agent fixes, until clean) |
+| Implementation, direct | `implement-decisions` (from a decisions document, then runs `review-loop` on the whole) |
+| Review, inside implementation or on its own | `review-loop` (a reviewer reviews, a sub-agent fixes, until clean) |
 | Pull request | `open-pr` |
 | The whole workflow, from one session | `run` |
 
@@ -489,7 +555,8 @@ Claude Code the workflow skills run only when invoked by name.
 
 Two skills come from outside this repository and are used by name:
 `grilling`, the first step of the `direct` workflow, and `code-review`, the
-two-axis review that `review-loop` hands to Codex.
+two-axis review that `review-loop` hands to its reviewer. A Claude Code
+reviewer finds `code-review` in Claude Code's own `skills` folder.
 
 **One definition, referenced.** Anything two skills need lives once and is
 reached by a relative link: `../keylight/TASKS.md` (task folders, document
@@ -535,6 +602,10 @@ After a pull or a skill change, refresh the copy:
 ```sh
 codex plugin remove kl@keylight && codex plugin add kl@keylight
 ```
+
+Refresh it with every update of the command as well: in a workflow,
+`review-loop` hands its rounds to `keylight`, and a copy older or newer than
+the command says so and leaves the review open until both match.
 
 A runner can keep working through an update. If an updated command times out
 waiting for a pre-update task lock, let the older command finish and retry.
@@ -655,7 +726,7 @@ can bypass. Before pushing, run the ones a change touches:
 | `bun run check:browser` | The viewer's render check at desktop and phone width | WebKit (below) |
 | `bun run check:audit` | No locked dependency has a known advisory | The network |
 | `bun run check:commits [base]` | Each commit subject in `<base>..HEAD` is `type(scope): subject`; the base defaults to `origin/main` | The branch's history |
-| `bun run check:harness` | Flags built by the CLI for Claude Code and Codex appear in their `--help`. The plugin reviewer has separate tests in `check` | `claude` and `codex` installed |
+| `bun run check:harness` | Flags built for Claude Code and Codex appear in their `--help`: the CLI's for workflow sessions, and the review loop's for its headless and native reviewers | `claude` and `codex` installed |
 
 `check:harness` also runs weekly, since a CLI release can drop a flag without a
 change here.

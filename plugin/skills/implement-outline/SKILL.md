@@ -41,9 +41,9 @@ For each phase:
 
 Record where the phase starts: add `Starting commit: <hash>`, from `git rev-parse HEAD`, on its own line under the phase title in the outline. It is the fixed point of the phase's review, and it tells a resumed session the phase has begun. After a rebase, replace it with the rebased commit.
 
-Decide now whether the phase gets a review, as step 3 describes.
+Settle now whether the phase gets a review, as step 3 describes.
 
-Then dispatch an `outline-implementer` sub-agent for the phase. Give it the paths to the documents and say which phase to implement. For a phase that gets a review, add the last paragraph of the example: the implementer writes the review prompt, because it knows the intent behind the change. Its guide is [`../review-loop/REVIEW-PROMPT.md`](../review-loop/REVIEW-PROMPT.md).
+Then dispatch an `outline-implementer` sub-agent for the phase. Give it the paths to the documents and say which phase to implement. For a phase that gets a review, add the last paragraph of the example: the implementer writes the review prompt, at the path `keylight task next review-prompt phase-[N]` prints, because it knows the intent behind the change. Its guide is [`../review-loop/REVIEW-PROMPT.md`](../review-loop/REVIEW-PROMPT.md).
 
 Example prompt:
 ```
@@ -60,7 +60,7 @@ Structure outline takes precedence over the other documents if they conflict.
 Focus only on Phase [N]. Stop after completing automated verification.
 Update progress markers in the outline as you complete validation steps.
 
-This phase gets a review. Write the review prompt as your last step, following /absolute/path/to/review-loop/REVIEW-PROMPT.md. The phase's starting commit is [hash].
+This phase gets a review. Write the review prompt as your last step, following /absolute/path/to/review-loop/REVIEW-PROMPT.md, at the path `keylight task next review-prompt phase-[N]` prints. The phase's starting commit is [hash].
 ```
 
 IMPORTANT — keep your prompt short. The implementer reads the documents itself. Do not duplicate the outline contents in your prompt.
@@ -74,9 +74,11 @@ IMPORTANT — keep your prompt short. The implementer reads the documents itself
 
 ### 3. Review the phase when the outline calls for it
 
-The outline decides which phases get a review: normally in the phase's `#### Review`, sometimes in its overview. Run the `kl:review-loop` skill on the committed phase when the outline calls for it, or the user asked for reviews. Where the outline is silent about a phase, the decision is yours, by the review rule in [`../create-structure-outline/SKILL.md`](../create-structure-outline/SKILL.md).
+The phase's `#### Review` decides, by the word its text starts with: Yes or No. Keylight reads that word, and finishes the implementation step only once every phase that says Yes has a clean review under boundary `phase-N`. Where the section is missing or starts with neither word, decide by the review rule in [`../create-structure-outline/SKILL.md`](../create-structure-outline/SKILL.md), or say Yes when the user asked for reviews, and write the decision there with its reason in a few words.
 
-Give it the review prompt the implementer wrote, the boundary `phase-N`, the phase's starting commit as the fixed point, and the task folder's `folder` path as its artifact directory. The review commits its own fixes and ends clean, or stops at one of its gates and puts the question to the human. The phase goes on once the review is clean.
+For a phase that says Yes, run the loop in [`../review-loop/SKILL.md`](../review-loop/SKILL.md) on the committed phase, with the review prompt the implementer wrote and the boundary `phase-N`. The prompt's `base` is the phase's starting commit. The review commits its own fixes and ends clean, or stops at one of its gates and puts the question to the human. The phase goes on once the review is clean.
+
+When the user asks for a review the outline does not plan, such as of a phase that says No or of several phases together, run the same loop under a boundary named for its scope, with a prompt of its own. Every review you start must end clean before Keylight finishes the step.
 
 ### 4. Settle the phase's manual checks
 
@@ -93,7 +95,7 @@ Manual checks come last, so the human checks the phase as it will stand, review 
   **Please check:**
   - [Each unchecked manual item from the outline]
   ```
-  When the human confirms, check the items off. When they report a problem, note the current commit, dispatch the implementer again with what they found, and commit its fix. Where the review rule calls for a review of the fix, run it under its own boundary, `phase-N-fix`, with that commit as the fixed point, so it starts its own round count. Then return to this step.
+  When the human confirms, check the items off. When they report a problem, note the current commit, dispatch the implementer again with what they found, and commit its fix. Where the review rule calls for a review of the fix, have that implementer write a new review prompt at the path `keylight task next review-prompt phase-N-fix` prints, with the noted commit as its `base`, and run the loop under boundary `phase-N-fix`. It starts its own review and round count; a second fix of the same phase gets a further prompt under the same boundary. Then return to this step.
 
 A manual check that states its own condition ("inspect the screenshots that differ") needs the human only when the condition holds. When it does not hold, check the item off and add a few words saying why.
 
@@ -110,7 +112,7 @@ Pick up at the first phase whose title has no ✅. That phase may be partly done
 - no starting commit under its title: it has not begun
 - unchecked automated checkboxes: the implementer did not finish, so dispatch it again
 - `git status --short` lists changes: it is implemented and not yet committed
-- otherwise it is committed. Where it gets a review, the task folder's `reviews/phase-N/` shows how far that went: no folder means the review has not started, and it is finished when the latest round's `findings.json` has the verdict `clean`. Running `kl:review-loop` on the same boundary continues an unfinished one.
+- otherwise it is committed. Where it gets a review, `keylight task status` shows how far that went: this step's `reviews` list each review it started, by boundary, with its number, round and state. No `phase-N` entry means the review has not started, and it is finished when its state is `clean`. Continue an unfinished one with its prompt, the file in `reviews/` numbered as the review, at its listed round, or the next once that round's findings are remediated. The same list shows fix reviews and any review the user asked for.
 
 ### Handling Issues
 
