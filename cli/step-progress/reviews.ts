@@ -5,13 +5,14 @@
 // reviewer and the reviewer's verdict race under that lock: whichever
 // commits first decides whether the round must be answered again.
 
-import type {
-  Review,
-  ReviewerObservation,
-  ReviewStore,
-  ReviewsByBoundary,
-  StagedFindings,
-  SteeringObstacle,
+import {
+  followSubmissions,
+  type Review,
+  type ReviewerObservation,
+  type ReviewStore,
+  type ReviewsByBoundary,
+  type StagedFindings,
+  type SteeringObstacle,
 } from "../../plugin/skills/review-loop/scripts/contracts";
 import { reviewLifecycle } from "../../plugin/skills/review-loop/scripts/lifecycle";
 import { TaskError } from "../errors";
@@ -164,18 +165,19 @@ function steeringObstacle(
   return awaiting ? { awaiting } : undefined;
 }
 
-/** The launch's last write of the staged findings, by its place in the review's log. */
+/** The submission that finished the round with the staged findings, by its place in the review's log. */
 function submissionOf(observations: ReviewerObservation[], review: Review, staged: StagedFindings) {
-  const launch = review.current.launch?.launchId;
-  const index = observations.findLastIndex(
-    (each) =>
-      each.launch === launch &&
-      each.event === "submission" &&
-      each.request === staged.requestId &&
-      each.sha256 === staged.sha256,
-  );
-  const written = observations[index];
-  return written ? { index, turn: written.turn, at: written.at ?? "" } : undefined;
+  const launch = review.current.launch;
+  const counted =
+    launch &&
+    followSubmissions(observations, {
+      launchId: launch.launchId,
+      request: staged.requestId,
+      conversation: launch.conversation,
+    }).counted;
+  if (counted?.submission.sha256 !== staged.sha256) return undefined;
+  const { index, submission } = counted;
+  return { index, turn: submission.turn, at: submission.at ?? "" };
 }
 
 /** Where the review's log holds the acknowledgement that settled `attempt`; past its end if nowhere. */

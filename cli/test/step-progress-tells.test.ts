@@ -401,6 +401,26 @@ describe("a busy reviewer's tell whose turn ends before its acknowledgement", ()
     expect(fx.review().current.requestId).not.toBe(request);
   });
 
+  test("a kept answer rewritten after the later acknowledgement in a turn then interrupted does not finish the round", () => {
+    const { fx, ref } = interruptedTell();
+    using _fx = fx;
+    const request = fx.review().current.requestId;
+    answersAgain(fx, "r2");
+    Bun.sleepSync(2);
+    fx.submit("r2", "clean");
+    fx.reviewerEnds("r2");
+    expect(fx.accept("clean")).toMatchObject({ held: true });
+
+    answersAgain(fx, "r3");
+    fx.reviewerHook([{ event: "acknowledgement", ref, turn: "r3" }]);
+    Bun.sleepSync(2);
+    fx.submit("r3", "clean");
+    fx.reviewerHook([{ event: "interrupt", turn: "r3" }]);
+    expect(fx.accept("clean")).toMatchObject({ refused: expect.stringContaining("steered"), revised: true });
+    expect(fx.review().current.requestId).not.toBe(request);
+    expect(fx.review().current.accepted).toBeUndefined();
+  });
+
   test("an acknowledgement for another attempt, or from another launch of the conversation, leaves the decision to the person", () => {
     const { fx, ref } = interruptedTell();
     using _fx = fx;

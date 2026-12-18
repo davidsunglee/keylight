@@ -103,13 +103,18 @@ function finish(
 
 /**
  * The pane a native round reuses: the review's own, when its reviewer is
- * still open there. A kept pane that cannot take the round is closed, so a
- * new one does not run beside it.
+ * still open there, once it is idle to take the round's prompt. A kept pane
+ * that cannot take the round is closed, so a new one does not run beside it.
  */
 function paneToReuse(review: Review, work: RoundWork, previous?: ReviewerLaunch) {
   const { session } = work;
   const reusable = session.mode === "native" && !previous ? session.reusablePane(review) : undefined;
   if (reusable && "problem" in reusable) return reusable;
+  const kept = reusable && { ...reusable, owner: work.owner, conversation: review.conversation };
+  if (kept && !session.idle(review, kept))
+    return {
+      waiting: `The reviewer in pane ${kept.pane} is busy; round ${review.current.round} is sent once it is idle.`,
+    };
   const unclosed = review.pane && !reusable && closeKept(review, work, review.pane);
   if (unclosed) return { problem: unclosed };
   return { reused: reusable };
@@ -195,7 +200,7 @@ async function launch(review: Review, work: RoundWork, previous?: ReviewerLaunch
   const problem = session.preflight(review);
   if (problem) return { problem };
   const pane = paneToReuse(review, work, previous);
-  if ("problem" in pane) return pane;
+  if (!("reused" in pane)) return pane;
   const { reused } = pane;
   const ref = refOf(review, reused?.launchId ?? crypto.randomUUID());
   const claimed = lifecycle.claimLaunch({
