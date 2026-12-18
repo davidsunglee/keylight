@@ -137,7 +137,11 @@ function plannedBoundaries(policy: ReviewPolicy, phases: Phase[] | undefined): s
 /** Why the task worktree at `cwd` is not clean, including when Git cannot say. */
 function dirtyWorktree(cwd: string): string | null {
   if (!existsSync(cwd)) return `there is no task worktree at ${cwd}`;
-  const status = Bun.spawnSync(["git", "status", "--porcelain"], { cwd, stdout: "pipe", stderr: "pipe" });
+  const status = Bun.spawnSync(["git", "status", "--porcelain", "--untracked-files=normal"], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   if (status.exitCode !== 0) return `git status failed in ${cwd}: ${status.stderr.toString().trim()}`;
   return status.stdout.length ? `${cwd} has uncommitted changes` : null;
 }

@@ -24,7 +24,6 @@ import { appendEvent, eventually, type FakeHarness, type FakeRex, fakeRex, git, 
 type Harness = ReviewerHarness;
 const HARNESSES: Harness[] = ["claude", "codex"];
 const CALLER = "block:caller";
-const SUPERVISOR = "block:supervisor";
 const FAKES = join(import.meta.dir, "fakes");
 const KEYLIGHT_ENTRY = join(import.meta.dir, "..", "keylight.ts");
 
@@ -135,6 +134,8 @@ interface Invocation extends Disposable {
   released(): Promise<unknown>;
   /** What hand-off sees: the step's evidence in a workflow, the accepted verdict standalone. */
   handOff(): string;
+  /** Runs `keylight <argv>` as the case's supervisor session, from its own Rex pane. */
+  supervise?(...argv: string[]): Promise<Output>;
 }
 
 function workflowInvocation(c: Case): Invocation {
@@ -162,6 +163,7 @@ function workflowInvocation(c: Case): Invocation {
       if (reviews) drive(reviews.occurrence, reviews.byBoundary);
     };
   })();
+  const supervise = c.supervisor && rex ? supervisorSession(fx, rex, c.supervisor) : undefined;
   return {
     harness: fx.harness,
     rex,
@@ -186,11 +188,26 @@ function workflowInvocation(c: Case): Invocation {
         return review()?.pane === undefined;
       }, "the clean reviewer's pane to close"),
     handOff: fx.evidence,
+    supervise,
     [Symbol.dispose]: () => {
       rex?.[Symbol.dispose]();
       fx[Symbol.dispose]();
     },
   };
+}
+
+/** Registers a supervisor session of `harness` in a pane of its own, as `keylight step open` does, and runs Keylight as it. */
+function supervisorSession(fx: ReturnType<typeof openImplementation>, rex: FakeRex, harness: Harness) {
+  const pane = rex.standIn();
+  readRecord(fx.repo).recordSupervisor(pane, () => null, `${harness}:supervisor`);
+  const env = {
+    REX_BLOCK: pane,
+    KEYLIGHT_STEP: undefined,
+    KEYLIGHT_TASK_FOLDER: undefined,
+    KEYLIGHT_REVIEW_CONTEXT: undefined,
+    ...sessionVars(harness, "supervisor"),
+  };
+  return (...argv: string[]) => spawnKeylight(argv, { env, signal: AbortSignal.timeout(15_000) });
 }
 
 /**
@@ -303,10 +320,10 @@ function nativeRounds(): string[] {
 /** What a headless launch was asked: the prompt argument, after `-p` for Claude Code and last for Codex. */
 const headlessPrompt = ({ program, argv }: ReviewerLaunch) => (program === "claude" ? argv[1]! : argv.at(-1)!);
 
-/** Whether the second launch resumes the conversation the first started. */
-function resumesFirst([first, second]: ReviewerLaunch[]) {
-  if (first!.program === "claude") return second!.argv[second!.argv.indexOf("--resume") + 1];
-  return second!.argv.includes("resume") ? "resumed" : undefined;
+/** The conversation a headless launch resumes, if it resumes one. */
+function resumedConversation({ program, argv }: ReviewerLaunch) {
+  const flag = argv.indexOf(program === "claude" ? "--resume" : "resume");
+  return flag === -1 ? undefined : argv[flag + 1];
 }
 
 async function runScenario(c: Case) {
@@ -323,8 +340,15 @@ async function runScenario(c: Case) {
     );
   expect(readFindings(readFileSync(first.stdout, "utf8"))).toMatchObject({ findings: { verdict: "findings" } });
   expect(inv.review()?.reviewer).toEqual(expected);
+  const started = inv.review()?.conversation;
   if (c.via !== "skill")
     expect(inv.handOff()).toBe("review 1 of implementation has findings to remediate from round 1");
+
+  if (inv.supervise) {
+    const told = await inv.supervise("step", "tell", "--reviewer", "implementation", "--", STEP, "Check the bound.");
+    expect(told).toMatchObject({ code: 0, stdout: expect.stringContaining("implementation reviewer (review 1)") });
+    if (c.supervisor === "codex") inv.harness.plan({ queue: [{ exit: 0 }] });
+  }
 
   const remediation = join(dirname(first.stdout), "remediation.md");
   writeFileSync(remediation, "S1: raised the bound to the requirement.\n");
@@ -347,19 +371,31 @@ async function runScenario(c: Case) {
     expect(inv.rex!.splits()).toEqual([expect.objectContaining({ anchor: CALLER, side: "below", focus: "false" })]);
     expect(nativeRounds()).toEqual([
       expect.stringContaining("round 1 of review 1"),
-      expect.stringContaining("round 2 of review 1"),
+      inv.supervise
+        ? expect.stringMatching(/round 2 of review 1[\s\S]*It carries tell attempt [0-9a-f]{8}\./)
+        : expect.stringContaining("round 2 of review 1"),
     ]);
     await inv.released();
   } else {
-    expect(resumesFirst(launches)).toBeDefined();
+    expect(started).toBeString();
+    expect(launches.map(resumedConversation)).toEqual([undefined, started]);
     expect(headlessPrompt(launches[1]!)).toContain(`The prior findings were remediated in: ${remediation}`);
   }
   expect(inv.review()?.current).toMatchObject({ round: 2, accepted: { verdict: "clean" } });
   expect(inv.handOff()).toBe("clean");
-  if (c.supervisor) {
-    const status = await spawnKeylight(["task", "status"], {
-      env: { REX_BLOCK: SUPERVISOR, KEYLIGHT_REVIEW_CONTEXT: undefined, ...sessionVars(c.supervisor, "supervisor") },
+  if (inv.supervise) {
+    const reported = await inv.supervise("task", "wait");
+    expect(reported).toMatchObject({
+      code: 0,
+      stdout: expect.stringMatching(
+        new RegExp(`${STEP}'s implementation reviewer's turn for tell attempt [0-9a-f]{8} ended\\. Review 1\\.`),
+      ),
     });
+    const wakes = inv.harness.launches().filter(({ program, argv }) => program === "codex" && argv[0] === "queue");
+    expect(wakes.map(({ argv }) => argv.slice(1, 3))).toEqual(
+      c.supervisor === "codex" ? [["--thread", "supervisor"]] : [],
+    );
+    const status = await inv.supervise("task", "status");
     expect(Bun.YAML.parse(status.stdout)).toMatchObject({
       steps: expect.arrayContaining([
         expect.objectContaining({

@@ -200,8 +200,9 @@ describe.serial("an implementation's planned reviews", () => {
     expect(fx.evidence()).toBe("clean");
   });
 
-  test("uncommitted changes in the task worktree hold an implementation back", () => {
+  test("uncommitted changes in the task worktree hold an implementation back, even untracked ones Git hides", () => {
     using fx = openImplementation();
+    git(fx.repo.checkout, "config", "status.showUntrackedFiles", "no");
     writeFileSync(join(fx.repo.checkout, "scratch.txt"), "uncommitted\n");
     expect(fx.evidence()).toBe(`${fx.repo.checkout} has uncommitted changes`);
   });

@@ -434,7 +434,7 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
     const diff = git(checkout, env, "diff", "--quiet", `${base}...HEAD`);
     if (diff.code === 0) return `Nothing is committed in ${checkout} since the base ${base}.`;
     if (diff.code !== 1) return `Git could not compare ${checkout} with ${base}: ${diff.err}`;
-    const status = git(checkout, env, "status", "--porcelain");
+    const status = git(checkout, env, "status", "--porcelain", "--untracked-files=normal");
     if (status.code !== 0) return `Git could not read the status of ${checkout}: ${status.err}`;
     if (status.out) return `${checkout} has uncommitted changes. Commit or remove them before the round.`;
   }

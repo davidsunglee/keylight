@@ -311,6 +311,7 @@ describe("a numbered round", () => {
   test("checks the base, the committed diff and a clean checkout before each round", async () => {
     using fx = reviewFixture();
     const path = fx.prompt("01-review-prompt-phase-1.md");
+    git(fx.checkout, "config", "status.showUntrackedFiles", "no");
     writeFileSync(join(fx.checkout, "stray.txt"), "");
     expect(await runRound(fx, { prompt: path, round: 1 })).toMatchObject({
       problem: expect.stringContaining("has uncommitted changes"),
