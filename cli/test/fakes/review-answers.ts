@@ -17,11 +17,11 @@ export interface ReviewAct {
   forget?: boolean;
   /** Reports this conversation instead of the one launched or resumed. */
   conversation?: string;
-  /** Native: a sub-agent writes findings to the same path first, which must not count. */
+  /** Native: a subagent writes findings to the same path first, which must not count. */
   child?: string;
   /** Native: the findings file is overwritten with these bytes after the write its hook reported. */
   overwrite?: string;
-  /** Native Claude Code: the turn ends with a sub-agent still running, and a later turn of the harness's finishes it. */
+  /** Native Claude Code: the turn ends with a subagent still running, and a later turn of the harness's finishes it. */
   background?: boolean;
   /** Native Codex: the turn is interrupted after the write, and no Stop follows. */
   interrupt?: boolean;

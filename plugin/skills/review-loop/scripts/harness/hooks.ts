@@ -1,6 +1,6 @@
 // A native harness's hook payloads, read once into the few facts both
 // harnesses report alike: which top-level turn a hook fired in, the files a
-// tool call wrote, and how a turn ended. Sub-agents' hooks carry an agent id
+// tool call wrote, and how a turn ended. Subagents' hooks carry an agent id
 // and are never read as their parent's.
 
 export type NativeHarness = "claude" | "codex";
@@ -58,7 +58,7 @@ function writtenFiles(harness: NativeHarness, payload: HookPayload): string[] {
   return [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Move to): (.+)$/gm)].map((match) => match[1]!.trim());
 }
 
-/** The hook as its top-level agent reports it, or undefined for a sub-agent's or one naming no session and turn. */
+/** The hook as its top-level agent reports it, or undefined for a subagent's or one naming no session and turn. */
 export function readTopLevelHook(
   harness: NativeHarness,
   kind: TopLevelHookKind,

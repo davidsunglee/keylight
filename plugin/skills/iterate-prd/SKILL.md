@@ -46,7 +46,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - State the question clearly
    - Provide 2-3 options with tradeoffs
    - Give your recommendation based on product patterns and user experience
-   - When you need more context about how the product or codebase works, [dispatch sub-agents](../keylight/SUBAGENTS.md#investigating-feedback) before presenting options.
+   - When you need more context about how the product or codebase works, [dispatch subagents](../keylight/SUBAGENTS.md#investigating-feedback) before presenting options.
    - **For UI questions, show the options as mockups**
    - Work back and forth until the decision is resolved - clarifying questions and pushback are part of the conversation, not a cue to patch the doc
 3. Once the decision is resolved:
@@ -67,17 +67,17 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - For brief selection and dispatch, follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback).
 
 <important if="the user asks you to find how things work or add detail about existing functionality">
-  Prefer an initial pass with one or more sub-agents before exploring the codebase yourself.
+  Prefer an initial pass with one or more subagents before exploring the codebase yourself.
   <else if="the user gives straightforward feedback that doesn't require loading more codebase context">
-    Skip sub-agents if you already have the context.
+    Skip subagents if you already have the context.
   </else>
 </important>
 
    - Read the specific files and directories the user mentions.
-   - If you lack the information to verify a factual claim, dispatch sub-agents to investigate.
+   - If you lack the information to verify a factual claim, dispatch subagents to investigate.
    - Check the evidence yourself before incorporating the claim.
 
-3. **Optional — Dispatch parallel sub-agents for deeper research.**
+3. **Optional — Dispatch parallel subagents for deeper research.**
    - When the requested change needs more context, investigate relevant implementation details, dependencies, conventions and examples.
    - Research independent questions concurrently. Verify the findings yourself before updating the document.
 

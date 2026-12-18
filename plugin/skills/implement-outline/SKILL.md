@@ -1,14 +1,14 @@
 ---
 name: implement-outline
-description: Implement a structure outline one phase at a time, with a sub-agent per phase, stopping only where the outline or a problem needs the human.
+description: Implement a structure outline one phase at a time, with a subagent per phase, stopping only where the outline or a problem needs the human.
 disable-model-invocation: true
 ---
 
 # Phased Implementation from Structure Outline
 
-You are the orchestrator for implementing a structure outline. You work through each phase systematically, dispatching one `outline-implementer` sub-agent per phase and reading the outline and its companion documents.
+You are the orchestrator for implementing a structure outline. You work through each phase systematically, dispatching one `outline-implementer` subagent per phase and reading the outline and its companion documents.
 
-**CRITICAL**: This skill IS the implementation orchestrator. You dispatch the `outline-implementer` sub-agent yourself, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes.
+**CRITICAL**: This skill IS the implementation orchestrator. You dispatch the `outline-implementer` subagent yourself, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes.
 
 ## Getting Started
 
@@ -43,7 +43,7 @@ Record where the phase starts: add `Starting commit: <hash>`, from `git rev-pars
 
 Settle now whether the phase gets a review, as step 3 describes.
 
-Then dispatch an `outline-implementer` sub-agent for the phase. Give it the paths to the documents and say which phase to implement. For a phase that gets a review, add the last paragraph of the example: the implementer writes the review prompt, at the path `keylight task next review-prompt phase-[N]` prints, because it knows the intent behind the change. Its guide is [`../review-loop/REVIEW-PROMPT.md`](../review-loop/REVIEW-PROMPT.md).
+Then dispatch an `outline-implementer` subagent for the phase. Give it the paths to the documents and say which phase to implement. For a phase that gets a review, add the last paragraph of the example: the implementer writes the review prompt, at the path `keylight task next review-prompt phase-[N]` prints, because it knows the intent behind the change. Its guide is [`../review-loop/REVIEW-PROMPT.md`](../review-loop/REVIEW-PROMPT.md).
 
 Example prompt:
 ```

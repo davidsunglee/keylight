@@ -35,7 +35,7 @@ You fully settle and get the user's sign-off on the System Design before you ope
 
 **Lenses and gates.** [`lenses-and-gates.md`](lenses-and-gates.md), which you read in step 1, sets three rules for the whole session: judge every recommendation through the repository's **lenses** and write out their guidance, let the ticket's decisions stand, and end each phase at a **gate**.
 
-**Get more context when you need it.** When a decision depends on how the codebase actually works, dispatch sub-agents before presenting options: `codebase-analyzer`, `codebase-pattern-finder`, or `web-search-researcher`, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes. Fold any new findings back into the research artifact.
+**Get more context when you need it.** When a decision depends on how the codebase actually works, dispatch subagents before presenting options: `codebase-analyzer`, `codebase-pattern-finder`, or `web-search-researcher`, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes. Fold any new findings back into the research artifact.
 
 ---
 

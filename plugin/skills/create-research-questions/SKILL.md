@@ -26,7 +26,7 @@ These questions will be used by another agent to research the codebase.
     - **Capture key context pointers**: As you read, note any concrete pointers the user or ticket provides — links (URLs, docs, Linear/GitHub issues), repositories, libraries, dependencies, packages, filepaths, or directories. These are high-signal starting points for the research agent, so preserve them verbatim to include in the research questions document.
 
 2. **Perform lightweight research to contextualize the ticket and the user's request**
-    Use only the research sub-agents listed below, dispatched as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes.
+    Use only the research subagents listed below, dispatched as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes.
 
     - **codebase-locator**: Find all files related to the task/feature
       - Finds relevant source files, configs, and tests

@@ -1,6 +1,6 @@
-# Sub-agents
+# Subagents
 
-A **brief** in [`agents/`](agents/) defines each sub-agent role: what it is for, how it works, and what it returns.
+A **brief** in [`agents/`](agents/) defines each subagent role: what it is for, how it works, and what it returns.
 
 | Brief | Role |
 | --- | --- |
@@ -12,7 +12,7 @@ A **brief** in [`agents/`](agents/) defines each sub-agent role: what it is for,
 
 ## Dispatch
 
-Spawn a general-purpose sub-agent. Its prompt is the brief's absolute path with the instruction to read and follow it, then the task, then any paths it needs:
+Spawn a general-purpose subagent. Its prompt is the brief's absolute path with the instruction to read and follow it, then the task, then any paths it needs:
 
 ```text
 Read /absolute/path/to/keylight/agents/codebase-locator.md and follow it.
@@ -20,13 +20,13 @@ Read /absolute/path/to/keylight/agents/codebase-locator.md and follow it.
 Task: find where retry policy is configured and where it is consumed.
 ```
 
-The sub-agent reads the brief itself, so the brief's text stays out of your prompt.
+The subagent reads the brief itself, so the brief's text stays out of your prompt.
 
-For the four read-only research briefs, use the person's model and effort choices when given. Otherwise, leave both unset in Codex so the sub-agent inherits the session settings. In Claude Code, let the profile choose.
+For the four read-only research briefs, use the person's model and effort choices when given. Otherwise, leave both unset in Codex so the subagent inherits the session settings. In Claude Code, let the profile choose.
 
-Run sub-agents in the foreground, in parallel when their questions are independent. Wait for each result before you continue.
+Run subagents in the foreground, in parallel when their questions are independent. Wait for each result before you continue.
 
-On a host without sub-agents, read the brief and do its work in this session.
+On a host without subagents, read the brief and do its work in this session.
 
 ## Investigating feedback
 

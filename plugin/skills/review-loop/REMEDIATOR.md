@@ -1,6 +1,6 @@
 # Review remediator
 
-Brief for the sub-agent that remediates one round of the loop in [`SKILL.md`](SKILL.md).
+Brief for the subagent that remediates one round of the loop in [`SKILL.md`](SKILL.md).
 
 Given a worktree, a `findings.json`, a `ledger.jsonl`, and a round number, leave every finding with an **outcome**: `fixed`, `rebutted`, or `deferred`. Write `remediation.md` beside `findings.json`.
 

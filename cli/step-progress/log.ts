@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import type { Review, ReviewerObservation } from "../../plugin/skills/review-loop/scripts/contracts";
 import { withRecordLock } from "../record-lock";
 
-/** The background work a turn end lists: how much, and the sub-agents among it by id. */
+/** The background work a turn end lists: how much, and the subagents among it by id. */
 export interface StillRunning {
   background: number;
   agents?: string[];
@@ -25,11 +25,11 @@ export type HookObservation =
   | { event: "tell-end"; session: string; turn: string; outcome: string; promptId?: string }
   /** A Stop continued the turn to pass it a mid-turn tell, so the turn has not ended. */
   | { event: "tell-continue"; session: string; turn: string; ref: string }
-  /** A prompt reached the session: one the person typed, or one the harness wrote, such as a sub-agent's return. */
+  /** A prompt reached the session: one the person typed, or one the harness wrote, such as a subagent's return. */
   | { event: "prompt"; session?: string; by: "person" | "harness"; promptId?: string; turn?: string; ref?: string }
-  /** The session's turn ended, with this much background work still running, `agents` naming its sub-agents. */
+  /** The session's turn ended, with this much background work still running, `agents` naming its subagents. */
   | ({ event: "turn-end"; session?: string; turn?: string; promptId?: string } & StillRunning)
-  /** A permission request appeared, or a tool call finished: `request` names the call, `agent` its sub-agent. */
+  /** A permission request appeared, or a tool call finished: `request` names the call, `agent` its subagent. */
   | {
       event: "permission" | "tool-end";
       session?: string;

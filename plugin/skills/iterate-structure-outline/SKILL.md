@@ -44,7 +44,7 @@ Then wait for the user's feedback before proceeding.
    - Read the specific files/directories they mention
    - Only proceed once you've verified the facts yourself
 
-4. **Dispatch sub-agents for follow-up research** (if needed), as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes:
+4. **Dispatch subagents for follow-up research** (if needed), as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes:
 
    - **codebase-locator**: Find additional files if needed
    - **codebase-analyzer**: Deep-dive on specific implementations

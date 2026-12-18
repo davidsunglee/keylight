@@ -32,13 +32,13 @@ I'm ready to iterate on researching the codebase. Please provide your research q
 
 
 2. **Process the feedback**:
-   - If user requested additional research: Spawn sub-agents to investigate
+   - If user requested additional research: Spawn subagents to investigate
    - If user requested corrections: Update the document at the same path
    - Keep the same YAML frontmatter and format
 
 3. **Conduct additional research** (if needed):
-   - Spawn parallel sub-agent tasks for comprehensive research
-   - Use only the research sub-agents listed below, dispatched as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes.
+   - Spawn parallel subagent tasks for comprehensive research
+   - Use only the research subagents listed below, dispatched as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes.
 
    **For codebase research:**
    - **codebase-locator**: Find WHERE files and components live
@@ -116,20 +116,20 @@ Before revising findings, read [Research views](../create-research/views.md). Ev
 
 <guidance>
 ## Important notes:
-- Use parallel sub-agents to maximize efficiency and minimize context usage
+- Use parallel subagents to maximize efficiency and minimize context usage
 - Focus on finding concrete file paths and line numbers for developer reference
 - Research documents should be self-contained with all necessary context
-- Each sub-agent prompt should be specific and focused on read-only documentation operations
+- Each subagent prompt should be specific and focused on read-only documentation operations
 - Document cross-component connections and how systems interact
 - Link to GitHub when possible for permanent references
 - Stay focused on synthesis, not deep file reading
-- Have sub-agents document examples and usage patterns as they exist
+- Have subagents document examples and usage patterns as they exist
 - **REMEMBER**: Document and Ask about what IS and WHY, not what SHOULD BE
 - **NO RECOMMENDATIONS OR IMPLEMENTATION SUGGESTIONS**: Only describe the current state of the codebase
 - **File reading**: Always read mentioned files FULLY (never a partial range) before spawning sub-tasks
 - **Critical ordering**: Follow the numbered steps exactly
   - ALWAYS read mentioned files first before spawning sub-tasks (step 1)
-  - ALWAYS wait for all sub-agents to complete before synthesizing (step 4)
+  - ALWAYS wait for all subagents to complete before synthesizing (step 4)
   - ALWAYS gather metadata before writing the document (step 5 before step 6)
   - NEVER write the research document with placeholder values
 - **Path handling**: Task-specific research goes in the task folder, at the document's existing path

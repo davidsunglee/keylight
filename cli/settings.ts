@@ -25,7 +25,7 @@ export interface LaunchSettings {
   effort?: string;
   permissions?: string;
   args?: string[];
-  /** Model and effort for the sub-agents the step's session dispatches. Claude Code only. */
+  /** Model and effort for the subagents the step's session dispatches. Claude Code only. */
   subagents?: { model?: string; effort?: string };
 }
 

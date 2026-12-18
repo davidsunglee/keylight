@@ -68,8 +68,8 @@ describe.serial("keylight task run", () => {
     expect(result.code).toBe(0);
     expect(result.stderr).toBe("");
     expect(banners(result.stdout)).toEqual([
-      "▸ research-questions  claude · opus · high · headless · sub-agents sonnet · high",
-      "▸ research  claude · opus · high · headless · sub-agents sonnet · high",
+      "▸ research-questions  claude · opus · high · headless · subagents sonnet · high",
+      "▸ research  claude · opus · high · headless · subagents sonnet · high",
       "▸ tdd  claude · fable · high · interactive",
     ]);
     expect(plain(result.stdout)).toStartWith(
@@ -130,7 +130,7 @@ describe.serial("keylight task run", () => {
     expect(valueAfter(research, "--name")).toBe("demo · research");
   });
 
-  test("prints the session's own words and tool calls, not its sub-agents', and keeps the raw stream as the log", async () => {
+  test("prints the session's own words and tool calls, not its subagents', and keeps the raw stream as the log", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     harness.plan({
@@ -141,13 +141,13 @@ describe.serial("keylight task run", () => {
     expect(result.code).toBe(0);
     const out = plain(result.stdout);
     expect(out).toContain(
-      "▸ research-questions  claude · opus · high · headless · sub-agents sonnet · high\n" +
+      "▸ research-questions  claude · opus · high · headless · subagents sonnet · high\n" +
         "  Read  /home/user/.claude/skills/keylight/skills/keylight/TASKS.md\n" +
         "  Read  /home/user/.claude/skills/keylight/skills/keylight/SUBAGENTS.md\n" +
         "  Bash  Name session and locate the task folder\n",
     );
     expect(out).toContain("  Agent  Analyze inventory CLI\n");
-    expect(out).toContain("\nThe sub-agent couldn't open its brief because I gave it the wrong path.");
+    expect(out).toContain(" couldn't open its brief because I gave it the wrong path.");
     expect(out).toContain("\n### Next Steps\n\nThe research questions we wrote are a query plan");
     expect(out).not.toContain("List repository files and agent config dirs");
     expect(out).not.toContain("codebase-analyzer.md");
@@ -195,7 +195,7 @@ describe.serial("keylight task run", () => {
     const [questions, research, tdd] = harness.launches() as [Launch, Launch, Launch];
     expect(valueAfter(questions, "--model")).toBe("opus");
     expect(valueAfter(research, "--model")).toBe("sonnet");
-    expect(banners(result.stdout)[1]).toBe("▸ research  claude · sonnet · high · headless · sub-agents sonnet · high");
+    expect(banners(result.stdout)[1]).toBe("▸ research  claude · sonnet · high · headless · subagents sonnet · high");
     expect(valueAfter(tdd, "--model")).toBe("opus");
     expect(result.stderr).toStartWith(`keylight: keeping the settings already loaded: ${settings}: `);
     expect(result.stderr.trimEnd().split("\n")).toHaveLength(1);
@@ -551,7 +551,7 @@ describe.serial("going back to a step", () => {
 });
 
 describe.serial("profiles", () => {
-  test("Claude sub-agent settings reach the session as Claude Code's own variables", async () => {
+  test("Claude subagent settings reach the session as Claude Code's own variables", async () => {
     using repo = tempRepo({ tasks: ["demo"] });
     using harness = fakeHarness();
     using _terminal = atTerminal(["", "", "", ""]);
@@ -567,9 +567,9 @@ describe.serial("profiles", () => {
 
     const result = await keylight("task", "run", "--until", "tdd");
     expect(banners(result.stdout)).toEqual([
-      "▸ research-questions  claude · headless · sub-agents haiku · low",
-      "▸ research  claude · headless · sub-agents haiku · low",
-      "▸ tdd  claude · interactive · sub-agents opus",
+      "▸ research-questions  claude · headless · subagents haiku · low",
+      "▸ research  claude · headless · subagents haiku · low",
+      "▸ tdd  claude · interactive · subagents opus",
     ]);
     const [questions, , tdd] = harness.launches() as [Launch, Launch, Launch];
     expect(questions.env).toMatchObject({

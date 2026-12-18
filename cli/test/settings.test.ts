@@ -367,7 +367,7 @@ profiles:
 describe("resolveWorkflow", () => {
   const launches = (resolved: ResolvedWorkflow) => Object.fromEntries(resolved.steps.map((s) => [s.name, s.launch]));
 
-  test("the claude profile launches both research steps with Sonnet sub-agents and the outline in Codex", () => {
+  test("the claude profile launches both research steps with Sonnet subagents and the outline in Codex", () => {
     const settings = load();
     const claude = { harness: "claude", model: "opus", effort: "high" } as const;
     const research = { ...claude, subagents: { model: "sonnet", effort: "high" } };

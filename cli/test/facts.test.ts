@@ -31,7 +31,7 @@ describe.serial("keylight task status", () => {
         {
           step: "research",
           status: "not started",
-          launch: "claude · opus · high · headless · sub-agents sonnet · high",
+          launch: "claude · opus · high · headless · subagents sonnet · high",
         },
         { step: "tdd", status: "not started", launch: "claude · fable · high · interactive" },
         { step: "structure-outline", status: "not started", launch: "codex · gpt-6.2-sol · high · interactive" },
@@ -64,7 +64,7 @@ describe.serial("keylight task status", () => {
       { step: "grill", status: "done", document: "03-decisions-demo.md" },
       { step: "worktree", status: "done" },
       { step: "implement-decisions", status: "open", document: "03-decisions-demo.md", phases: "1 of 2 done" },
-      { step: "pr", status: "not started", launch: "claude · opus · high · headless · sub-agents low" },
+      { step: "pr", status: "not started", launch: "claude · opus · high · headless · subagents low" },
     ]);
   });
 

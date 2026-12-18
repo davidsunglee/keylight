@@ -1,12 +1,12 @@
 ---
 name: create-research
-description: Research how the codebase works today and write it up as a document, using parallel sub-agents.
+description: Research how the codebase works today and write it up as a document, using parallel subagents.
 disable-model-invocation: true
 ---
 
 # Research Codebase
 
-You are tasked with conducting comprehensive research across the codebase to answer user questions by spawning parallel sub-agents and synthesizing their findings.
+You are tasked with conducting comprehensive research across the codebase to answer user questions by spawning parallel subagents and synthesizing their findings.
 
 ## CRITICAL: YOUR ONLY JOB IS TO DOCUMENT AND EXPLAIN THE CODEBASE AS IT EXISTS TODAY
 - DO NOT suggest improvements or changes unless the user explicitly asks for them
@@ -48,9 +48,9 @@ Then wait for the user's research query.
    - Create a research plan that tracks all subtasks
    - Consider which directories, files, or architectural patterns are relevant
 
-3. **Spawn parallel sub-agent tasks for comprehensive research:**
-   - Dispatch multiple sub-agents to research different aspects concurrently
-   - Use only the research sub-agents listed below, dispatched as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes.
+3. **Spawn parallel subagent tasks for comprehensive research:**
+   - Dispatch multiple subagents to research different aspects concurrently
+   - Use only the research subagents listed below, dispatched as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes.
 
    **For codebase research:**
    - Use the **codebase-locator** agent to find WHERE files and components live
@@ -70,9 +70,9 @@ Then wait for the user's research query.
    - Each agent knows its job - just tell it what you're looking for
    - Don't write detailed prompts about HOW to search - the agents already know
 
-4. **Wait for all sub-agents to complete and synthesize findings:**
-   - IMPORTANT: Wait for ALL sub-agent tasks to complete before proceeding
-   - Compile all sub-agent results
+4. **Wait for all subagents to complete and synthesize findings:**
+   - IMPORTANT: Wait for ALL subagent tasks to complete before proceeding
+   - Compile all subagent results
    - Prioritize live codebase findings as primary source of truth
    - Connect findings across different components
    - Include specific file paths and line numbers for reference
@@ -105,7 +105,7 @@ Then wait for the user's research query.
 
 10. **Handle follow-up questions:**
    - If the user has follow-up questions for you to investigate
-   - Spawn new sub-agents as needed for additional investigation
+   - Spawn new subagents as needed for additional investigation
    - Update the existing document in place with your new findings, likely you will update existing sections rather than adding net-new ones to the end
 
 ## Document Style and Format
@@ -164,21 +164,21 @@ Before choosing how to present the findings, read [Research views](views.md) and
 
 <guidance>
 ## Important notes:
-- Use parallel sub-agents to maximize efficiency and minimize context usage
+- Use parallel subagents to maximize efficiency and minimize context usage
 - Focus on finding concrete file paths and line numbers for developer reference
 - Research documents should be self-contained with all necessary context
-- Each sub-agent prompt should be specific and focused on read-only documentation operations
+- Each subagent prompt should be specific and focused on read-only documentation operations
 - Document cross-component connections and how systems interact
 - Link to GitHub when possible for permanent references
 - Stay focused on synthesis, not deep file reading
-- Have sub-agents document examples and usage patterns as they exist
+- Have subagents document examples and usage patterns as they exist
 - **REMEMBER**: Document and Ask about what IS and WHY, not what SHOULD BE
 - **NO RECOMMENDATIONS OR IMPLEMENTATION SUGGESTIONS**: Only describe the current state of the codebase
 - **Testing patterns**: For each component area you research, document how it's currently tested (unit, integration, e2e). Include test file locations and patterns. The research template has a "Testing patterns" section under each component - always fill it in.
 - **File reading**: Always read mentioned files FULLY (never a partial range) before spawning sub-tasks
 - **Critical ordering**: Follow the numbered steps exactly
   - ALWAYS read mentioned files first before spawning sub-tasks (step 1)
-  - ALWAYS wait for all sub-agents to complete before synthesizing (step 4)
+  - ALWAYS wait for all subagents to complete before synthesizing (step 4)
   - ALWAYS gather metadata before writing the document (step 5 before step 6)
   - NEVER write the research document with placeholder values
 - **Path handling**: Task-specific research goes in the task folder, at the path `keylight task next` printed

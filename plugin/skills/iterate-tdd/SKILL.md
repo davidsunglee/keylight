@@ -54,7 +54,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Give your recommendation based on codebase patterns
    - **For system design questions, show the options as diagrams or high-level types or rpc method signatures**
    - **For program design questions, show concrete code-shape options** such as call-stack trees, component trees, file-tree diffs, or dependency-injection maps
-   - **When you need more codebase context**, dispatch sub-agents to research existing patterns before presenting options
+   - **When you need more codebase context**, dispatch subagents to research existing patterns before presenting options
    - Work back and forth until the decision is resolved - clarifying questions and pushback are part of the conversation, not a cue to patch the doc
 3. Once the decision is resolved:
    - **Build out the Document** based on the resolved decision - add/enhance System Design or Program Design (or both), don't just log the answer
@@ -74,17 +74,17 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - For brief selection and dispatch, follow [Investigating feedback](../keylight/SUBAGENTS.md#investigating-feedback).
 
 <important if="the user asks you to find how things work or add detail about existing functionality">
-  Prefer an initial pass with one or more sub-agents before exploring the codebase yourself.
+  Prefer an initial pass with one or more subagents before exploring the codebase yourself.
   <else if="the user gives straightforward feedback that doesn't require loading more codebase context">
-    Skip sub-agents if you already have the context.
+    Skip subagents if you already have the context.
   </else>
 </important>
 
    - Read the specific files and directories the user mentions.
-   - If you lack the information to verify a factual claim, dispatch sub-agents to investigate.
+   - If you lack the information to verify a factual claim, dispatch subagents to investigate.
    - Check the evidence yourself before incorporating the claim.
 
-3. **Optional — Dispatch parallel sub-agents for deeper research.**
+3. **Optional — Dispatch parallel subagents for deeper research.**
    - When the requested change needs more context, investigate relevant implementation details, dependencies, conventions and examples.
    - Research independent questions concurrently. Verify the findings yourself before updating the document.
 

@@ -72,7 +72,7 @@ Done when the command exited 0 and `$FINDINGS` parses. Never fabricate a round's
 
 A round whose verdict is `clean` has nothing to remediate: go to step 4.
 
-Using the selected host branch, dispatch one remediator sub-agent with the worktree, `$FINDINGS`, the ledger path, and the round number. Point it at the files; its brief is [`REMEDIATOR.md`](REMEDIATOR.md).
+Using the selected host branch, dispatch one remediator subagent with the worktree, `$FINDINGS`, the ledger path, and the round number. Point it at the files; its brief is [`REMEDIATOR.md`](REMEDIATOR.md).
 
 Every finding goes to it, whatever its severity — including the ones the reviewer marked `requires_design_decision`, which it analyses rather than repairs. Fixed, rebutted, or deferred all turn on reading the cited code and applying the credible-finding threshold, so each is decided there rather than pre-judged here from the reviewer's prose.
 

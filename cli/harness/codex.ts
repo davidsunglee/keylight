@@ -22,7 +22,7 @@ import {
 } from "./session";
 
 const HOOK_TIMEOUT_S = 30;
-// Codex fires no prompt hook for a sub-agent's return, and lists no background work at a turn end.
+// Codex fires no prompt hook for a subagent's return, and lists no background work at a turn end.
 const readCodexHook = hookReader(
   () => "person",
   () => ({ background: 0 }),
@@ -143,7 +143,7 @@ function prepareCodex(request: SessionRequest): PreparedSession {
   argv.push(...taskFolderArgs(folder, resumed, launch.args ?? []), ...(launchProblem ? [] : (launch.args ?? [])));
   if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));
   else argv.push(resume.id, ...(resume.message ? [resume.message] : []));
-  // Codex takes no sub-agent settings.
+  // Codex takes no subagent settings.
   return {
     argv,
     env: harnessEnv(request),
