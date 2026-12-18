@@ -217,6 +217,24 @@ describe("preparing a session", () => {
     expect(told.argv.slice(-2)).toEqual(["thread-1", "Mind it"]);
   });
 
+  test("a resumed Codex session keeps the writable roots the person configured", () => {
+    using home = tempDir();
+    using _env = scopedEnv({ CODEX_HOME: home.path });
+    writeFileSync(join(home.path, "config.toml"), '[sandbox_workspace_write]\nwritable_roots = ["/build", "/s"]\n');
+    writeFileSync(join(home.path, "work.config.toml"), '[sandbox_workspace_write]\nwritable_roots = ["/out"]\n');
+    const roots = (launch: LaunchSettings) =>
+      HARNESSES.codex
+        .prepare(request(launch, "interactive", { id: "thread-1" }))
+        .argv.find((arg) => arg.includes("writable"));
+    expect(roots({ harness: "codex" })).toBe('sandbox_workspace_write.writable_roots=["/build","/s"]');
+    expect(roots({ harness: "codex", args: ["-p", "work"] })).toBe(
+      'sandbox_workspace_write.writable_roots=["/out","/s"]',
+    );
+    expect(roots({ harness: "codex", args: ["--profile=none"] })).toBe(
+      'sandbox_workspace_write.writable_roots=["/build","/s"]',
+    );
+  });
+
   test("the pull request step uses the same default permissions as other steps", () => {
     const pr = (launch: LaunchSettings) =>
       HARNESSES[launch.harness].prepare({ ...request(launch, "headless"), step: "pr" }).argv;

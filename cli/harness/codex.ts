@@ -81,14 +81,49 @@ function codexPermissionFlags({ launch, mode, supervised }: SessionRequest): str
   return ["-s", launch.permissions, ...(supervised && mode === "headless" ? ["-a", "never"] : [])];
 }
 
+const codexHome = () => process.env.CODEX_HOME ?? join(homedir(), ".codex");
+
+/** The profile a launch's args name, which Codex layers over the base config. */
+function codexProfile(args: string[]): string | undefined {
+  let profile: string | undefined;
+  for (const [i, arg] of args.entries()) {
+    if (arg === "--") break;
+    if (arg === "-p" || arg === "--profile") profile = args[i + 1];
+    else profile = /^(?:-p=?|--profile=)(.+)$/.exec(arg)?.[1] ?? profile;
+  }
+  return profile;
+}
+
+/** The writable roots a Codex config file sets, or undefined when it sets none or cannot be read. */
+function writableRootsIn(file: string): string[] | undefined {
+  try {
+    const config = Bun.TOML.parse(readFileSync(file, "utf8")) as {
+      sandbox_workspace_write?: { writable_roots?: unknown };
+    };
+    const roots = config.sandbox_workspace_write?.writable_roots;
+    return Array.isArray(roots) ? roots.filter((root): root is string => typeof root === "string") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The writable roots the person configured: a profile's array replaces the base config's. */
+function configuredWritableRoots(args: string[]): string[] {
+  const profile = codexProfile(args);
+  const fromProfile = profile ? writableRootsIn(join(codexHome(), `${profile}.config.toml`)) : undefined;
+  return fromProfile ?? writableRootsIn(join(codexHome(), "config.toml")) ?? [];
+}
+
 /**
  * Makes the task folder writable. `codex resume` refuses `--add-dir`, and a
- * resumed session keeps no directory added at launch, so a resume names the
- * folder as the sandbox's one extra writable root instead.
+ * resumed session keeps no directory added at launch, so a resume adds the
+ * folder to the configured writable roots, which a `-c` override replaces
+ * whole.
  */
-function taskFolderArgs(folder: string, resumed: boolean): string[] {
+function taskFolderArgs(folder: string, resumed: boolean, args: string[]): string[] {
   if (!resumed) return ["--add-dir", folder];
-  return ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify([folder])}`];
+  const roots = [...new Set([...configuredWritableRoots(args), folder])];
+  return ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`];
 }
 
 function prepareCodex(request: SessionRequest): PreparedSession {
@@ -98,7 +133,7 @@ function prepareCodex(request: SessionRequest): PreparedSession {
   const argv = oneShot ? ["codex", "exec"] : resumed ? ["codex", "resume"] : ["codex"];
   argv.push(...codexModelArgs(launch), ...codexPermissionFlags(request), ...(request.supervised ? codexHooks() : []));
   const launchProblem = codexLaunchProblem(request);
-  argv.push(...taskFolderArgs(folder, resumed), ...(launchProblem ? [] : (launch.args ?? [])));
+  argv.push(...taskFolderArgs(folder, resumed, launch.args ?? []), ...(launchProblem ? [] : (launch.args ?? [])));
   if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));
   else argv.push(resume.id, ...(resume.message ? [resume.message] : []));
   // Codex takes no sub-agent settings.
@@ -154,10 +189,9 @@ function readThread(file: string, since: Date): CodexThread | null {
  * found, which leaves the step without a session to resume.
  */
 function codexSessionSince(cwd: string, launched: Date): string | undefined {
-  const home = process.env.CODEX_HOME ?? join(homedir(), ".codex");
   const dayDir = (day: Date) =>
     join(
-      home,
+      codexHome(),
       "sessions",
       String(day.getFullYear()),
       String(day.getMonth() + 1).padStart(2, "0"),
