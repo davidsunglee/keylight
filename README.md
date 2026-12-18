@@ -212,7 +212,10 @@ in `reviews/NN-<boundary>/`.
 The built-in `direct` workflow used to end in a separate `review` step.
 Settings of your own that name `review` in a workflow must remove it or
 define the step themselves, and `keylight step reopen review` on an older
-task needs that definition.
+task needs that definition. An outline task whose phases were reviewed before
+reviews were recorded in the task needs each of those phases reviewed again
+as `phase-N` before its implementation step finishes; `implement-outline`
+does this when it resumes.
 
 ### A supervised run in Rex panes
 
