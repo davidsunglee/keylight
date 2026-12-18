@@ -43,6 +43,8 @@ function busyStep(harness: "claude" | "codex", step = "tdd") {
   const named = harness === "codex" ? "turn_id" : "prompt_id";
   const tool = harness === "codex" ? "tool-end" : "tool-batch";
   const hook = (kind: string, turn: string, more: object = {}, hookEnv: object = env) => {
+    // A later prompt must be distinguishable from the preceding claim or decision at millisecond precision.
+    if (kind === "prompt" && turn !== "t1") Bun.sleepSync(2);
     const result = recordHook(kind, JSON.stringify({ session_id: session, [named]: turn, ...more }), {
       ...hookEnv,
     } as Record<string, string>);
