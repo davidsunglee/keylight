@@ -525,6 +525,16 @@ describe.serial("a tell racing completion", () => {
 });
 
 describe.serial("revising a delivery after a clean exit", () => {
+  async function exitedDelivery(repo: TempRepo) {
+    const events = eventReader(repo.folder("demo"), "tdd");
+    // The exit hook can precede the runner recording the conversation needed to resume.
+    await eventually(() => {
+      const step = readRecord(repo).step("tdd");
+      return step?.session?.id && step.state?.is === "delivered" && events().some((event) => event.event === "exit");
+    }, "the exited delivery and its recorded conversation");
+    return events;
+  }
+
   for (const program of ["codex", "claude"] as const) {
     test.each(["current", "replacement"] as const)(
       `${program} puts the revision in the %s runner's first message`,
@@ -532,7 +542,6 @@ describe.serial("revising a delivery after a clean exit", () => {
         using repo = tempRepo({ tasks: ["demo"] });
         using fixture = supervised(repo, `${TWO}profiles:\n  claude:\n    harness: ${program}\n`);
         const { harness, rex } = fixture;
-        const events = eventReader(repo.folder("demo"), "tdd");
         const opening = () => readRecord(repo).step("tdd");
         const file = "03-tdd-demo.md";
         const deliver =
@@ -550,10 +559,7 @@ describe.serial("revising a delivery after a clean exit", () => {
           ],
         });
         expect((await keylight("step", "open")).code).toBe(0);
-        await eventually(
-          () => events().some((e) => e.event === "exit") && opening()?.state?.is === "delivered",
-          "the quit delivery",
-        );
+        const events = await exitedDelivery(repo);
         expect((await wait()).stdout).toBe(AWAITS + ANSWER);
         const before = opening()!.state;
         const session = opening()!.session!.id!;
@@ -667,11 +673,7 @@ describe.serial("revising a delivery after a clean exit", () => {
     using fixture = supervised(repo, profile(""));
     fixture.harness.plan({ tdd: [{ session: delivers("03-tdd-demo.md", { exit: 0 }) }] });
     expect((await keylight("step", "open")).code).toBe(0);
-    const events = eventReader(repo.folder("demo"), "tdd");
-    await eventually(
-      () => events().some((event) => event.event === "exit") && readRecord(repo).step("tdd")?.state?.is === "delivered",
-      "the quit delivery",
-    );
+    await exitedDelivery(repo);
     fixture.rex.close("block:fake-1");
     await eventually(() => !fixture.rex.alive("block:fake-1"), "the runner to exit");
     writeWorkflows(repo, profile("args: [--sandbox, read-only]"));
@@ -689,8 +691,7 @@ describe.serial("revising a delivery after a clean exit", () => {
       using fixture = supervised(repo, `${TWO}profiles:\n  claude:\n    harness: ${harness}\n`);
       fixture.harness.plan({ tdd: [{ session: delivers("03-tdd-demo.md", { exit: 0 }) }, { session: [STAYS] }] });
       expect((await keylight("step", "open")).code).toBe(0);
-      const events = eventReader(repo.folder("demo"), "tdd");
-      await eventually(() => events().some((event) => event.event === "exit"), "the quit delivery");
+      await exitedDelivery(repo);
       expect((await keylight("step", "tell", "tdd", "Revise this.")).code).toBe(0);
       const resumed = await eventually(() => fixture.harness.launches()[1], "the revision child");
       const message = harness === "claude" ? resumed.argv[2] : resumed.argv.at(-1);
@@ -732,8 +733,7 @@ describe.serial("revising a delivery after a clean exit", () => {
       ],
     });
     expect((await keylight("step", "open")).code).toBe(0);
-    const events = eventReader(repo.folder("demo"), "tdd");
-    await eventually(() => events().some((e) => e.event === "exit"), "the delivery's clean exit");
+    await exitedDelivery(repo);
     const note = "Keep the cache intact.";
     readRecord(repo).keepNote("tdd", note);
     expect((await keylight("step", "tell", "tdd", "Revise this once.")).code).toBe(0);
