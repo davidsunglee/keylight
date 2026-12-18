@@ -11,6 +11,8 @@ export interface ReviewAct {
   stderr?: string;
   /** Answers only once the test writes cues/<name>. */
   awaitCue?: string;
+  /** Native: takes its opening line, and fires its first hook, only once the test writes cues/<name>, as a harness at a startup dialog. */
+  startCue?: string;
   /** Files no conversation, as a harness that lost it. */
   forget?: boolean;
   /** Reports this conversation instead of the one launched or resumed. */

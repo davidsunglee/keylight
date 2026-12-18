@@ -40,6 +40,8 @@ export interface ReviewerLaunch {
   request?: string;
   /** The request a native reviewer was reminded to submit its findings for, and how many of its turns had ended without them by then. */
   reminded?: { request: string; missed: number };
+  /** The checkout a native reviewer's pane asks the person to trust, while Rex shows it asking and before the reviewer's first hook. */
+  askingTrust?: string;
 }
 
 /**

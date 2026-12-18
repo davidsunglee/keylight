@@ -57,6 +57,8 @@ function openStepCondition(
       };
     case "fresh-answer":
       return { key, line: `${name} awaits the person's fresh completion decision.`, next: stepAnswerCommand(task) };
+    case "reviewer-trust":
+      return { key, line: condition.line };
   }
   return { key, ...sessionCondition(task, name, openedStep(step, progress.session()), condition, pane) };
 }
@@ -161,13 +163,15 @@ function conditionWithoutRunner(
 /**
  * A step that picks up again after a condition the supervisor heard about, or
  * an interactive session idle in its pane as it ordinarily is: no news for the
- * supervisor. A session that starts after it was reported as not started is
- * news, since the supervisor may still be asking the person to answer a prompt there.
+ * supervisor. A session, or a step's reviewer, that starts after it was
+ * reported as asking something in its pane is news, since the supervisor may
+ * still be asking the person to answer there.
  */
 function resumesTold(key: string, told: string | undefined): boolean {
   const [step, state] = key.split(":");
   const [toldStep, toldState] = told?.split(":") ?? [];
-  return (state === "working" || state === "waiting") && toldStep === step && toldState !== "not-started";
+  const askedThere = toldState === "not-started" || toldState === "reviewer-trust";
+  return (state === "working" || state === "waiting") && toldStep === step && !askedThere;
 }
 
 interface Waiter {

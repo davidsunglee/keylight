@@ -116,6 +116,14 @@ function quietSince(status: ReturnType<typeof programStatus>, at: string | undef
   return quiet && !!at && Date.parse(status?.updated_at ?? "") > Date.parse(at);
 }
 
+/**
+ * Whether the harness reports Rex its folder-trust dialog. Claude Code raises
+ * it for a checkout it has not seen, before it takes the reviewer's first
+ * prompt, so no hook reports while it shows.
+ */
+const atTrustDialog = (status: ReturnType<typeof programStatus>) =>
+  status?.state === "blocked" && /\btrust\b/i.test(status.msg ?? "");
+
 /** Whether Rex's last report is at least `ms` old, so nothing has changed since. */
 const heldFor = (status: ReturnType<typeof programStatus>, ms: number) =>
   Date.now() - Date.parse(status?.updated_at ?? "") >= ms;
@@ -408,7 +416,8 @@ export interface NativeHost {
 /** A round's reviewer for the native harness: started or told the round, then followed through its hooks. */
 export type NativeFollow =
   | { findings: string; conversation: string }
-  | { waiting: string; conversation?: string; missed?: number }
+  /** `askingTrust` names the checkout the pane asks the person to trust before the reviewer starts. */
+  | { waiting: string; conversation?: string; missed?: number; askingTrust?: string }
   | { gone: string; conversation?: string };
 
 export function reviewerSession(checkout: string, env: Env, host: NativeHost = {}) {
@@ -697,11 +706,17 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
       return { pane: opened.pane, ...(launch.conversation && { conversation: conversationId(launch.conversation) }) };
     },
 
-    /** Where the native reviewer's work on the round stands, from what its hooks reported and whether its pane runs. */
+    /**
+     * Where the native reviewer's work on the round stands, from what its
+     * hooks reported and whether its pane runs. Before its first hook, a pane
+     * Rex shows at the harness's folder-trust dialog is asking to trust the
+     * checkout.
+     */
     follow(review: Review, launch: ReviewerLaunch): NativeFollow {
       const { launchId, pane } = launch;
       const request = review.current.requestId;
-      const progress = nativeProgress(observations.read(review), {
+      const observed = observations.read(review);
+      const progress = nativeProgress(observed, {
         launchId,
         request,
         conversation: launch.conversation,
@@ -722,6 +737,9 @@ export function reviewerSession(checkout: string, env: Env, host: NativeHost = {
         };
       if (running !== true)
         return { waiting: `Rex cannot say whether the reviewer's pane ${pane} runs: ${running.problem}` };
+      const heard = observed.some((observation) => observation.launch === launchId);
+      if (!heard && atTrustDialog(reportedStatus(pane!, PROGRAM_APP[review.reviewer.harness])))
+        return { ...progress, askingTrust: checkout };
       return progress;
     },
 
