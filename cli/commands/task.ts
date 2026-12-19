@@ -6,6 +6,7 @@ import type { TaskRecord } from "../record";
 import type { RunOptions } from "../run";
 import { nextLine } from "../say";
 import type { ResolvedStep, Settings } from "../settings";
+import type { Repo } from "../task";
 
 import { settingsIn, TASK } from "./shared";
 
@@ -95,6 +96,19 @@ function withEarlierSteps(
   return placed;
 }
 
+const taskExists = (task: string) =>
+  new TaskError(`task ${task} already exists.\n${nextLine(`keylight task run --task ${task}`)}`);
+
+/** A task `task start` has seeded and checked, before anything of it is written. */
+interface SeededTask {
+  config: Config;
+  settings: Settings;
+  repo: Repo;
+  task: string;
+  target: { workflow: string; profile: string };
+  carry: Awaited<ReturnType<typeof carryOver>>;
+}
+
 async function start(invocation: Invocation): Promise<number> {
   const [
     { checkTarget, TaskRecord },
@@ -107,25 +121,26 @@ async function start(invocation: Invocation): Promise<number> {
   const repo = currentRepo();
   const workflow = invocation.value("workflow") ?? settings.defaults.workflow;
   const target = { workflow, profile: invocation.value("profile") ?? settings.defaults.profile };
-  const exists = (task: string) =>
-    new TaskError(`task ${task} already exists.\n${nextLine(`keylight task run --task ${task}`)}`);
   // Checked before seeding, which may ask Linear or a model.
   checkTarget(settings, target);
   const carry = await carryOver(invocation, settings, workflow);
   /** A valid name, which for a carry names a new task other than its source. */
   const checkDestination = (task: string) => {
     checkTaskName(task);
-    if (carry && (task === carry.source.task || TaskRecord.open(taskFolder(repo, config, task)))) throw exists(task);
+    if (carry && (task === carry.source.task || TaskRecord.open(taskFolder(repo, config, task))))
+      throw taskExists(task);
   };
   const named = invocation.value("name");
   if (named !== undefined) checkDestination(named);
   const seeded = await seed(invocation.positionals.join(" "), named);
   checkDestination(seeded.task);
+  const options = runOptions(invocation, seeded.task);
+  if (options.dryRun) return previewStart({ config, settings, repo, task: seeded.task, target, carry }, options);
   const { folder } = ensureTask(repo, config, seeded.task, taskDescription(seeded, repo.name));
   // Copied before the record is created, which counts the leading steps they are evidence for as done.
   if (carry) copyDocuments(carry.source.folder, folder, carry.documents);
   const record = TaskRecord.create(folder, { ...target, checkout: repo.checkout }, settings);
-  if (!record) throw exists(seeded.task);
+  if (!record) throw taskExists(seeded.task);
   console.log(`Created task ${seeded.task} (${target.workflow} workflow).`);
   if (carry) {
     const opens = record.nextStep(record.resolved(settings))?.name;
@@ -133,7 +148,30 @@ async function start(invocation: Invocation): Promise<number> {
     console.log(opens ? `It opens at ${opens}.` : `Every step of ${target.workflow} is done.`);
   }
   if (invocation.has("no-run")) return 0;
-  return continueWorkflow(config, settings, runOptions(invocation, seeded.task));
+  return continueWorkflow(config, settings, options);
+}
+
+/** Runs the dry run of a task start on the record it would write, kept in memory, with nothing written. */
+async function previewStart(
+  { config, settings, repo, task, target, carry }: SeededTask,
+  options: RunOptions,
+): Promise<number> {
+  const [{ TaskRecord }, { checkTaskLink }, { checkCarryDestination }, { runWorkflow }] = await Promise.all([
+    import("../record"),
+    import("../task"),
+    import("../documents"),
+    import("../run"),
+  ]);
+  const { folder } = checkTaskLink(repo, config, task);
+  if (carry) checkCarryDestination(folder, carry.documents);
+  const record = TaskRecord.create(folder, { ...target, checkout: repo.checkout }, settings, {
+    dryRun: true,
+    documentsToCarry: carry?.documents,
+  });
+  if (!record) throw taskExists(task);
+  console.log(`Would create task ${task} (${target.workflow} workflow).`);
+  if (carry) console.log(`Would carry over from ${carry.source.task}: ${carry.documents.join(", ")}.`);
+  return runWorkflow(config, settings, { ...options, unwrittenTask: { task, record } });
 }
 
 async function seedOnly({ positionals }: Invocation): Promise<number> {
@@ -272,6 +310,7 @@ const commands: Record<string, Command> = {
       from: { value: "STEP", about: "begin the workflow at this step instead of its first unfinished one" },
       ...RUN_OPTIONS,
     },
+    details: ["With --dry-run it creates nothing, and prints the task it would create and each step's session."],
     run: start,
   },
   run: {

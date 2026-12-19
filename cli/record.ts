@@ -84,6 +84,11 @@ interface OpenOptions {
   dryRun?: boolean;
 }
 
+interface CreateOptions extends OpenOptions {
+  /** Documents a dry run counts as already in the folder, since a real start would copy them in first. */
+  documentsToCarry?: string[];
+}
+
 function readStored(folder: string): StoredTask | null {
   const file = join(folder, RECORD_FILE);
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as StoredTask) : null;
@@ -211,9 +216,18 @@ export function checkTarget(settings: Settings, { workflow, profile }: Target): 
   return resolved;
 }
 
-/** The leading steps of the workflow whose documents are already in the task folder, which a new record counts as done. */
-export function documentedSteps(folder: string, workflow: ResolvedWorkflow, settings: Settings): string[] {
-  const find = documentsIn(folder, settings);
+/**
+ * The leading steps of the workflow whose documents are already in the task
+ * folder, or among `pending` on their way into it, which a new record counts
+ * as done.
+ */
+export function documentedSteps(
+  folder: string,
+  workflow: ResolvedWorkflow,
+  settings: Settings,
+  pending: readonly string[] = [],
+): string[] {
+  const find = documentsIn(folder, settings, pending);
   const documented: string[] = [];
   for (const { name, step } of workflow.steps) {
     if (!step.produces || !find(step.produces)) break;
@@ -244,13 +258,14 @@ export class TaskRecord {
 
   /**
    * A record for a task that has none, or null when it already has one. Steps
-   * whose documents are already in the task folder count as done.
+   * whose documents are already in the task folder, or to be carried into it,
+   * count as done.
    */
   static create(
     folder: string,
     target: Target & { checkout: string },
     settings: Settings,
-    { dryRun = false }: OpenOptions = {},
+    { dryRun = false, documentsToCarry = [] }: CreateOptions = {},
   ): TaskRecord | null {
     const resolved = checkTarget(settings, target);
     const stored: StoredTask = {
@@ -259,7 +274,7 @@ export class TaskRecord {
       checkout: target.checkout,
       steps: {},
     };
-    for (const name of documentedSteps(folder, resolved, settings))
+    for (const name of documentedSteps(folder, resolved, settings, documentsToCarry))
       stored.steps[name] = { status: "done", changedAt: now() };
     if (dryRun) return readStored(folder) ? null : new TaskRecord(folder, stored, dryRun);
     const created = withRecordLock(folder, () => {

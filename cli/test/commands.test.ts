@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { PING_PATH } from "../../viewer/server";
 import { freePort } from "../../viewer/test/support";
-import { done, readRecord, stepRecords, writeRecord } from "./run-support";
-import { atTerminal, git, keylight, scopedEnv, standInViewer, tempRepo } from "./support";
+import { banners, done, readRecord, stepRecords, writeRecord } from "./run-support";
+import { atTerminal, fakeHarness, git, keylight, scopedEnv, standInViewer, type TempRepo, tempRepo } from "./support";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const DESIGN_STEPS = [
@@ -119,15 +119,93 @@ describe.serial("start", () => {
     expect(result.stdout).not.toContain("research-questions");
   });
 
-  test("start --dry-run still creates the task, then prints the steps without launching them", async () => {
+  test("start --dry-run creates nothing, and previews the steps a real start then runs", async () => {
     using repo = tempRepo();
-    const result = await keylight("task", "start", "Dry", "--name", "dry", "--dry-run");
+    using harness = fakeHarness();
+    const before = untouched(repo);
+    const flags = ["--from", "research", "--until", "tdd"];
+    const preview = await keylight(
+      "task",
+      "start",
+      "Dry",
+      "--name",
+      "dry",
+      "--dry-run",
+      ...flags,
+      "--note",
+      "Be brief",
+    );
+    expect(preview.code).toBe(0);
+    expect(preview.stderr).toBe("");
+    expect(stepNames(preview.stdout)).toEqual(["research", "tdd"]);
+    expect(preview.stdout).toContain(
+      "▸ research  claude · opus · high · headless · subagents sonnet · high\n  note: Be brief\n",
+    );
+    expect(preview.stdout).not.toContain("Documents:");
+    expect(untouched(repo)).toEqual(before);
+    expect(harness.launches()).toEqual([]);
+
+    expect((await keylight("task", "start", "Dry", "--name", "dry", "--no-run")).code).toBe(0);
+    const run = await keylight("task", "run", "--task", "dry", "--dry-run", ...flags, "--note", "Be brief");
+    expect(withoutSessionIds(preview.stdout)).toBe(
+      `Would create task dry (design workflow).\n${withoutSessionIds(run.stdout)}`,
+    );
+  });
+
+  test("start --dry-run --no-run still prints the preview", async () => {
+    using repo = tempRepo();
+    const before = untouched(repo);
+    const result = await keylight("task", "start", "Dry", "--name", "dry", "--dry-run", "--no-run");
     expect(result.code).toBe(0);
-    expect(result.stdout).toStartWith("Created task dry (design workflow).\ndry  design workflow · claude profile\n");
-    expect(result.stdout).not.toContain("Documents:");
-    expect(stepRecords(repo, "dry")).toEqual({});
+    expect(result.stdout).toStartWith(
+      "Would create task dry (design workflow).\ndry  design workflow · claude profile\n",
+    );
+    expect(stepNames(result.stdout)).toEqual(DESIGN_STEPS);
+    expect(untouched(repo)).toEqual(before);
+  });
+
+  test("start --dry-run previews an existing destination without a record, and refuses one with a record or a stray link", async () => {
+    using repo = tempRepo();
+    expect((await keylight("task", "link", "dry")).code).toBe(0);
+    const before = untouched(repo);
+    const preview = await keylight("task", "start", "Dry", "--name", "dry", "--dry-run");
+    expect(preview.code).toBe(0);
+    expect(preview.stdout).toStartWith("Would create task dry (design workflow).\n");
+    expect(untouched(repo)).toEqual(before);
+
+    expect((await keylight("task", "start", "Taken", "--name", "taken", "--no-run")).code).toBe(0);
+    expect(await keylight("task", "start", "Taken", "--name", "taken", "--dry-run")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: "keylight: task taken already exists.\nNext:  keylight task run --task taken\n",
+    });
+
+    const stray = join(repo.checkout, ".artifacts/tasks/stray");
+    symlinkSync(repo.outside, stray, "dir");
+    const linked = await keylight("task", "start", "Stray", "--name", "stray", "--dry-run");
+    expect(linked.code).toBe(1);
+    expect(linked.stderr).toStartWith(`keylight: .artifacts/tasks/stray links to ${repo.outside}, not to `);
+    expect(existsSync(repo.folder("stray"))).toBe(false);
   });
 });
+
+/** What a task start may write: the artifact root, the checkout's task links and git's state, worktrees included. */
+function untouched(repo: TempRepo) {
+  const listing = (dir: string) =>
+    existsSync(dir) ? readdirSync(dir, { recursive: true, encoding: "utf8" }).sort() : null;
+  const exclude = join(repo.checkout, ".git/info/exclude");
+  return {
+    root: listing(repo.root),
+    links: listing(join(repo.checkout, ".artifacts")),
+    exclude: existsSync(exclude) ? readFileSync(exclude, "utf8") : null,
+    worktrees: git(repo.checkout, "worktree", "list"),
+    status: git(repo.checkout, "status", "--porcelain", "--ignored"),
+  };
+}
+
+const stepNames = (stdout: string) => banners(stdout).map((line) => line.slice(2).split("  ")[0]);
+
+const withoutSessionIds = (stdout: string) => stdout.replace(/--session-id [\w-]+/g, "--session-id <id>");
 
 describe.serial("run", () => {
   test("--dry-run prints each step's session and writes nothing", async () => {

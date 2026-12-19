@@ -51,6 +51,41 @@ describe.serial("keylight task start --carry", () => {
     expect(readRecord(repo, "first").workflow).toBe("research");
   });
 
+  test("a dry run copies nothing, and opens where a real start would after the documents it would carry", async () => {
+    using repo = tempRepo();
+    await firstTask(repo);
+    const first = files(repo, "first");
+
+    const preview = await start("--through", "research", "--workflow", "design", "--dry-run");
+    expect(preview.code).toBe(0);
+    expect(preview.stdout).toStartWith(
+      "Would create task second (design workflow).\n" +
+        `Would carry over from first: ${QUESTIONS}, 03-research-paging.md.\n` +
+        "second  design workflow · claude profile\n\n▸ tdd  ",
+    );
+    expect(existsSync(repo.folder("second"))).toBe(false);
+    expect(existsSync(join(repo.checkout, ".artifacts/tasks/second"))).toBe(false);
+    expect(files(repo, "first")).toEqual(first);
+
+    expect((await start("--through", "research", "--workflow", "design")).stdout).toEndWith("It opens at tdd.\n");
+    const run = await keylight("task", "run", "--task", "second", "--dry-run");
+    const [, , ...steps] = preview.stdout.split("\n");
+    expect(steps.join("\n").replace(/--session-id [\w-]+/g, "")).toBe(run.stdout.replace(/--session-id [\w-]+/g, ""));
+  });
+
+  test("a dry run refuses a document the destination already has", async () => {
+    using repo = tempRepo();
+    await firstTask(repo);
+    expect((await keylight("task", "link", "second")).code).toBe(0);
+    writeFileSync(join(repo.folder("second"), QUESTIONS), "# Mine\n");
+    expect(await start("--through", "research", "--dry-run")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: `keylight: ${QUESTIONS} could not be carried over: ${join(repo.folder("second"), QUESTIONS)} already exists.\n`,
+    });
+    expect(files(repo, "second")).toEqual([QUESTIONS, "task.md"]);
+  });
+
   test("carries research into a workflow that starts elsewhere, which then opens at its first step", async () => {
     using repo = tempRepo();
     await firstTask(repo);

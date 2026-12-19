@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUILT_IN_KINDS } from "../../core/documents";
 import { documentsIn } from "../documents";
@@ -36,6 +36,22 @@ describe("documentsIn", () => {
     writeFileSync(join(folder.path, "02-research-questions-new.md"), "");
     expect(find("research-questions")).toBeNull();
     expect(documentsIn(folder.path, builtIn)("research-questions")).toBe("02-research-questions-new.md");
+  });
+
+  test("sees pending documents beside those written, each in its own folder", () => {
+    using folder = tempDir();
+    writeFileSync(join(folder.path, "02-research-written.md"), "");
+    const pending = [
+      "01-research-older.md",
+      "03-research-questions-planned.md",
+      join("reviews", "04-review-prompt-p.md"),
+    ];
+    const find = documentsIn(folder.path, builtIn, pending);
+    expect(find("research")).toBe("02-research-written.md");
+    expect(find("research-questions")).toBe("03-research-questions-planned.md");
+    expect(find("review-prompt")).toBe(join("reviews", "04-review-prompt-p.md"));
+    expect(documentsIn(folder.path, builtIn, ["04-review-prompt-top.md"])("review-prompt")).toBeNull();
+    expect(readdirSync(folder.path)).toEqual(["02-research-written.md"]);
   });
 
   test("looks for a kind kept in its own folder in that folder", () => {
