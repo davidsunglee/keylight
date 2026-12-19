@@ -548,9 +548,13 @@ from you delivered at that moment. The default text ships with each skill as
 | `tdd` | `system-design` | the system design is settled, or `iterate-tdd` changed it |
 | `tdd` | `risks` | the program design is settled, or `iterate-tdd` changed it |
 | `tdd` | `naming` | the `risks` gate is complete |
-| `tdd` | `file-layout` | the `naming` gate is complete |
+| `tdd` | `file-layout` | you’ve reviewed the names and the design reflects your choices |
 | `tdd` | `program-design` | the `file-layout` gate is complete |
 | `structure-outline` | `review` | the outline has been written, or `iterate-structure-outline` changed it |
+
+When writing or revising a TDD, you review the names before file layout, even
+if the agent proposes no renames. You approve each design section. Risks and
+file layout pause only for decisions.
 
 A `create-` skill and its `iterate-` skill share one gate text. The TDD's
 lenses and gates are defined once, in

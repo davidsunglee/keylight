@@ -23,15 +23,19 @@ A **gate** delivers a message from the user at a set point in the session. You r
 | System design | `keylight step gate tdd system-design` | the System Design is settled, or you have changed it |
 | Risks | `keylight step gate tdd risks` | the Program Design is settled, or you have changed it |
 | Naming | `keylight step gate tdd naming` | the Risks gate is complete |
-| File layout | `keylight step gate tdd file-layout` | the Naming gate is complete |
+| File layout | `keylight step gate tdd file-layout` | the agreed names are in the design |
 | Program design | `keylight step gate tdd program-design` | the File layout gate is complete |
 
-The last four are the **Program Design gates**. Run them in table order. Fetch one message at a time, one command each. A gate is complete when you've answered every point and incorporated its fixes into the document. Only then fetch the next message.
+The last four are the **Program Design gates**. Run the gates in table order, one command at a time. Answer every point and apply agreed fixes before fetching the next message.
 
-When both sections change, run the system-design gate first. Run each gate once per revision. A Program Design gate's own fixes belong to the revision under way. A later change to a reviewed section requires a fresh check.
+- **Naming:** Show the proposed renames, or say which names you'd keep. Always ask the user to review the names and **wait**. Apply the agreed names and resume at File layout.
+- **System design and Program design:** Ask for approval of the section and wait.
+- **Risks and File layout:** Pause only when a finding needs a user decision. Ask one question and wait.
 
-1. Carry out the gate's message in full, exactly as if the user had sent it. Fix any issues you can resolve in the document.
-2. **Report each point in your response for this turn, even when finishing.** Give the finding, any fix and any remaining concern. Include checks that found no issue. Group related points if each outcome stays clear. Report the Program Design gates together, each under its own heading, in the order run.
-3. If a finding calls for a user decision, present the report so far, ask one question and wait. Resolve it, then run the gates that remain.
+**Report each gate once**, under its own heading. Cover every point, including clean checks, fixes and remaining concerns.
 
-Report each gate result once. If the user simply approves a reviewed section, move on without rerunning the gate or repeating its report.
+- At naming review, report **Risks** and **Naming**.
+- At Program Design approval, report only **File layout** and **Program design**.
+- If you pause earlier for a decision, report what you have so far and skip those points later.
+
+Run each gate once per revision. Feedback during a gate belongs to that revision. Once settled, continue with the next gate. A later change to a reviewed section requires a fresh check.
