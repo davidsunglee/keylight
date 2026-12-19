@@ -74,6 +74,9 @@ A profile resolved for one step: the harness, model, effort, permissions and arg
 **Resolved workflow**:
 A workflow's steps under one profile, each with its launch or the reason it cannot launch.
 
+**Settings block**:
+The plain-text summary keylight prints of what a task runs on: its name, its ticket or title, its workflow and profile, then each step's model and effort with those of its subagents, implementer, reviewer and remediator.
+
 ## Progress
 
 **Task**:

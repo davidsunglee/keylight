@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError } from "../errors";
-import { loadSettings, type ResolvedWorkflow, resolveStep, resolveWorkflow } from "../settings";
+import {
+  loadSettings,
+  modelAndEffort,
+  type ResolvedWorkflow,
+  resolveStep,
+  resolveWorkflow,
+  stepRoles,
+} from "../settings";
 import { tempDir } from "./support";
 
 /** Loads the built-in settings under `yaml` as the user's file. */
@@ -473,5 +480,61 @@ describe("resolveWorkflow", () => {
     const tdd = resolveWorkflow(settings, "design", "odd").steps.find((s) => s.name === "tdd");
     expect(tdd?.problem).toBe('profile "odd", step "tdd": harness must be claude or codex, not "gemini"');
     expect(tdd?.launch).toBeUndefined();
+  });
+});
+
+describe("stepRoles", () => {
+  test("an implementation step has a reviewer and a remediator, and an outline implementation an implementer", () => {
+    const settings = load();
+    expect(stepRoles(resolveStep(settings, "implement-outline", "claude"))).toEqual([
+      { role: "implementer", settings: { harness: "claude", model: "opus", effort: "high" } },
+      { role: "reviewer", settings: { harness: "codex", model: "gpt-6.1-sol", effort: "high" } },
+      { role: "remediator", settings: { harness: "claude", model: "opus", effort: "high" } },
+    ]);
+    expect(stepRoles(resolveStep(settings, "implement-decisions", "codex")).map(({ role }) => role)).toEqual([
+      "reviewer",
+      "remediator",
+    ]);
+    expect(stepRoles(resolveStep(settings, "tdd", "claude"))).toEqual([]);
+    expect(stepRoles(resolveStep(settings, "worktree", "claude"))).toEqual([]);
+  });
+
+  test("subagents take what the profile sets, on Claude Code only, and the session's model and effort otherwise", () => {
+    const settings = load(`
+profiles:
+  claude:
+    steps:
+      research: { effort: low, subagents: { model: sonnet } }
+      research-questions: { subagents: { effort: medium } }
+      implement-outline: { subagents: { model: opus } }
+      pr: { harness: codex, subagents: { model: sonnet } }
+      grill: { subagents: {} }
+`);
+    const roles = (step: string) => stepRoles(resolveStep(settings, step, "claude"));
+    expect(roles("research")).toEqual([{ role: "subagents", settings: { harness: "claude", model: "sonnet" } }]);
+    expect(roles("research-questions")).toEqual([
+      { role: "subagents", settings: { harness: "claude", model: "opus", effort: "medium" } },
+    ]);
+    expect(roles("implement-outline").at(-1)).toEqual({
+      role: "remediator",
+      settings: { harness: "claude", model: "opus", effort: "high" },
+    });
+    expect(roles("pr")).toEqual([]);
+    expect(roles("grill")).toEqual([]);
+  });
+
+  test("a reviewer the profile leaves unset has no settings, and a step that cannot launch has no roles", () => {
+    const settings = load("profiles:\n  bare:\n    harness: claude\n    steps:\n      tdd: { harness: other }\n");
+    expect(stepRoles(resolveStep(settings, "implement-decisions", "bare"))).toEqual([
+      { role: "reviewer" },
+      { role: "remediator", settings: { harness: "claude" } },
+    ]);
+    expect(stepRoles(resolveStep(settings, "tdd", "bare"))).toEqual([]);
+  });
+
+  test("modelAndEffort joins whichever of the two are set", () => {
+    expect(modelAndEffort({ model: "opus", effort: "high" })).toBe("opus · high");
+    expect(modelAndEffort({ effort: "low" })).toBe("low");
+    expect(modelAndEffort({})).toBe("");
   });
 });

@@ -1,5 +1,5 @@
 import { type StartedProcess, startProcess } from "../../plugin/skills/review-loop/scripts/harness";
-import type { LaunchSettings, Step } from "../settings";
+import { type LaunchSettings, modelAndEffort, type Step, setsSubagents } from "../settings";
 import type { HookObservation, LiveTellTarget, TellReceipt, TurnHook } from "../step-progress";
 
 /** A new session's opening message: the skill to run, then the rest of the message in parts. */
@@ -131,8 +131,7 @@ export function sessionLabel({
   supervised,
 }: Pick<SessionRequest, "launch" | "mode" | "resume" | "supervised">): string {
   const parts = [launch.harness, launch.model, launch.effort, supervised && mode === "headless" ? "autonomous" : mode];
-  if (launch.harness === "claude" && (launch.subagents?.model || launch.subagents?.effort))
-    parts.push(`subagents ${[launch.subagents?.model, launch.subagents?.effort].filter(Boolean).join(" · ")}`);
+  if (setsSubagents(launch)) parts.push(`subagents ${modelAndEffort(launch.subagents!)}`);
   if (resume) parts.push("resuming");
   return parts.filter(Boolean).join(" · ");
 }

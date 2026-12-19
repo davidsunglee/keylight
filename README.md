@@ -96,7 +96,8 @@ order.
 ```sh
 keylight task start COR-310                     # seed from a Linear ticket, then run; the ticket is read through
                                                 # LINEAR_API_KEY or, without it, a Claude Code or Codex Linear connector
-keylight task seed COR-310                      # print the task name and task.md it would start, creating nothing
+keylight task seed COR-310                      # print the settings block and task.md it would start, creating nothing;
+                                                # takes --name, --workflow and --profile as task start does
 keylight task start "what to build" --workflow direct
 keylight task start COR-310 --name cor-310-cursor --carry cor-310 --through research
                                                 # a separate task that starts with cor-310's research
@@ -107,6 +108,7 @@ keylight task run --note "start with the CLI"   # a note for the first session t
 keylight step note "keep phases small"          # a note for the next session step, or --step STEP
 keylight step tell --task retry-policy -- implement-outline 'Cover the empty migration.'
 keylight task status                            # the steps, how far they are and what the task needs, as YAML
+keylight task settings                          # the settings block: each step's model and effort, and its roles'
 keylight workflow list [--task TASK]            # each workflow, when it fits and its steps (and what a task has left)
 keylight workflow show design --profile codex   # the steps in order and how each would launch
 keylight profile list                           # the default profile and each profile's harness
@@ -392,6 +394,14 @@ setting came from. For example, `keylight workflow show research --sources`
 can show that a step's model comes from the project and its effort from
 your personal settings. An explicit workflow or profile name is marked
 `command line`.
+
+`keylight task settings` prints a task's **settings block**: its name, its
+ticket or title, its workflow and profile, then each step's model and effort,
+with those of the subagents, implementer, reviewer and remediator it hands
+work to. It fits a phone's width. `keylight task seed` prints the same block
+for the task it would start, so `kl:run` shows it in its proposal. A setting
+the profile leaves out reads as the harness's default, and a step that cannot
+launch says so, with the reason under the block.
 
 #### Where settings come from
 

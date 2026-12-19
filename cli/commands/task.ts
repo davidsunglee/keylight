@@ -24,6 +24,20 @@ const TARGET_OPTIONS = {
   profile: { value: "NAME", about: "the profile that launches each step, from the settings" },
 };
 
+/** The options that say which task `task start` would create, which `task seed` previews. */
+const NEW_TASK_OPTIONS = {
+  ...TARGET_OPTIONS,
+  name: { value: "TASK", about: "the task's name, instead of one proposed from the description" },
+};
+
+/** The workflow and profile a new task starts on: those named, or the settings' defaults. */
+function newTaskTarget(invocation: Invocation, settings: Settings) {
+  return {
+    workflow: invocation.value("workflow") ?? settings.defaults.workflow,
+    profile: invocation.value("profile") ?? settings.defaults.profile,
+  };
+}
+
 function runOptions(invocation: Invocation, named = invocation.task): RunOptions {
   return {
     named,
@@ -119,11 +133,10 @@ async function start(invocation: Invocation): Promise<number> {
   const { config } = invocation;
   const settings = await settingsIn(config);
   const repo = currentRepo();
-  const workflow = invocation.value("workflow") ?? settings.defaults.workflow;
-  const target = { workflow, profile: invocation.value("profile") ?? settings.defaults.profile };
+  const target = newTaskTarget(invocation, settings);
   // Checked before seeding, which may ask Linear or a model.
   checkTarget(settings, target);
-  const carry = await carryOver(invocation, settings, workflow);
+  const carry = await carryOver(invocation, settings, target.workflow);
   /** A valid name, which for a carry names a new task other than its source. */
   const checkDestination = (task: string) => {
     checkTaskName(task);
@@ -174,14 +187,50 @@ async function previewStart(
   return runWorkflow(config, settings, { ...options, unwrittenTask: { task, record } });
 }
 
-async function seedOnly({ positionals }: Invocation): Promise<number> {
-  const [{ seed, taskDescription }, { checkTaskName, currentRepo }] = await Promise.all([
-    import("../start"),
+async function seedOnly(invocation: Invocation): Promise<number> {
+  const [
+    { checkTarget },
+    { seed, taskDescription },
+    { taskSettingsBlock },
+    { checkTaskName, currentRepo, taskFolder },
+  ] = await Promise.all([import("../record"), import("../start"), import("../task-settings"), import("../task")]);
+  const { config } = invocation;
+  const settings = await settingsIn(config);
+  const repo = currentRepo();
+  // Checked before seeding, which may ask Linear or a model.
+  const workflow = checkTarget(settings, newTaskTarget(invocation, settings));
+  const named = invocation.value("name");
+  if (named !== undefined) checkTaskName(named);
+  const seeded = await seed(invocation.positionals.join(" "), named, "seed");
+  checkTaskName(seeded.task);
+  const block = taskSettingsBlock(seeded, workflow, taskFolder(repo, config, seeded.task));
+  process.stdout.write(`${block}\n${taskDescription(seeded, repo.name)}`);
+  return 0;
+}
+
+async function showSettings({ config, task: named }: Invocation): Promise<number> {
+  const [
+    { ticketAndTitle },
+    { TaskRecord },
+    { resolveWorkflow },
+    { taskSettingsBlock },
+    { currentRepo, currentTask, taskFolder },
+  ] = await Promise.all([
+    import("../facts"),
+    import("../record"),
+    import("../settings"),
+    import("../task-settings"),
     import("../task"),
   ]);
-  const seeded = await seed(positionals.join(" "), undefined, "seed");
-  checkTaskName(seeded.task);
-  process.stdout.write(`task  ${seeded.task}\n\n${taskDescription(seeded, currentRepo().name)}`);
+  const settings = await settingsIn(config);
+  const repo = currentRepo();
+  const task = currentTask(repo, named);
+  const folder = taskFolder(repo, config, task);
+  // A task with no record has never run: its first run starts it on the defaults.
+  const workflow =
+    TaskRecord.open(folder)?.resolved(settings) ??
+    resolveWorkflow(settings, settings.defaults.workflow, settings.defaults.profile);
+  process.stdout.write(taskSettingsBlock({ task, ...ticketAndTitle(folder) }, workflow, folder));
   return 0;
 }
 
@@ -290,8 +339,9 @@ const commands: Record<string, Command> = {
     },
   },
   seed: {
-    summary: "print the task name and task.md a ticket or description would start, creating nothing",
+    summary: "print the settings block and task.md a ticket or description would start, creating nothing",
     args: '<ticket | "description">',
+    options: NEW_TASK_OPTIONS,
     details: ["A ticket is read through LINEAR_API_KEY or, without it, a Claude Code or Codex Linear connector."],
     run: seedOnly,
   },
@@ -299,8 +349,7 @@ const commands: Record<string, Command> = {
     summary: "create a task and run its workflow",
     args: '<ticket | "description">',
     options: {
-      ...TARGET_OPTIONS,
-      name: { value: "TASK", about: "the task's name, instead of one proposed from the description" },
+      ...NEW_TASK_OPTIONS,
       "no-run": { about: "create the task without running its workflow" },
       carry: { value: "TASK", about: "copy an earlier task's documents into this one, through --through" },
       through: {
@@ -329,6 +378,12 @@ const commands: Record<string, Command> = {
     run,
   },
   status: { summary: "the task's steps, how far they are and what it needs, as YAML", options: TASK, run: status },
+  settings: {
+    summary: "the task's settings block: each step's model and effort, and those of its roles",
+    options: TASK,
+    details: ["A task that has not run yet shows the default workflow and profile its first run would take."],
+    run: showSettings,
+  },
   wait: {
     summary: "wait until the task needs something its supervisor has not been told, and print it",
     options: TASK,
