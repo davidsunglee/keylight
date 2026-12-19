@@ -56,6 +56,8 @@ export interface RunOptions {
   note?: string;
   /** Run one step in this Rex pane and hand the next to a new one. */
   supervised?: boolean;
+  /** A task a dry run of `task start` would create, with the record it would write. */
+  unwrittenTask?: { task: string; record: TaskRecord };
 }
 
 const dim = (text: string) => (process.stdout.isTTY ? `\x1b[2m${text}\x1b[0m` : text);
@@ -427,14 +429,17 @@ async function runStep(configured: ResolvedStep, ctx: RunContext, run: StepRun, 
 
 function runContext(config: Config, settings: Settings, options: RunOptions): RunContext {
   const repo = currentRepo();
-  const task = currentTask(repo, options.named);
+  const { unwrittenTask } = options;
+  const task = unwrittenTask?.task ?? currentTask(repo, options.named);
   const folder = taskFolder(repo, config, task);
-  const record = TaskRecord.openOrCreate(
-    folder,
-    { checkout: repo.checkout, workflow: options.workflow, profile: options.profile },
-    settings,
-    { dryRun: options.dryRun },
-  );
+  const record =
+    unwrittenTask?.record ??
+    TaskRecord.openOrCreate(
+      folder,
+      { checkout: repo.checkout, workflow: options.workflow, profile: options.profile },
+      settings,
+      { dryRun: options.dryRun },
+    );
   const workflow = record.resolved(settings);
   const steps = taskSteps(record, { task, settings, workflow });
   return { repo, task, folder, config, settings, workflow, record, steps };

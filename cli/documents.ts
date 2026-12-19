@@ -1,7 +1,7 @@
 // A task folder's documents: found on disk, and carried over from one task's folder to another's.
 
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { BUILT_IN_KINDS, builtInKind, documentParser, newestDocuments } from "../core/documents";
 import { TaskError } from "./errors";
 import type { ResolvedStep, Settings, Step } from "./settings";
@@ -16,8 +16,11 @@ function documentKinds(settings: Settings): string[] {
   return [...kinds];
 }
 
-/** One operation's view. A later evidence check must see files written since this one. */
-export function documentsIn(folder: string, settings: Settings) {
+/**
+ * One operation's view. A later evidence check must see files written since
+ * this one. `pending`, paths inside `folder`, are seen as if already written.
+ */
+export function documentsIn(folder: string, settings: Settings, pending: readonly string[] = []) {
   const parse = documentParser(documentKinds(settings));
   const directories = new Map<string, Map<string, string>>();
   return (kind: string) => {
@@ -25,7 +28,9 @@ export function documentsIn(folder: string, settings: Settings) {
     const dir = inner ? join(folder, inner) : folder;
     let latest = directories.get(dir);
     if (!latest) {
-      latest = newestDocuments(existsSync(dir) ? readdirSync(dir) : [], parse);
+      const written = existsSync(dir) ? readdirSync(dir) : [];
+      const planned = pending.filter((path) => dirname(path) === (inner ?? ".")).map((path) => basename(path));
+      latest = newestDocuments([...written, ...planned], parse);
       directories.set(dir, latest);
     }
     const name = latest.get(kind);
@@ -79,12 +84,19 @@ export function carriedDocuments(source: CarrySource, through: string, settings:
   return [...new Set(documents)];
 }
 
+/** Refuses carrying `documents` into the task folder `to` when it already has one of them. */
+export function checkCarryDestination(to: string, documents: string[]) {
+  const present = documents.find((document) => existsSync(join(to, document)));
+  if (present) throw new TaskError(`${present} could not be carried over: ${join(to, present)} already exists.`);
+}
+
 /**
  * Copies `documents`, paths inside the task folder `from`, to the same paths
  * in `to`, refusing one `to` already has. A failed copy removes those already
  * made, since a document in the folder counts its step done.
  */
 export function copyDocuments(from: string, to: string, documents: string[]) {
+  checkCarryDestination(to, documents);
   const copied: string[] = [];
   for (const document of documents) {
     try {

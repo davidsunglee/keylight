@@ -119,6 +119,10 @@ order, through the kind `--through` names, and the steps those documents
 finish count as done. Only documents from before the worktree step can be
 carried, and the earlier task is left as it was.
 
+`task start --dry-run` creates nothing. It names the task it would create
+and prints each step's session from where that task would begin, with the
+steps carried documents finish already done.
+
 - **Headless steps** run unattended and the next step starts when they end:
   research questions, research and pull request. Messages and tool
   calls are shown as they happen.

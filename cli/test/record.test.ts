@@ -35,6 +35,20 @@ describe("TaskRecord", () => {
     expect(record.isDone("tdd")).toBe(false);
   });
 
+  test("a dry-run create counts documents to carry with those already there, and writes nothing", () => {
+    using folder = tempDir();
+    writeFileSync(join(folder.path, "01-research-questions-x.md"), "");
+    const dryRun = (documentsToCarry: string[]) =>
+      TaskRecord.create(folder.path, TARGET, settings, { dryRun: true, documentsToCarry })!;
+    const carried = dryRun(["02-research-x.md"]);
+    expect(carried.nextStep(carried.resolved(settings))?.name).toBe("tdd");
+    expect(dryRun(["03-tdd-x.md"]).isDone("tdd")).toBe(false);
+    expect(readdirSync(folder.path)).toEqual(["01-research-questions-x.md"]);
+
+    TaskRecord.create(folder.path, TARGET, settings);
+    expect(TaskRecord.create(folder.path, TARGET, settings, { dryRun: true })).toBeNull();
+  });
+
   test("a change keeps what another process changed in the record meanwhile", () => {
     using folder = tempDir();
     const runner = create(folder.path);

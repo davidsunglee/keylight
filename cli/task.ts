@@ -149,6 +149,18 @@ export function storedTaskFolder(repo: Repo, config: Config, task: string): stri
   return folder;
 }
 
+/** Refuses a link to the task that leads anywhere but its folder under this artifact root. Writes nothing. */
+export function checkTaskLink(repo: Repo, config: Config, task: string): { folder: string; link: string } {
+  const folder = taskFolder(repo, config, task);
+  const link = join(repo.checkout, LINK_DIR, task);
+  if (existsSync(link) && !(existsSync(folder) && realpathSync(link) === realpathSync(folder)))
+    throw new TaskError(
+      `${show(link)} links to ${readlinkSync(link)}, not to ${folder} under this artifact root. ` +
+        `Use the root it links into, or remove the link and run the command again.\n${nextLine(shellQuote(["rm", show(link)]))}`,
+    );
+  return { folder, link };
+}
+
 /** `description` is the text for a new task.md; an existing one is kept. */
 export function ensureTask(
   repo: Repo,
@@ -157,13 +169,7 @@ export function ensureTask(
   description?: string,
 ): { folder: string; isNew: boolean } {
   checkTaskName(task);
-  const folder = taskFolder(repo, config, task);
-  const link = join(repo.checkout, LINK_DIR, task);
-  if (existsSync(link) && !(existsSync(folder) && realpathSync(link) === realpathSync(folder)))
-    throw new TaskError(
-      `${show(link)} links to ${readlinkSync(link)}, not to ${folder} under this artifact root. ` +
-        `Use the root it links into, or remove the link and run the command again.\n${nextLine(shellQuote(["rm", show(link)]))}`,
-    );
+  const { folder, link } = checkTaskLink(repo, config, task);
   const isNew = !existsSync(folder);
   mkdirSync(folder, { recursive: true });
   const file = join(folder, "task.md");
