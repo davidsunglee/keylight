@@ -21,7 +21,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { builtInKind, nextDocumentName } from "../core/documents";
 import type { Config } from "./config";
 import { TaskError } from "./errors";
@@ -153,7 +153,13 @@ export function storedTaskFolder(repo: Repo, config: Config, task: string): stri
 export function checkTaskLink(repo: Repo, config: Config, task: string): { folder: string; link: string } {
   const folder = taskFolder(repo, config, task);
   const link = join(repo.checkout, LINK_DIR, task);
-  if (existsSync(link) && !(existsSync(folder) && realpathSync(link) === realpathSync(folder)))
+  if (!existsSync(link)) {
+    // A dangling link left behind (the folder moved) is not replaced silently; one to the folder still to be created is kept.
+    if (lstatSync(link, { throwIfNoEntry: false }) && resolve(dirname(link), readlinkSync(link)) !== folder)
+      throw new TaskError(
+        `${show(link)} exists but points nowhere. Remove it, then run the command again.\n${nextLine(shellQuote(["rm", show(link)]))}`,
+      );
+  } else if (!(existsSync(folder) && realpathSync(link) === realpathSync(folder)))
     throw new TaskError(
       `${show(link)} links to ${readlinkSync(link)}, not to ${folder} under this artifact root. ` +
         `Use the root it links into, or remove the link and run the command again.\n${nextLine(shellQuote(["rm", show(link)]))}`,
@@ -184,11 +190,6 @@ export function ensureTask(
   }
 
   if (!existsSync(link)) {
-    // A dangling link left behind (the folder moved) is not replaced silently.
-    if (lstatSync(link, { throwIfNoEntry: false }))
-      throw new TaskError(
-        `${show(link)} exists but points nowhere. Remove it, then run the command again.\n${nextLine(shellQuote(["rm", show(link)]))}`,
-      );
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(folder, link, "dir");
   }
