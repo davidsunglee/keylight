@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join, relative } from "node:path";
 import { PING_PATH } from "../../viewer/server";
 import { freePort } from "../../viewer/test/support";
@@ -186,6 +195,33 @@ describe.serial("start", () => {
     expect(linked.code).toBe(1);
     expect(linked.stderr).toStartWith(`keylight: .artifacts/tasks/stray links to ${repo.outside}, not to `);
     expect(existsSync(repo.folder("stray"))).toBe(false);
+
+    const moved = join(repo.checkout, ".artifacts/tasks/moved");
+    symlinkSync(join(repo.outside, "gone"), moved, "dir");
+    const refusal = {
+      code: 1,
+      stdout: "",
+      stderr:
+        "keylight: .artifacts/tasks/moved exists but points nowhere. Remove it, then run the command again.\n" +
+        "Next:  rm .artifacts/tasks/moved\n",
+    };
+    expect(await keylight("task", "start", "Moved", "--name", "moved", "--dry-run")).toEqual(refusal);
+    expect(existsSync(repo.folder("moved"))).toBe(false);
+    expect(await keylight("task", "start", "Moved", "--name", "moved", "--no-run")).toEqual(refusal);
+  });
+
+  test("start keeps a dangling link to the destination it creates, in the preview and the real start", async () => {
+    using repo = tempRepo();
+    mkdirSync(join(repo.checkout, ".artifacts/tasks"), { recursive: true });
+    symlinkSync(repo.folder("revived"), join(repo.checkout, ".artifacts/tasks/revived"), "dir");
+
+    const preview = await keylight("task", "start", "Revived", "--name", "revived", "--dry-run");
+    expect(preview.code).toBe(0);
+    expect(preview.stdout).toStartWith("Would create task revived (design workflow).\n");
+    expect(existsSync(repo.folder("revived"))).toBe(false);
+
+    expect((await keylight("task", "start", "Revived", "--name", "revived", "--no-run")).code).toBe(0);
+    expect(realpathSync(join(repo.checkout, ".artifacts/tasks/revived"))).toBe(repo.folder("revived"));
   });
 });
 
