@@ -454,6 +454,19 @@ describe.serial("keylight task seed", () => {
     expect((await keylight("task", "settings", "--task", "tidy-readme")).stdout).toBe(block);
   });
 
+  test("refuses an explicit or proposed name with a task record just as start does", async () => {
+    using _repo = tempRepo();
+    using harness = fakeHarness();
+    harness.plan({ naming: [{ stdout: '{"slug": "taken"}' }] });
+    const args = ["New description", "--name", "taken"];
+    expect((await keylight("task", "start", "Original", "--name", "taken", "--no-run")).code).toBe(0);
+
+    const refusal = await keylight("task", "start", ...args, "--dry-run");
+    expect(refusal.code).toBe(1);
+    expect(await keylight("task", "seed", ...args)).toEqual(refusal);
+    expect(await keylight("task", "seed", "New description")).toEqual(refusal);
+  });
+
   test("previews the task.md a start keeps for a linked task with no record", async () => {
     using repo = tempRepo();
     expect((await keylight("task", "link", "demo")).code).toBe(0);

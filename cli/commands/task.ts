@@ -192,7 +192,7 @@ async function previewStart(
 async function seedOnly(invocation: Invocation): Promise<number> {
   const [
     { ticketAndTitle },
-    { checkTarget },
+    { checkTarget, TaskRecord },
     { seed, taskDescription },
     { taskSettingsBlock },
     { checkTaskName, currentRepo, taskFolder },
@@ -213,6 +213,7 @@ async function seedOnly(invocation: Invocation): Promise<number> {
   const seeded = await seed(invocation.positionals.join(" "), named, "seed");
   checkTaskName(seeded.task);
   const folder = taskFolder(repo, config, seeded.task);
+  if (TaskRecord.open(folder)) throw taskExists(seeded.task);
   // A start keeps a task.md already in the folder, so the preview shows that one.
   const existing = join(folder, "task.md");
   const [identity, description] = existsSync(existing)
