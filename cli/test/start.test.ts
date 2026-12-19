@@ -81,6 +81,34 @@ const issueTask = (task = "abc-123-fix-the-flaky-upload-test") =>
     "",
   ].join("\n");
 
+/** The steps of the built-in design workflow under the claude profile, as the settings block shows them. */
+const DESIGN_UNDER_CLAUDE = [
+  "research-questions  opus · high",
+  "  └ subagents       sonnet · high",
+  "research            opus · high",
+  "  └ subagents       sonnet · high",
+  "tdd                 fable · high",
+  "structure-outline   gpt-6.2-sol · high",
+  "worktree            code",
+  "implement-outline   opus · high",
+  "  ├ implementer     opus · high",
+  "  ├ reviewer        gpt-6.1-sol · high",
+  "  └ remediator      opus · high",
+  "pr                  opus · high",
+];
+
+/** The settings block `task seed` prints for ISSUE's task on the defaults. */
+const issueBlock = (task = "abc-123-fix-the-flaky-upload-test") =>
+  [
+    `task      ${task}`,
+    "ticket    ABC-123",
+    "workflow  design",
+    "profile   claude",
+    "",
+    ...DESIGN_UNDER_CLAUDE,
+    "",
+  ].join("\n");
+
 const recorded = (name: string) => join(FIXTURES, "linear", `${name}.jsonl`);
 
 /** A Codex stream of `list_comments` calls, each with the cursor it was given and the page it got. */
@@ -285,7 +313,7 @@ describe.serial("a ticket without LINEAR_API_KEY", () => {
 
     expect(await keylight("task", "seed", "ABC-123")).toMatchObject({
       code: 0,
-      stdout: `task  abc-123-fix-the-flaky-upload-test\n\n${issueTask()}`,
+      stdout: `${issueBlock()}\n${issueTask()}`,
     });
     harness.plan({ naming: [{ stdout: otherIssue }, { exit: 1 }] });
     expect((await keylight("task", "seed", "ABC-123")).stderr).toContain("  Codex: the session read no ticket\n");
@@ -363,12 +391,12 @@ describe.serial("a ticket without LINEAR_API_KEY", () => {
 });
 
 describe.serial("keylight task seed", () => {
-  test("prints the task name and task.md a ticket would start, and creates nothing", async () => {
+  test("prints the settings block and task.md a ticket would start, and creates nothing", async () => {
     using repo = tempRepo();
     using _api = linear(() => Response.json({ data: { issue: ISSUE } }));
     expect(await keylight("task", "seed", "ABC-123")).toEqual({
       code: 0,
-      stdout: `task  abc-123-fix-the-flaky-upload-test\n\n${issueTask()}`,
+      stdout: `${issueBlock()}\n${issueTask()}`,
       stderr: "",
     });
     expect(existsSync(repo.folder("abc-123-fix-the-flaky-upload-test"))).toBe(false);
@@ -392,17 +420,76 @@ describe.serial("keylight task seed", () => {
     using harness = fakeHarness();
     harness.plan({ naming: [{ stdout: '{"slug": "tidy-readme"}' }] });
     using terminal = atTerminal([]);
-    expect((await keylight("task", "seed", "Tidy the README")).stdout).toStartWith("task  tidy-readme\n\n---\n");
+    expect((await keylight("task", "seed", "Tidy the README")).stdout).toStartWith(
+      "task      tidy-readme\nabout     Tidy the README\n",
+    );
     expect(terminal.questions).toEqual([]);
   });
 
-  test("previews the task.md that a start with the agreed name writes", async () => {
+  test("previews with --name, --workflow and --profile the task a start with the same flags creates", async () => {
     using repo = tempRepo();
     using harness = fakeHarness();
-    harness.plan({ naming: [{ stdout: '{"slug": "tidy-readme"}' }] });
-    const preview = (await keylight("task", "seed", "Tidy the README")).stdout;
-    expect((await keylight("task", "start", "Tidy the README", "--name", "tidy-readme", "--no-run")).code).toBe(0);
-    expect(preview).toBe(`task  tidy-readme\n\n${taskFile(repo, "tidy-readme")}`);
+    const flags = ["--name", "tidy-readme", "--workflow", "direct", "--profile", "codex"];
+    const preview = await keylight("task", "seed", "Tidy the README", ...flags);
+    const block = [
+      "task      tidy-readme",
+      "about     Tidy the README",
+      "workflow  direct",
+      "profile   codex",
+      "",
+      "grill                gpt-6.3-astra · high",
+      "worktree             code",
+      "implement-decisions  gpt-6.2-sol · high",
+      "  ├ reviewer         opus · high",
+      "  └ remediator       gpt-6.2-sol · high",
+      "pr                   gpt-6.2-sol · high",
+      "",
+    ].join("\n");
+    expect(preview.stdout).toStartWith(block);
+    expect(harness.launches()).toEqual([]);
+    expect(existsSync(repo.folder("tidy-readme"))).toBe(false);
+
+    expect((await keylight("task", "start", "Tidy the README", ...flags, "--no-run")).code).toBe(0);
+    expect(preview.stdout).toBe(`${block}\n${taskFile(repo, "tidy-readme")}`);
+    expect((await keylight("task", "settings", "--task", "tidy-readme")).stdout).toBe(block);
+  });
+
+  test("a description's title is cut to the width, and the defaults are those a start takes", async () => {
+    using _repo = tempRepo();
+    const title = "Make the upload retries configurable from the command line";
+    const seeded = await keylight("task", "seed", `${title}\n\nThree today.`, "--name", "retries");
+    expect(seeded.stdout).toStartWith(
+      [
+        "task      retries",
+        "about     Make the upload retries configurab…",
+        "workflow  design",
+        "profile   claude",
+        "",
+        ...DESIGN_UNDER_CLAUDE,
+        "",
+        "---",
+        "",
+      ].join("\n"),
+    );
+    expect(seeded.stdout).toContain(`\n# ${title}\n`);
+  });
+
+  test("refuses an unknown workflow or profile and an invalid name before seeding", async () => {
+    using _repo = tempRepo();
+    using harness = fakeHarness();
+    using _api = linear(() => Response.json({ data: { issue: ISSUE } }));
+    expect(await keylight("task", "seed", "ABC-123", "--workflow", "nope")).toMatchObject({
+      code: 1,
+      stdout: "",
+      stderr: expect.stringContaining('no workflow named "nope"'),
+    });
+    expect((await keylight("task", "seed", "ABC-123", "--profile", "nope")).stderr).toContain(
+      'no profile named "nope"',
+    );
+    expect((await keylight("task", "seed", "Tidy the README", "--name", "Not A Name")).stderr).toBe(
+      'keylight: "Not A Name" is not a valid task name: use lowercase letters, digits and dashes\n',
+    );
+    expect(harness.launches()).toEqual([]);
   });
 });
 

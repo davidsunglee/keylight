@@ -74,10 +74,19 @@ export function previewLaunch({ name, step, launch }: ResolvedStep, folder: stri
   return HARNESSES[launch.harness].prepare({ ...request, start: { skill: step.skill!, parts: [] } });
 }
 
+/** Why a session step cannot launch under its profile, from the settings or its harness. */
+export function stepLaunchProblem(
+  resolved: ResolvedStep,
+  folder: string,
+  prepared = previewLaunch(resolved, folder),
+): string | undefined {
+  return resolved.problem ?? prepared?.launchProblem;
+}
+
 function launchLabel(resolved: ResolvedStep, folder: string, problems: Set<string>) {
   if (resolved.step.code) return "code";
   const prepared = previewLaunch(resolved, folder);
-  const problem = resolved.problem ?? prepared?.launchProblem;
+  const problem = stepLaunchProblem(resolved, folder, prepared);
   if (problem) problems.add(problem);
   else return prepared?.label;
 }
@@ -192,7 +201,7 @@ export function printStatus(config: Config, settings: Settings, named: string | 
 }
 
 /** What a task description's front matter and heading say: its ticket and title. */
-function described(folder: string): { title?: string; ticket?: string } {
+export function ticketAndTitle(folder: string): { title?: string; ticket?: string } {
   const file = join(folder, "task.md");
   if (!existsSync(file)) return {};
   const { data, body } = splitFrontmatter(readFileSync(file, "utf8"));
@@ -217,7 +226,7 @@ function progress(folder: string, settings: Settings) {
 function listedTask({ task, folder, changed, linked }: StoredTask, settings: Settings) {
   return {
     task,
-    ...described(folder),
+    ...ticketAndTitle(folder),
     ...(linked && { linked: true }),
     ...progress(folder, settings),
     changed: changed.toISOString().slice(0, 10),

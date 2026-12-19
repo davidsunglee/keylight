@@ -27,7 +27,7 @@ In Codex, run every `keylight` command outside the sandbox by requesting escalat
 
 ## 1. Work out the task
 
-When the person names a profile, pass `--profile <profile>` to `keylight task start` for new work or `keylight step open` for an existing task. Otherwise omit the flag. Keylight chooses the default for a new task and keeps the recorded profile on resume.
+When the person names a profile, pass `--profile <profile>` to `keylight task seed` and `keylight task start` for new work, or to `keylight step open` for an existing task. Otherwise omit the flag. Keylight chooses the default for a new task and keeps the recorded profile on resume.
 
 Read what the person typed after the skill's name, which may be nothing, then ask the runner: `keylight task show` for the tasks linked to this checkout, and `keylight task list` for every stored task with its ticket, workflow and step.
 
@@ -42,11 +42,14 @@ Open your first reply with what you understood, such as "Resuming `cor-310-page-
 
 Settle the name, the workflow and any carry-over in one exchange, which the person accepts or amends in their own words. Create nothing until they agree: the name becomes a task folder, a task worktree and a branch.
 
-First run `keylight task seed <ticket | "description">`. It prints the name keylight would give the task and the `task.md` it would write, and creates nothing. Base the proposal on what it shows.
+First run `keylight task seed <ticket | "description">`. It prints the task's **settings block** (its name, its ticket or title, its workflow and profile, and each step's model and effort) and the `task.md` keylight would write, and creates nothing. Base the proposal on what it shows.
 
 - **Name:** as `TASKS.md` names a task. A second attempt at a ticket says what differs, such as `cor-310-page-offset-cursor`.
 - **Workflow:** from `keylight workflow list`, recommend one and say why, from the task and each workflow's description. Show each of the others briefly too, with when it fits and its steps joined by `→`, one workflow to a short paragraph, so the person can choose differently.
 - **Carry-over,** only when the person asks for it: an earlier task's documents through a named kind, from before the worktree step. Work out which task and which document they mean, and ask when either is unclear.
+- **Settings:** end the proposal with the settings block for the workflow you recommend, exactly as printed, in a code block. Run `keylight task seed` again with `--workflow` when the block shows another.
+
+When the person amends the name, workflow or profile, run `keylight task seed` again with every settled `--name`, `--workflow` and `--profile`, and show the new block.
 
 Once they agree:
 
@@ -118,6 +121,7 @@ The person talks to you in their own words; each thing they can say about the ta
 | Go on to another workflow, keeping the done steps | `keylight step open --workflow <workflow>` |
 | Change the profile when continuing a stopped task | `keylight step open --profile <profile>` |
 | Where things stand | `keylight task status` |
+| What each step runs on: its model and effort | `keylight task settings`, shown exactly as printed, in a code block |
 | Take over from another supervisor | `keylight step open --take-over` |
 
 - **`done` is refused while the step's evidence is missing.** Tell them what is missing.

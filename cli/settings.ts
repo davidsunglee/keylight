@@ -29,8 +29,11 @@ export interface LaunchSettings {
   subagents?: { model?: string; effort?: string };
 }
 
-/** Who reviews an implementation step's work: a harness, and the model and effort it runs with. */
-export type ReviewerSettings = Pick<LaunchSettings, "harness" | "model" | "effort">;
+/** What one role in a step runs on: a harness, and the model and effort it runs with. */
+export type RoleSettings = Pick<LaunchSettings, "harness" | "model" | "effort">;
+
+/** Who reviews an implementation step's work. */
+export type ReviewerSettings = RoleSettings;
 
 /** A profile's settings for one step: how its session launches, and who reviews its work. */
 export type StepOverride = Partial<LaunchSettings> & { reviewer?: Partial<ReviewerSettings> };
@@ -433,4 +436,49 @@ export function resolveWorkflow(settings: Settings, workflow: string, profile: s
   const unknownProfile = profileProblem(settings, profile) ?? undefined;
   const steps = workflowNamed(settings, workflow).map((name) => resolveStep(settings, name, profile));
   return { workflow, profile, steps, ...(unknownProfile && { unknownProfile }) };
+}
+
+/** A role a step's session hands work to, beside the session itself. */
+export type StepRole = "subagents" | "implementer" | "reviewer" | "remediator";
+
+/** The one way a model and effort are written together, e.g. "opus · high". */
+export function modelAndEffort({ model, effort }: Pick<LaunchSettings, "model" | "effort">): string {
+  return [model, effort].filter(Boolean).join(" · ");
+}
+
+/** Whether the step sets a model or effort for its session's subagents, which keylight applies on Claude Code only. */
+export const setsSubagents = ({ harness, subagents }: LaunchSettings) =>
+  harness === "claude" && !!(subagents?.model || subagents?.effort);
+
+/**
+ * What a subagent of the session runs on: the profile's `subagents`, which
+ * keylight applies on Claude Code only, field by field over the session's
+ * model. A subagent on another model than the session's does not take the
+ * session's effort.
+ */
+function subagentSettings(launch: LaunchSettings): RoleSettings {
+  const own = launch.harness === "claude" ? launch.subagents : undefined;
+  const onSessionModel = own?.model === undefined || own.model === launch.model;
+  const model = own?.model ?? launch.model;
+  const effort = own?.effort ?? (onSessionModel ? launch.effort : undefined);
+  return { harness: launch.harness, ...(model && { model }), ...(effort && { effort }) };
+}
+
+/**
+ * The roles a launchable step hands work to, in the order they act, each with
+ * what it runs on. A reviewer the profile leaves unset has no settings.
+ */
+export function stepRoles({
+  launch,
+  reviewPolicy,
+  reviewer,
+}: ResolvedStep): { role: StepRole; settings?: RoleSettings }[] {
+  if (!launch) return [];
+  const delegated = subagentSettings(launch);
+  if (!reviewPolicy) return setsSubagents(launch) ? [{ role: "subagents", settings: delegated }] : [];
+  return [
+    ...(reviewPolicy === "outline" ? [{ role: "implementer" as const, settings: delegated }] : []),
+    { role: "reviewer", ...(reviewer && { settings: reviewer }) },
+    { role: "remediator", settings: delegated },
+  ];
 }
