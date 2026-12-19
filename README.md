@@ -546,12 +546,19 @@ from you delivered at that moment. The default text ships with each skill as
 | Step | Gate | When |
 | --- | --- | --- |
 | `tdd` | `system-design` | the system design is settled, or `iterate-tdd` changed it |
-| `tdd` | `program-design` | the program design is settled, or `iterate-tdd` changed it |
+| `tdd` | `risks` | the program design is settled, or `iterate-tdd` changed it |
+| `tdd` | `naming` | the `risks` gate is complete |
+| `tdd` | `file-layout` | the `naming` gate is complete |
+| `tdd` | `program-design` | the `file-layout` gate is complete |
 | `structure-outline` | `review` | the outline has been written, or `iterate-structure-outline` changed it |
 
 A `create-` skill and its `iterate-` skill share one gate text. The TDD's
 lenses and gates are defined once, in
 `plugin/skills/create-tdd/lenses-and-gates.md`.
+
+The shipped `file-layout` text treats 1,500 lines as a reason to look at a
+file. A repository with its own limit states it in
+`.keylight/prompts/tdd.file-layout.md`.
 
 ### Diagrams in a terminal session
 

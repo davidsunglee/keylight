@@ -46,7 +46,7 @@ takeaway-style headers; under each, pick the views that clarify the change:
 call-stack trees, frontend component trees, file-tree diffs, dependency-injection maps,
 method signatures, and pseudocode not captured above. Place each
 view beside the prose it supports. Keep it selective and high-level - exhaustive file
-lists belong to the structure outline.]
+lists belong to the structure outline. When present, the File layout view goes last.]
 
 ### What We're Not Doing
 

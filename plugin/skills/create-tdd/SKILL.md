@@ -33,7 +33,7 @@ You fully settle and get the user's sign-off on the System Design before you ope
 
 **Leverage, not exhaustiveness.** The TDD should let the user decide, align, and re-steer the implementation without loading every detail into their head. Prefer the smallest set of diagrams, signatures, and sketches that reveal the important decisions and tradeoffs.
 
-**Lenses and gates.** [`lenses-and-gates.md`](lenses-and-gates.md), which you read in step 1, sets three rules for the whole session: judge every recommendation through the repository's **lenses** and write out their guidance, let the ticket's decisions stand, and end each phase at a **gate**.
+**Lenses and gates.** [`lenses-and-gates.md`](lenses-and-gates.md), which you read in step 1, sets three rules for the whole session: judge every recommendation through the repository's **lenses** and write out their guidance, let the ticket's decisions stand, and end each phase at its **gates**.
 
 **Get more context when you need it.** When a decision depends on how the codebase actually works, dispatch subagents before presenting options: `codebase-analyzer`, `codebase-pattern-finder`, or `web-search-researcher`, as [`../keylight/SUBAGENTS.md`](../keylight/SUBAGENTS.md) describes. Fold any new findings back into the research artifact.
 
@@ -182,12 +182,12 @@ The same HTML-artifact escape hatch from the System Design step applies here - u
 
 </step>
 
-<step index="6" name="program-design-review-gate">
+<step index="6" name="program-design-review-gates">
 
 <instructions>
-When the program design is settled, run the program-design gate, as [`lenses-and-gates.md`](lenses-and-gates.md) describes: `keylight step gate tdd program-design`.
+When the program design is settled, run the Program Design gates, as [`lenses-and-gates.md`](lenses-and-gates.md) orders them, from Risks through Program design.
 
-Report the gate findings, then ask the user to review the Program Design.
+Report each gate's findings, then ask the user to review the Program Design.
 
 > I think the program design is complete too. Can you review the **Program Design** section and confirm the code shape looks right?
 

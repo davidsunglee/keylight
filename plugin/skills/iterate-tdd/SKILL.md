@@ -100,7 +100,7 @@ If the user asks to "continue working through questions" or "keep grilling" or s
    - Technical discoveries often reveal product implications
 
 6. **Review the change and respond.**
-   - Run the [gates](../create-tdd/lenses-and-gates.md#gates) for the sections you changed, system design first. If a finding needs a decision, report the findings, ask about that decision and wait.
+   - Run the [gates](../create-tdd/lenses-and-gates.md#gates) for the sections you changed: the System design gate first, then the Program Design gates in their order. If a finding needs a decision, report the findings so far, ask about that decision and wait.
    - If the user is done or the design is fully fleshed out, go to step 7.
    - Otherwise, present the change and gate findings. In grilling mode, ask the next design question. For ordinary feedback, ask "What would you like to work on next?" Stop and wait.
 
