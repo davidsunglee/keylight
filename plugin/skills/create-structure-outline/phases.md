@@ -25,6 +25,11 @@ creation. If editing outgrows the first implementation, show how that phase
 refactors it and removes the superseded path. For temporary code, name the
 phase that retires it.
 
+Give each move-only split its own phase. Where the technical design's File layout
+marks a split as moving code unchanged, plan a phase that only moves it, ahead of
+the phase that changes the moved code. Its check is the moved code's existing
+tests, passing unchanged.
+
 Verify each phase before the next begins. A cohesive structural change can
 stand alone when it has a concrete check, such as moving two callers onto
 one validator and running both callers' existing tests.
