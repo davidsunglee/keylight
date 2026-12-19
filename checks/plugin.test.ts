@@ -157,6 +157,8 @@ esac
         "--disable",
         "skill_mcp_dependency_install",
         "-c",
+        "tools.experimental_request_user_input.enabled=false",
+        "-c",
         'mcp_servers={"project.tools"={enabled=false},"local_fs"={enabled=false}}',
         ...args,
       ]);

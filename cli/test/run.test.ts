@@ -21,7 +21,7 @@ import {
 } from "./run-support";
 import {
   atTerminal,
-  claudeGrant,
+  claudeSessionSettings,
   FIXTURES,
   fakeHarness,
   finishedOutline,
@@ -90,7 +90,7 @@ describe.serial("keylight task run", () => {
       "--output-format",
       "stream-json",
       "--verbose",
-      ...claudeGrant(folder),
+      ...claudeSessionSettings(folder),
       "--permission-mode",
       "auto",
       "--model",
@@ -104,7 +104,7 @@ describe.serial("keylight task run", () => {
       "/kl:create-tdd",
       "--session-id",
       valueAfter(tdd, "--session-id"),
-      ...claudeGrant(folder),
+      ...claudeSessionSettings(folder),
       "--model",
       "fable",
       "--effort",
@@ -268,7 +268,7 @@ describe.serial("keylight task run", () => {
 
     const result = await keylight("task", "run", "--dry-run", "--profile", "claude");
     // The plan prints shell words.
-    const grant = `'${claudeGrant(repo.folder("demo"))[1]!.replaceAll("'", "'\\''")}'`;
+    const grant = `'${claudeSessionSettings(repo.folder("demo"))[1]!.replaceAll("'", "'\\''")}'`;
     expect(result.code).toBe(0);
     expect(result.stderr).toBe("");
     expect(plain(result.stdout)).toBe(
@@ -491,7 +491,7 @@ describe.serial("going back to a step", () => {
     expect(harness.launches()[0]?.argv).toEqual([
       "--resume",
       "tdd-session",
-      ...claudeGrant(repo.folder("demo")),
+      ...claudeSessionSettings(repo.folder("demo")),
       "--model",
       "fable",
       "--effort",
@@ -644,7 +644,17 @@ describe.serial("profiles", () => {
       "▸ tdd  codex · gpt-x · medium · interactive",
     ]);
     const [questions, , tdd] = harness.launches() as [Launch, Launch, Launch];
-    const options = ["-m", "gpt-x", "-c", 'model_reasoning_effort="medium"', "--approve-for-me", "--add-dir", folder];
+    const options = [
+      "-m",
+      "gpt-x",
+      "-c",
+      'model_reasoning_effort="medium"',
+      "--approve-for-me",
+      "-c",
+      "tools.experimental_request_user_input.enabled=false",
+      "--add-dir",
+      folder,
+    ];
     expect(questions.program).toBe("codex");
     expect(questions.argv).toEqual([
       "exec",

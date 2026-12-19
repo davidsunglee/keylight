@@ -34,10 +34,10 @@ export { eventReader };
 /** Logs an observation through the module's entrance, as a hook or the runner does. */
 export const appendEvent = logObservation;
 
-/** The settings flag of an unsupervised Claude Code session, which grants it the task folder. */
-export const claudeGrant = (folder: string) => [
+/** The settings flag of an unsupervised Claude Code session: the task folder granted, the question tool denied. */
+export const claudeSessionSettings = (folder: string) => [
   "--settings",
-  JSON.stringify({ permissions: { additionalDirectories: [folder] } }),
+  JSON.stringify({ permissions: { additionalDirectories: [folder], deny: ["AskUserQuestion"] } }),
 ];
 /** Recorded Claude Code transcripts, sanitized. */
 export const FIXTURES = join(import.meta.dir, "fixtures");

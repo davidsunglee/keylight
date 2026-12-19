@@ -756,6 +756,9 @@ describe("Codex's reviewer policy", () => {
     expect("args" in native && native.args.join(" ")).toContain(
       'mcp_servers."docs"={command="true",args=[],enabled=false}',
     );
+    const noQuestions = "-c tools.experimental_request_user_input.enabled=false";
+    expect("args" in headless && headless.args.join(" ")).toContain(noQuestions);
+    expect("args" in native && native.args.join(" ")).toContain(noQuestions);
 
     fx.plan({ mcpServers: ["docs"], stubbornServers: true });
     expect(await headlessPolicy(fx.checkout, fx.env)).toEqual({ problem: expect.stringContaining("MCP") });

@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
+  CODEX_QUESTION_TOOL_KEY,
+  CODEX_QUESTION_TOOL_OFF,
   codexHookArgs,
   codexModelArgs,
   tellCarrier,
@@ -55,25 +57,53 @@ const CODEX_PERMISSION_KEYS = new Set([
   "approvals_reviewer",
 ]);
 
-function conflictingCodexArg(args: string[]): string | undefined {
+type CodexConflict = { arg: string; conflictsWith: "permissions" | "question tool" };
+
+const QUESTION_TOOL_PATH = CODEX_QUESTION_TOOL_KEY.split(".");
+
+/** The dotted path a `-c` override sets, each segment unquoted. */
+function configPath(config: string): string[] {
+  const [key = ""] = config.split("=", 1);
+  return key.split(".").map((segment) => segment.trim().replace(/^["']|["']$/g, ""));
+}
+
+/** What a `-c` override's path would change of keylight's own settings, if anything. */
+function configConflict(path: string[]): CodexConflict["conflictsWith"] | undefined {
+  if (CODEX_PERMISSION_KEYS.has(path[0]!)) return "permissions";
+  // A whole `tools` table replaces the question tool's setting along with the rest.
+  const setsQuestionTool = path.join(".") === "tools" || QUESTION_TOOL_PATH.every((segment, i) => path[i] === segment);
+  if (setsQuestionTool) return "question tool";
+}
+
+/** The `-c` override at `args[i]`, split or attached, with the words that give it. */
+function configOverride(args: string[], i: number): { config: string; given: string } | undefined {
+  const arg = args[i]!;
+  if (arg === "-c" || arg === "--config") {
+    const config = args[i + 1];
+    return config === undefined ? undefined : { config, given: `${arg} ${config}` };
+  }
+  const config = /^(?:-c=?|--config=)(.*)$/.exec(arg)?.[1];
+  return config === undefined ? undefined : { config, given: arg };
+}
+
+function conflictingCodexArg(args: string[]): CodexConflict | undefined {
   for (const [i, arg] of args.entries()) {
     if (arg === "--") break;
     const [option] = arg.split("=", 1);
-    if (CODEX_PERMISSION_OPTIONS.has(option!) || /^-[as]/.test(arg)) return arg;
-    const separate = arg === "-c" || arg === "--config";
-    const config = separate ? args[i + 1] : /^(?:-c=?|--config=)(.*)$/.exec(arg)?.[1];
-    const key = config
-      ?.split(/[.=]/, 1)[0]
-      ?.trim()
-      .replace(/^["']|["']$/g, "");
-    if (key && CODEX_PERMISSION_KEYS.has(key)) return separate ? `${arg} ${config}` : arg;
+    if (CODEX_PERMISSION_OPTIONS.has(option!) || /^-[as]/.test(arg)) return { arg, conflictsWith: "permissions" };
+    const override = configOverride(args, i);
+    const conflictsWith = override && configConflict(configPath(override.config));
+    if (override && conflictsWith) return { arg: override.given, conflictsWith };
   }
 }
 
 function codexLaunchProblem({ launch, step }: SessionRequest): string | undefined {
   const conflict = conflictingCodexArg(launch.args ?? []);
-  if (conflict)
-    return `Codex argument ${JSON.stringify(conflict)} conflicts with keylight's permission settings for "${step}". In the Keylight profile, remove it from args and use permissions to select an explicit sandbox.`;
+  if (!conflict) return;
+  const arg = JSON.stringify(conflict.arg);
+  if (conflict.conflictsWith === "question tool")
+    return `Codex argument ${arg} sets the question tool, which keylight turns off for every session. In the Keylight profile, remove it from args.`;
+  return `Codex argument ${arg} conflicts with keylight's permission settings for "${step}". In the Keylight profile, remove it from args and use permissions to select an explicit sandbox.`;
 }
 
 function codexPermissionFlags({ launch, mode, supervised }: SessionRequest): string[] {
@@ -138,7 +168,12 @@ function prepareCodex(request: SessionRequest): PreparedSession {
   const oneShot = isOneShot(request);
   const resumed = !oneShot && resume !== undefined;
   const argv = oneShot ? ["codex", "exec"] : resumed ? ["codex", "resume"] : ["codex"];
-  argv.push(...codexModelArgs(launch), ...codexPermissionFlags(request), ...(request.supervised ? codexHooks() : []));
+  argv.push(
+    ...codexModelArgs(launch),
+    ...codexPermissionFlags(request),
+    ...CODEX_QUESTION_TOOL_OFF,
+    ...(request.supervised ? codexHooks() : []),
+  );
   const launchProblem = codexLaunchProblem(request);
   argv.push(...taskFolderArgs(folder, resumed, launch.args ?? []), ...(launchProblem ? [] : (launch.args ?? [])));
   if (start) argv.push(openingMessage(`Run the \`${start.skill}\` skill.`, start));

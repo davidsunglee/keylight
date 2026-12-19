@@ -24,7 +24,12 @@ const CHECK = join(import.meta.dir, "check-harness.ts");
 
 /** The settings Claude Code is given for a session in the task folder "/s". */
 const claudeSettings = (hooks?: object) =>
-  JSON.stringify({ permissions: { additionalDirectories: ["/s"] }, ...(hooks && { hooks }) });
+  JSON.stringify({
+    permissions: { additionalDirectories: ["/s"], deny: ["AskUserQuestion"] },
+    ...(hooks && { hooks }),
+  });
+/** The override that removes Codex's structured-question tools from every session keylight starts. */
+const NO_QUESTIONS = ["-c", "tools.experimental_request_user_input.enabled=false"];
 
 function request(launch: LaunchSettings, mode: Step["mode"], resume?: SessionRequest["resume"]): SessionRequest {
   const target = { step: "tdd", task: "demo", folder: "/s", mode, launch };
@@ -190,6 +195,7 @@ describe("preparing a session", () => {
         "-c",
         'model_reasoning_effort="low"',
         "--approve-for-me",
+        ...NO_QUESTIONS,
         "--add-dir",
         "/s",
         "--search",
@@ -204,13 +210,22 @@ describe("preparing a session", () => {
       "codex",
       "-s",
       "read-only",
+      ...NO_QUESTIONS,
       "--add-dir",
       "/s",
       "Run the `kl:create-tdd` skill.\n\nGo.",
     ]);
     const resumed = codex.prepare(request({ harness: "codex" }, "interactive", { id: "thread-1" }));
     expect(resumed).toMatchObject({
-      argv: ["codex", "resume", "--approve-for-me", "-c", 'sandbox_workspace_write.writable_roots=["/s"]', "thread-1"],
+      argv: [
+        "codex",
+        "resume",
+        "--approve-for-me",
+        ...NO_QUESTIONS,
+        "-c",
+        'sandbox_workspace_write.writable_roots=["/s"]',
+        "thread-1",
+      ],
       id: "thread-1",
     });
     const told = codex.prepare(request({ harness: "codex" }, "interactive", { id: "thread-1", message: "Mind it" }));
@@ -240,7 +255,14 @@ describe("preparing a session", () => {
   test("the pull request step uses the same default permissions as other steps", () => {
     const pr = (launch: LaunchSettings) =>
       HARNESSES[launch.harness].prepare({ ...request(launch, "headless"), step: "pr" }).argv;
-    expect(pr({ harness: "codex" }).slice(0, 5)).toEqual(["codex", "exec", "--approve-for-me", "--add-dir", "/s"]);
+    expect(pr({ harness: "codex" }).slice(0, 7)).toEqual([
+      "codex",
+      "exec",
+      "--approve-for-me",
+      ...NO_QUESTIONS,
+      "--add-dir",
+      "/s",
+    ]);
     const claude = pr({ harness: "claude" });
     expect(claude.filter((arg) => arg.startsWith("--"))).toEqual([
       "--session-id",
@@ -282,6 +304,28 @@ describe("preparing a session", () => {
     );
   });
 
+  test.each(
+    [
+      ["-c", "tools.experimental_request_user_input.enabled=true"],
+      ["-c", "tools.experimental_request_user_input.enabled=false"],
+      ["--config", "tools.experimental_request_user_input={enabled=true}"],
+      ["-ctools.experimental_request_user_input.enabled=true"],
+      ["-c=tools.experimental_request_user_input.enabled=true"],
+      ["--config=tools.experimental_request_user_input.enabled=true"],
+      ["-c", '"tools"."experimental_request_user_input".enabled=true'],
+      ["-c", "tools={experimental_request_user_input={enabled=true}}"],
+    ].map((args) => [args.join(" "), args] as const),
+  )("refuses Codex args that set the question tool: %s", (given, args) => {
+    const prepared = HARNESSES.codex.prepare(request({ harness: "codex", args: ["--search", ...args] }, "interactive"));
+    expect(prepared.launchProblem).toBe(
+      `Codex argument ${JSON.stringify(given)} sets the question tool, which keylight turns off for every session. In the Keylight profile, remove it from args.`,
+    );
+    expect(prepared.argv).not.toContain("--search");
+    expect(prepared.argv.filter((arg) => arg.includes("experimental_request_user_input"))).toEqual(
+      NO_QUESTIONS.slice(1),
+    );
+  });
+
   test.each([[["--settings", "/home/me/extra.json"]], [['--settings={"env":{}}']]])(
     "refuses Claude Code args that replace keylight's settings: %p",
     (args) => {
@@ -295,10 +339,22 @@ describe("preparing a session", () => {
   );
 
   test("passes native Codex profiles and unrelated overrides through", () => {
-    const args = ["--profile", "native", "-c", "features.shell_snapshot=false", "--search"];
+    const args = [
+      "--profile",
+      "native",
+      "-c",
+      "features.shell_snapshot=false",
+      "-c",
+      "tools.web_search=true",
+      "--config=tools.experimental_request_user_input_log=true",
+      "--search",
+      "--",
+      "-c",
+      "tools.experimental_request_user_input.enabled=true",
+    ];
     const launch: LaunchSettings = { harness: "codex", args };
     const argv = HARNESSES.codex.prepare(request(launch, "interactive")).argv;
-    expect(argv.slice(1, -1)).toEqual(["--approve-for-me", "--add-dir", "/s", ...args]);
+    expect(argv.slice(1, -1)).toEqual(["--approve-for-me", ...NO_QUESTIONS, "--add-dir", "/s", ...args]);
   });
 
   test("only Claude Code takes subagent settings, and only then does the label name them", () => {
@@ -319,6 +375,14 @@ describe("preparing a session", () => {
       label: "codex · headless",
     });
   });
+});
+
+test("the Codex Linear read runs without the question tool, as Claude Code's does without any built-in tool", () => {
+  expect(linearCommand("codex", "read it").argv.join(" ")).toContain(
+    `-s read-only -m gpt-6-luna -c model_reasoning_effort="low" ${NO_QUESTIONS.join(" ")} -c mcp_servers.linear`,
+  );
+  const claude = linearCommand("claude", "read it").argv;
+  expect(claude[claude.indexOf("--tools") + 1]).toBe("");
 });
 
 describe("a Claude Code session reading a Linear ticket", () => {
@@ -413,7 +477,15 @@ describe("preparing a supervised session", () => {
   test("Codex: the same hooks and default permissions on fresh and resumed launches", () => {
     const launch: LaunchSettings = { harness: "codex" };
     expect(HARNESSES.codex.prepare(supervised(launch, "headless"))).toEqual({
-      argv: ["codex", "--approve-for-me", ...CODEX_HOOKS, "--add-dir", "/s", "Run the `kl:create-tdd` skill.\n\nGo."],
+      argv: [
+        "codex",
+        "--approve-for-me",
+        ...NO_QUESTIONS,
+        ...CODEX_HOOKS,
+        "--add-dir",
+        "/s",
+        "Run the `kl:create-tdd` skill.\n\nGo.",
+      ],
       env: { KEYLIGHT_HARNESS: "codex" },
       id: undefined,
       label: "codex · autonomous",
@@ -423,6 +495,7 @@ describe("preparing a supervised session", () => {
       "codex",
       "resume",
       "--approve-for-me",
+      ...NO_QUESTIONS,
       ...CODEX_HOOKS,
       "-c",
       'sandbox_workspace_write.writable_roots=["/s"]',
@@ -593,7 +666,7 @@ describe.serial("check:harness", () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(
       "FAIL  claude interactive, resumed: `claude --help` does not list --resume\n" +
-        '      claude --resume 00000000-0000-4000-8000-000000000000 --settings {"permissions":{"additionalDirectories":["/FOLDER"]}} --permission-mode PERMISSIONS',
+        '      claude --resume 00000000-0000-4000-8000-000000000000 --settings {"permissions":{"additionalDirectories":["/FOLDER"],"deny":["AskUserQuestion"]}} --permission-mode PERMISSIONS',
     );
     expect(result.stderr).toContain(
       "FAIL  codex headless: `codex exec --help` does not list --approve-for-me\n      codex exec -m MODEL",

@@ -107,7 +107,12 @@ const cases: Record<string, { allow?: string[]; deny?: string[] }> = {
     deny: ['import { readTopLevelHook } from "./harness/hooks";', 'import { reviewLifecycle } from "./lifecycle";'],
   },
   [`${SCRIPTS}/codex-review-policy.ts`]: {
-    deny: ['import { HEADLESS } from "./harness";'],
+    allow: ['import { CODEX_QUESTION_TOOL_OFF } from "./harness";'],
+    deny: [
+      'import { HEADLESS } from "./harness";',
+      'import { CODEX_QUESTION_TOOL_OFF } from "./harness/codex";',
+      'import { readConfig } from "../config";',
+    ],
   },
   [`${SCRIPTS}/review-hook.ts`]: {
     allow: ['import { observeHook } from "./native-review";'],

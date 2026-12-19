@@ -19,6 +19,7 @@ This session becomes the task's **supervisor**. It starts or resumes one task, k
 - **The task worktree belongs to the steps.** Side work changes files elsewhere.
 - **One task at a time, and exactly one `keylight task wait` running for it.**
 - **Every reply reads well on a phone:** short lines, short lists, no tables or charts wider than about 45 columns.
+- **Do not use question tools** such as `AskUserQuestion` or `request_user_input_async`.
 
 `kl:run` needs a Rex pane. When `REX_BLOCK` is unset, say so and stop.
 

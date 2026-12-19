@@ -8,7 +8,7 @@
 // and native reviewer commands. A flag the help lists but the CLI is known to
 // refuse in that command fails too. No session starts.
 
-import { codexHookArgs } from "../../plugin/skills/review-loop/scripts/harness";
+import { CODEX_QUESTION_TOOL_OFF, codexHookArgs } from "../../plugin/skills/review-loop/scripts/harness";
 import { nativeHooks } from "../../plugin/skills/review-loop/scripts/native-review";
 import {
   nativeClaudeArgv,
@@ -82,7 +82,14 @@ function nativeReviewerArgv(harness: LaunchSettings["harness"], resumed: boolean
   };
   const conversation = resumed ? { resume: SESSION } : harness === "claude" ? { start: SESSION } : undefined;
   if (harness === "claude") return nativeClaudeArgv(review, "/W", conversation, MESSAGE, "/CLAUDE/skills/code-review");
-  const policy = ["-c", 'approval_policy="never"', "--disable", "apps", ...codexHookArgs(nativeHooks("codex"), 30)];
+  const policy = [
+    "-c",
+    'approval_policy="never"',
+    ...CODEX_QUESTION_TOOL_OFF,
+    "--disable",
+    "apps",
+    ...codexHookArgs(nativeHooks("codex"), 30),
+  ];
   return nativeCodexArgv("/CHECKOUT", review, policy, conversation, MESSAGE);
 }
 
