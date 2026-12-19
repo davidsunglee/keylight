@@ -7,12 +7,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
+import { CODEX_QUESTION_TOOL_OFF } from "./harness";
 
 type Env = Record<string, string | undefined>;
 
 const FEATURES = ["--disable", "apps", "--disable", "plugins", "--disable", "skill_mcp_dependency_install"];
 /** The headless reviewer runs no hooks at all. */
 const HEADLESS_FEATURES = [...FEATURES.slice(0, 4), "--disable", "hooks", ...FEATURES.slice(4)];
+const HEADLESS_BASE = [...HEADLESS_FEATURES, ...CODEX_QUESTION_TOOL_OFF];
 
 const STARTUP_PROBLEM =
   "Cannot verify read-only, never-approval reviewer execution. The Codex startup report must explicitly show no managed requirements.";
@@ -175,6 +177,7 @@ export async function nativeCodexArgs(policy: NativeCodexPolicy): Promise<{ args
     "notify=[]",
     "-c",
     "check_for_update_on_startup=false",
+    ...CODEX_QUESTION_TOOL_OFF,
     ...FEATURES,
   ];
   try {
@@ -202,21 +205,21 @@ export async function nativeCodexArgs(policy: NativeCodexPolicy): Promise<{ args
   }
 }
 
-/** The headless launcher's features and MCP overrides, verified to leave no inherited server enabled. */
+/** The headless launcher's features, question-tool override and MCP overrides, verified to leave no inherited server enabled. */
 async function headlessArgs(cwd: string, env: Env): Promise<string[]> {
   const enabled = (overrides: string[]) =>
     withAppServer(
       cwd,
       env,
-      [...HEADLESS_FEATURES, ...overrides],
+      [...HEADLESS_BASE, ...overrides],
       async (request) => (await readConfig(request, cwd)).enabled,
     );
   const inherited = await enabled([]);
-  if (!inherited.length) return HEADLESS_FEATURES;
+  if (!inherited.length) return HEADLESS_BASE;
   const entries = inherited.map((name) => `${JSON.stringify(name)}={enabled=false}`);
   const overrides = ["-c", `mcp_servers={${entries.join(",")}}`];
   if ((await enabled(overrides)).length) throw new Error("MCP servers remain enabled");
-  return [...HEADLESS_FEATURES, ...overrides];
+  return [...HEADLESS_BASE, ...overrides];
 }
 
 /**

@@ -7,7 +7,7 @@ import { codexHeadless } from "./codex";
 import type { HeadlessProvider } from "./headless";
 
 export { claudeConversationArgs, claudeModelArgs } from "./claude";
-export { codexModelArgs } from "./codex";
+export { CODEX_QUESTION_TOOL_KEY, CODEX_QUESTION_TOOL_OFF, codexModelArgs } from "./codex";
 export { type Conversation, conversationId, type HeadlessRun } from "./headless";
 export {
   claudeHookSettings,

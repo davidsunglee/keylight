@@ -8,7 +8,15 @@ import { join } from "node:path";
 import { lendChange, TaskRecord } from "../record";
 import { done, readRecord, statusFacts, writeRecord, writeWorkflows } from "./run-support";
 import { PAIR, SUPERVISOR, supervised } from "./supervised-support";
-import { appendEvent, claudeGrant, eventually, keylight, scopedEnv, type TempRepo, tempRepo } from "./support";
+import {
+  appendEvent,
+  claudeSessionSettings,
+  eventually,
+  keylight,
+  scopedEnv,
+  type TempRepo,
+  tempRepo,
+} from "./support";
 
 const REOPENED =
   "keylight reopened this session for the person after its step was done. It is outside the run, so there is nothing to deliver. They ask:";
@@ -68,7 +76,7 @@ describe.serial("keylight step reopen", () => {
       "--resume",
       "r1",
       `${REOPENED}\n\nAdd the cache to the research`,
-      ...claudeGrant(repo.folder("demo")),
+      ...claudeSessionSettings(repo.folder("demo")),
       "--model",
       "opus",
       "--effort",
@@ -140,6 +148,8 @@ describe.serial("keylight step reopen", () => {
       "codex",
       "resume",
       "--approve-for-me",
+      "-c",
+      "tools.experimental_request_user_input.enabled=false",
       "-c",
       `sandbox_workspace_write.writable_roots=${JSON.stringify([repo.folder("demo")])}`,
       "r1",

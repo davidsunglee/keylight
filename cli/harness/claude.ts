@@ -95,16 +95,19 @@ function claudeHooks() {
   };
 }
 
+/** Claude Code's structured-question tool. A step session asks the person in prose. */
+const CLAUDE_QUESTION_TOOL = "AskUserQuestion";
+
 /**
  * The session's one settings object. It grants the task folder through
  * settings because `--add-dir` makes Claude Code ask to trust a folder outside
  * a temporary directory, which no permission mode answers. Claude Code keeps
- * only the last `--settings` it is given, so the grant and the hooks travel
- * together, and a resumed session needs the grant again.
+ * only the last `--settings` it is given, so the grant, the denial and the
+ * hooks travel together, and a resumed session needs them all again.
  */
 function claudeSettings({ folder, supervised }: SessionRequest): string {
   return JSON.stringify({
-    permissions: { additionalDirectories: [folder] },
+    permissions: { additionalDirectories: [folder], deny: [CLAUDE_QUESTION_TOOL] },
     ...(supervised && { hooks: claudeHooks() }),
   });
 }

@@ -727,8 +727,14 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!node:*"],
-                    "message": "The Codex reviewer policy asks Codex itself and depends on nothing else."
+                    "group": ["**", "!node:*", "!./harness"],
+                    "message": "The Codex reviewer policy asks Codex itself and depends on nothing but the shared harness entrance."
+                  },
+                  {
+                    "group": ["./harness"],
+                    "importNamePattern": "CODEX_QUESTION_TOOL_OFF",
+                    "invertImportNamePattern": true,
+                    "message": "The Codex reviewer policy takes only the shared question-tool override from the harness."
                   }
                 ]
               }

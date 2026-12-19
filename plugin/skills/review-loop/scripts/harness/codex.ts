@@ -2,6 +2,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type HeadlessProvider, hasSessionFile, jsonLines, type ModelChoice, text } from "./headless";
 
+/** The config table that controls Codex's structured-question tools, sync and async alike. */
+export const CODEX_QUESTION_TOOL_KEY = "tools.experimental_request_user_input";
+/** The override that removes both structured-question tools from a Codex session. */
+export const CODEX_QUESTION_TOOL_OFF = ["-c", `${CODEX_QUESTION_TOOL_KEY}.enabled=false`];
+
 export function codexModelArgs({ model, effort }: ModelChoice): string[] {
   return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : [])];
 }

@@ -490,6 +490,26 @@ in `permissions`. Keylight rejects conflicting sandbox, approval policy, and
 approval reviewer overrides in `args`. Native Codex profiles remain available,
 and Keylight's default flag takes precedence over inherited approval settings.
 
+#### Questions in prose
+
+Sessions put their questions to you in prose. Every session keylight launches
+runs without a structured-question tool: its Claude Code settings deny
+`AskUserQuestion`, and every Codex command it builds, reviewers and the Linear
+read included, passes `-c tools.experimental_request_user_input.enabled=false`.
+No setting turns this off. Keylight rejects Codex `args` that set
+`tools.experimental_request_user_input` or the whole `tools` table; remove such
+a line from the profile.
+
+The supervisor is your own session, so no launch flag reaches it. The `run`
+skill tells it not to use question tools. To enforce that, add these to your
+own harness config:
+
+```text
+Claude Code settings.json    "permissions": { "deny": ["AskUserQuestion"] }
+Codex config.toml            [tools.experimental_request_user_input]
+                             enabled = false
+```
+
 ### Prompts you always add
 
 Text you would otherwise paste goes in a file, and the runner or the skill

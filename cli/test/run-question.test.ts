@@ -15,7 +15,7 @@ import {
   writeRecord,
   writeWorkflows,
 } from "./run-support";
-import { atTerminal, claudeGrant, fakeHarness, keylight, type TempRepo, tempRepo } from "./support";
+import { atTerminal, claudeSessionSettings, fakeHarness, keylight, type TempRepo, tempRepo } from "./support";
 
 describe.serial("an interactive step at a terminal", () => {
   const PROCEED = ["Yes, proceed to the structure outline", "Yes, stop for now"];
@@ -74,7 +74,15 @@ describe.serial("an interactive step at a terminal", () => {
 
     const resumed = await keylight("task", "run");
     expect(banners(resumed.stdout)).toEqual(["▸ tdd  claude · fable · high · interactive · resuming"]);
-    const resume = ["--resume", id, ...claudeGrant(repo.folder("demo")), "--model", "fable", "--effort", "high"];
+    const resume = [
+      "--resume",
+      id,
+      ...claudeSessionSettings(repo.folder("demo")),
+      "--model",
+      "fable",
+      "--effort",
+      "high",
+    ];
     expect(harness.launches()[1]?.argv).toEqual(resume);
     expect(readRecord(repo).step("tdd")?.status).toBe("open");
 
@@ -303,7 +311,7 @@ describe.serial("a note for the next step", () => {
       "--resume",
       "tdd-session",
       `${NOTE}Mind the cache`,
-      ...claudeGrant(repo.folder("demo")),
+      ...claudeSessionSettings(repo.folder("demo")),
       "--model",
       "fable",
       "--effort",

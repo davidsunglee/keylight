@@ -1,4 +1,5 @@
 // The runner selects a harness here. Each adapter owns its launch flags, hook interpretation and tell delivery.
+import { CODEX_QUESTION_TOOL_OFF } from "../../plugin/skills/review-loop/scripts/harness";
 import type { LaunchSettings } from "../settings";
 import { claude } from "./claude";
 import { codex, codexStartupProblem } from "./codex";
@@ -82,6 +83,7 @@ export function linearCommand(
       "gpt-6-luna",
       "-c",
       'model_reasoning_effort="low"',
+      ...CODEX_QUESTION_TOOL_OFF,
       "-c",
       `mcp_servers.${server}.enabled_tools=["${issue}","${comments}"]`,
       prompt,
