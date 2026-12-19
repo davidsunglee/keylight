@@ -185,9 +185,7 @@ The same HTML-artifact escape hatch from the System Design step applies here - u
 <step index="6" name="program-design-review-gates">
 
 <instructions>
-When the program design is settled, run the Program Design gates, as [`lenses-and-gates.md`](lenses-and-gates.md) orders them, from Risks through Program design.
-
-Report each gate's findings, then ask the user to review the Program Design.
+When the program design is settled, follow the [Program Design gates and pauses](lenses-and-gates.md#gates). At the last gate, ask the user to review the Program Design.
 
 > I think the program design is complete too. Can you review the **Program Design** section and confirm the code shape looks right?
 
