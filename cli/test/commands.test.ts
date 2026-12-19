@@ -286,22 +286,25 @@ describe.serial("run", () => {
 });
 
 describe.serial("gate and worktree", () => {
-  test("gate prints the step's gate prompt, the repository's copy first", async () => {
-    using repo = tempRepo();
-    const shipped = readFileSync(join(import.meta.dir, "../../plugin/skills/create-tdd/gate-system-design.md"), "utf8");
-    expect(await keylight("step", "gate", "tdd", "system-design")).toEqual({
-      code: 0,
-      stdout: `${shipped.trim()}\n`,
-      stderr: "",
-    });
+  test.each(["system-design", "risks", "naming", "file-layout", "program-design"])(
+    "gate %s prints the text shipped with create-tdd, the repository's copy first",
+    async (gate) => {
+      using repo = tempRepo();
+      const shipped = readFileSync(join(import.meta.dir, `../../plugin/skills/create-tdd/gate-${gate}.md`), "utf8");
+      expect(await keylight("step", "gate", "tdd", gate)).toEqual({
+        code: 0,
+        stdout: `${shipped.trim()}\n`,
+        stderr: "",
+      });
 
-    mkdirSync(join(repo.checkout, ".keylight/prompts"), { recursive: true });
-    writeFileSync(join(repo.checkout, ".keylight/prompts/tdd.system-design.md"), "Our own check.\n");
-    {
-      using _env = scopedEnv({ KEYLIGHT_STEP: "tdd" });
-      expect((await keylight("step", "gate", "system-design")).stdout).toBe("Our own check.\n");
-    }
-  });
+      mkdirSync(join(repo.checkout, ".keylight/prompts"), { recursive: true });
+      writeFileSync(join(repo.checkout, `.keylight/prompts/tdd.${gate}.md`), "Our own check.\n");
+      {
+        using _env = scopedEnv({ KEYLIGHT_STEP: "tdd" });
+        expect((await keylight("step", "gate", gate)).stdout).toBe("Our own check.\n");
+      }
+    },
+  );
 
   test("gate needs a step and a gate, and a gate that exists", async () => {
     using _repo = tempRepo();

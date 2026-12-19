@@ -1,0 +1,1 @@
+Let's sharpen every name this design introduces: types, functions, fields, options, constants, commands and files. Make each more descriptive but still concise. Consider related groups of names, and make sure they're coherent and consistent with each other. Examine existing names adjacent to this design as well, and make suggestions for names that can be improved.

@@ -44,6 +44,14 @@ Use `diff` syntax only when it highlights changed, added or removed components, 
 ~    └── resource-route.ext       # MODIFIED - wires create action into UI
 ```
 
+**File layout** - what the file-layout gate found, under the header `#### File layout`, with nothing after it. A file-tree diff showing every long file and every file resulting from a split. Give each existing file's measured size and each file's estimated final size. Mark a split that moves code without changing a line "moved unchanged from" its source file, and a long file that stays whole "left alone" with the reason. Omit the section when the gate found no long file.
+```diff
+ src/resource
+~├── resource-store.ext          1,840 → about 1,150 lines
++├── resource-store-query.ext    about 700 lines, moved unchanged from resource-store.ext
+ └── resource-route.ext          1,620 lines, left alone: this design adds about 10
+```
+
 **Dependency-injection map** - the seams and injected dependencies that matter, grouped by the object/workflow that receives them. Explain what each dependency lets the code do; avoid raw constructor dumps.
 ```text
 createResourceWorkflow
