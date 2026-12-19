@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Command, Entity, Invocation } from "../commands";
 import type { Config } from "../config";
 import type { CarrySource } from "../documents";
@@ -189,11 +191,18 @@ async function previewStart(
 
 async function seedOnly(invocation: Invocation): Promise<number> {
   const [
+    { ticketAndTitle },
     { checkTarget },
     { seed, taskDescription },
     { taskSettingsBlock },
     { checkTaskName, currentRepo, taskFolder },
-  ] = await Promise.all([import("../record"), import("../start"), import("../task-settings"), import("../task")]);
+  ] = await Promise.all([
+    import("../facts"),
+    import("../record"),
+    import("../start"),
+    import("../task-settings"),
+    import("../task"),
+  ]);
   const { config } = invocation;
   const settings = await settingsIn(config);
   const repo = currentRepo();
@@ -203,8 +212,13 @@ async function seedOnly(invocation: Invocation): Promise<number> {
   if (named !== undefined) checkTaskName(named);
   const seeded = await seed(invocation.positionals.join(" "), named, "seed");
   checkTaskName(seeded.task);
-  const block = taskSettingsBlock(seeded, workflow, taskFolder(repo, config, seeded.task));
-  process.stdout.write(`${block}\n${taskDescription(seeded, repo.name)}`);
+  const folder = taskFolder(repo, config, seeded.task);
+  // A start keeps a task.md already in the folder, so the preview shows that one.
+  const existing = join(folder, "task.md");
+  const [identity, description] = existsSync(existing)
+    ? [{ task: seeded.task, ...ticketAndTitle(folder) }, readFileSync(existing, "utf8")]
+    : [seeded, taskDescription(seeded, repo.name)];
+  process.stdout.write(`${taskSettingsBlock(identity, workflow, folder)}\n${description}`);
   return 0;
 }
 
