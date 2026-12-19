@@ -454,6 +454,20 @@ describe.serial("keylight task seed", () => {
     expect((await keylight("task", "settings", "--task", "tidy-readme")).stdout).toBe(block);
   });
 
+  test("previews the task.md a start keeps for a linked task with no record", async () => {
+    using repo = tempRepo();
+    expect((await keylight("task", "link", "demo")).code).toBe(0);
+    const linked = taskFile(repo, "demo");
+    const preview = await keylight("task", "seed", "New description", "--name", "demo");
+    const block = (await keylight("task", "settings", "--task", "demo")).stdout;
+    expect(block).toStartWith("task      demo\nabout     demo\n");
+    expect(preview.stdout).toBe(`${block}\n${linked}`);
+
+    expect((await keylight("task", "start", "New description", "--name", "demo", "--no-run")).code).toBe(0);
+    expect(taskFile(repo, "demo")).toBe(linked);
+    expect((await keylight("task", "settings", "--task", "demo")).stdout).toBe(block);
+  });
+
   test("a description's title is cut to the width, and the defaults are those a start takes", async () => {
     using _repo = tempRepo();
     const title = "Make the upload retries configurable from the command line";
